@@ -1,0 +1,51 @@
+APP_NAME := TGXBB10
+APP_ID := com.tgxbb10.tdlibtest
+BBNDK ?= C:/bbndk_api
+HOST_BIN := $(BBNDK)/host_10_3_1_12/win32/x86/usr/bin
+QMAKE := $(HOST_BIN)/qmake.exe
+MAKE := $(HOST_BIN)/make.exe
+PACKAGER := $(HOST_BIN)/blackberry-nativepackager.bat
+QMAKE_SPEC := $(BBNDK)/target_10_3_1_995/qnx6/usr/share/qt4/mkspecs/blackberry-armv7le-qcc
+
+BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
+BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
+
+.PHONY: all qmake compat check-runtime debug release clean icon-dev icon-release package-dev package-release list-bar list-manifest
+
+all: debug
+
+qmake:
+	$(QMAKE) -spec $(QMAKE_SPEC) CONFIG+=debug_and_release CONFIG+=device -o arm/Makefile $(APP_NAME).pro
+
+compat:
+	$(HOST_BIN)/qcc.exe -Vgcc_ntoarmv7le -Wl,-E -o tdprobe src/tdprobe.c -lstdc++
+
+check-runtime:
+	@if [ -f lib/libstdc++.so.6 ]; then powershell.exe -ExecutionPolicy Bypass -File tools/Check-TGXBB10-Runtime.ps1 -RuntimePath lib/libstdc++.so.6; else echo "WARNING: lib/libstdc++.so.6 is not bundled; device smoke test will probe system libstdc++.so.6."; fi
+
+icon-dev:
+	powershell.exe -NoProfile -Command "Copy-Item -Force icon-debug.png icon.png"
+
+icon-release:
+	powershell.exe -NoProfile -Command "Copy-Item -Force icon-release.png icon.png"
+
+debug: qmake
+	$(MAKE) -C arm debug
+
+release: qmake
+	$(MAKE) -C arm release
+
+clean:
+	-$(MAKE) -C arm clean
+
+package-dev: icon-dev compat debug check-runtime
+	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
+
+package-release: icon-release compat release check-runtime
+	$(PACKAGER) -package $(BAR_RELEASE) -devMode -configuration Device-Release bar-descriptor.xml
+
+list-bar: package-dev
+	$(PACKAGER) -list $(BAR_DEBUG)
+
+list-manifest: package-dev
+	$(PACKAGER) -listManifest $(BAR_DEBUG)

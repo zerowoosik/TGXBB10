@@ -1,0 +1,11 @@
+arm/
+x86/
+outputs/
+*.bar
+*.log
+.device.env
+.device_private.pem
+*.pem
+tools/device-db.sqlite*
+*.tmp
+*.bak

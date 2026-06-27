@@ -1,0 +1,133 @@
+/*
+ * Copyright (c) 2011-2015 BlackBerry Limited.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#ifndef ApplicationUI_HPP_
+#define ApplicationUI_HPP_
+
+#include <QMap>
+#include <QObject>
+#include <QProcess>
+
+class QTimer;
+
+namespace bb
+{
+    namespace cascades
+    {
+        class ArrayDataModel;
+        class LocaleHandler;
+    }
+}
+
+class QTranslator;
+
+/*!
+ * @brief Application UI object
+ *
+ * Use this object to create and init app UI, to create context objects, to register the new meta types etc.
+ */
+class ApplicationUI : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(bool authorized READ authorized NOTIFY authorizedChanged)
+    Q_PROPERTY(bool authStateKnown READ authStateKnown NOTIFY authStateKnownChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
+    Q_PROPERTY(int messageCount READ messageCount NOTIFY messageCountChanged)
+    Q_PROPERTY(QString smsCodeRequestResult READ smsCodeRequestResult NOTIFY smsCodeRequestResultChanged)
+public:
+    ApplicationUI();
+    virtual ~ApplicationUI();
+    Q_INVOKABLE QString runTdlibSmokeTest() const;
+    Q_INVOKABLE QString requestSmsCode(const QString &phoneNumber) const;
+    Q_INVOKABLE QString requestSmsCodeWithApi(const QString &phoneNumber, const QString &apiId, const QString &apiHash) const;
+    Q_INVOKABLE void requestSmsCodeAsync(const QString &phoneNumber);
+    Q_INVOKABLE void resendAuthCodeAsync();
+    Q_INVOKABLE QString submitAuthCode(const QString &code);
+    Q_INVOKABLE QString resendAuthCode() const;
+    Q_INVOKABLE QString resetLoginData() const;
+    Q_INVOKABLE QString logout();
+    Q_INVOKABLE bool isAuthorized() const;
+    Q_INVOKABLE QString loadChats();
+    Q_INVOKABLE void startTelegram();
+    Q_INVOKABLE void refreshChats();
+    Q_INVOKABLE void openChat(const QString &chatId, const QString &title);
+    Q_INVOKABLE void closeCurrentChat();
+    Q_INVOKABLE void refreshCurrentChat();
+    Q_INVOKABLE QString sendCurrentChatMessage(const QString &text);
+    Q_INVOKABLE QString runCurrentChatAction(const QString &action);
+    Q_INVOKABLE QString contactSyncPreference() const;
+    Q_INVOKABLE void setContactSyncPreference(const QString &preference) const;
+    bool authorized() const;
+    bool authStateKnown() const;
+    QString statusText() const;
+    int messageCount() const;
+    QString smsCodeRequestResult() const;
+signals:
+    void authorizedChanged();
+    void authStateKnownChanged();
+    void statusTextChanged();
+    void messageCountChanged();
+    void smsCodeRequestResultChanged();
+private slots:
+    void onSystemLanguageChanged();
+    void onBackendStarted();
+    void onBackendReadyRead();
+    void onBackendPoll();
+    void onBackendFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    void onBackendError(QProcess::ProcessError error);
+    void onDeferredStartup();
+    void onAutoRefresh();
+    void onSmsCodeRequestThreadFinished();
+    void onResendAuthCodeThreadFinished();
+private:
+    void startBackend();
+    void requestChatsFromBackend();
+    void requestHistoryFromBackend(const QString &chatId, bool clear);
+    void handleBackendText(const QString &text);
+    void handleBackendEvents(const QString &text);
+    void setAuthorized(bool authorized);
+    void setAuthStateKnown(bool known);
+    void setStatusText(const QString &statusText);
+    void stopBackendForAuthAction(const QString &reason);
+
+    QTranslator* m_pTranslator;
+    bb::cascades::LocaleHandler* m_pLocaleHandler;
+    bb::cascades::ArrayDataModel* m_chatModel;
+    bb::cascades::ArrayDataModel* m_messageModel;
+    QProcess* m_backend;
+    QTimer* m_backendPollTimer;
+    QTimer* m_autoRefreshTimer;
+    qint64 m_backendEventsOffset;
+    QStringList m_seenChatIds;
+    QStringList m_seenMessageIds;
+    QStringList m_requestedPhotoFileIds;
+    QMap<QString, QString> m_photoFileSources;
+    QString m_currentChatId;
+    QString m_statusText;
+    QString m_smsCodeRequestResult;
+    bool m_authorized;
+    bool m_authStateKnown;
+    bool m_backendReady;
+    bool m_chatsRequested;
+    bool m_loadingChats;
+    bool m_historyRequested;
+    bool m_loadingHistory;
+    bool m_smsCodeRequestRunning;
+    int m_chatCount;
+    int m_messageCount;
+};
+
+#endif /* ApplicationUI_HPP_ */

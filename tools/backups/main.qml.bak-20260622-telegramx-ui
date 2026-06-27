@@ -1,0 +1,658 @@
+/*
+ * Copyright (c) 2011-2015 BlackBerry Limited.
+ *
+ * Licensed under the Apache License, Version 2.0
+ */
+
+import bb.cascades 1.4
+
+Page {
+    id: page
+
+    property bool manualAuthorized: false
+    property bool authorized: app.authorized || manualAuthorized
+    property int activeTab: 2
+    property bool inChat: false
+    property string currentChatId: ""
+    property string currentChatTitle: ""
+    property string localStatus: ""
+    property int messageCountMirror: app.messageCount
+
+    function refreshChats() {
+        localStatus = ""
+        app.refreshChats()
+    }
+
+    function showMain() {
+        manualAuthorized = true
+        activeTab = 2
+        inChat = false
+        localStatus = ""
+        app.startTelegram()
+    }
+
+    function closeChat() {
+        if (inChat) {
+            inChat = false
+            activeTab = 2
+            localStatus = ""
+            app.closeCurrentChat()
+            app.refreshChats()
+        }
+    }
+
+    function navigateBack() {
+        if (inChat) {
+            closeChat()
+        } else if (activeTab != 2) {
+            activeTab = 2
+        }
+    }
+
+    function sendCurrentMessage() {
+        var text = messageField.text
+        if (text.replace(/^\s+|\s+$/g, "").length == 0) {
+            return
+        }
+        localStatus = app.sendCurrentChatMessage(text)
+        if (localStatus.indexOf("Sending") >= 0) {
+            messageField.text = ""
+            scrollMessagesToBottom()
+        }
+    }
+
+    function scrollMessagesToBottom() {
+        if (inChat) {
+            messageList.scrollToPosition(1, 1)
+        }
+    }
+
+    onCreationCompleted: {
+        localStatus = ""
+    }
+
+    onAuthorizedChanged: {
+        if (authorized) {
+            activeTab = 2
+            app.refreshChats()
+        }
+    }
+
+    onActiveTabChanged: {
+        if (authorized && activeTab == 2 && !inChat) {
+            app.refreshChats()
+        }
+    }
+
+    onMessageCountMirrorChanged: {
+        scrollMessagesToBottom()
+    }
+
+    shortcuts: [
+        Shortcut {
+            key: "Escape"
+            onTriggered: {
+                navigateBack()
+            }
+        },
+        DeviceShortcut {
+            type: DeviceShortcuts.BackTap
+            onTriggered: {
+                navigateBack()
+            }
+        }
+    ]
+
+    Container {
+        background: Color.create("#071014")
+        horizontalAlignment: HorizontalAlignment.Fill
+        verticalAlignment: VerticalAlignment.Fill
+
+        layout: StackLayout {
+        }
+
+        Container {
+            background: Color.create("#0b1d24")
+            leftPadding: 22
+            rightPadding: 22
+            topPadding: 18
+            bottomPadding: 14
+            horizontalAlignment: HorizontalAlignment.Fill
+
+            layout: StackLayout {
+                orientation: LayoutOrientation.LeftToRight
+            }
+
+            Container {
+                verticalAlignment: VerticalAlignment.Center
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+
+                Label {
+                    text: qsTr("TGXBB10") + Retranslate.onLocaleOrLanguageChanged
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.color: Color.White
+                }
+
+                Label {
+                    text: page.inChat && page.currentChatTitle.length > 0 ? page.currentChatTitle : (authorized ? qsTr("Telegram for BlackBerry 10") + Retranslate.onLocaleOrLanguageChanged : (app.authStateKnown ? qsTr("Sign in with Telegram") + Retranslate.onLocaleOrLanguageChanged : qsTr("Connecting...") + Retranslate.onLocaleOrLanguageChanged))
+                    textStyle.fontSize: FontSize.XSmall
+                    textStyle.color: Color.create("#7fb6c6")
+                }
+            }
+
+        }
+
+        Container {
+            id: authCheckingPane
+            visible: !authorized && !app.authStateKnown
+            leftPadding: 24
+            rightPadding: 24
+            topPadding: 34
+            bottomPadding: 24
+            horizontalAlignment: HorizontalAlignment.Fill
+            layout: StackLayout {
+            }
+
+            Label {
+                text: qsTr("Connecting to Telegram") + Retranslate.onLocaleOrLanguageChanged
+                textStyle.fontSize: FontSize.Large
+                textStyle.fontWeight: FontWeight.Bold
+                textStyle.color: Color.White
+            }
+
+            Label {
+                text: app.statusText
+                multiline: true
+                textStyle.fontSize: FontSize.Small
+                textStyle.color: Color.create("#86a6ae")
+            }
+        }
+
+        Container {
+            id: loginPane
+            visible: !authorized && app.authStateKnown
+            leftPadding: 24
+            rightPadding: 24
+            topPadding: 30
+            bottomPadding: 24
+            horizontalAlignment: HorizontalAlignment.Fill
+            layout: StackLayout {
+            }
+
+            Label {
+                text: qsTr("Phone Login") + Retranslate.onLocaleOrLanguageChanged
+                textStyle.fontSize: FontSize.Large
+                textStyle.fontWeight: FontWeight.Bold
+                textStyle.color: Color.White
+            }
+
+            Label {
+                text: qsTr("Use international format, for example +821012345678.") + Retranslate.onLocaleOrLanguageChanged
+                multiline: true
+                textStyle.fontSize: FontSize.XSmall
+                textStyle.color: Color.create("#86a6ae")
+            }
+
+            TextField {
+                id: phoneField
+                hintText: qsTr("+821012345678") + Retranslate.onLocaleOrLanguageChanged
+                inputMode: TextFieldInputMode.PhoneNumber
+                textFormat: TextFormat.Plain
+                horizontalAlignment: HorizontalAlignment.Fill
+            }
+
+            Button {
+                text: qsTr("Request Code") + Retranslate.onLocaleOrLanguageChanged
+                horizontalAlignment: HorizontalAlignment.Fill
+                onClicked: {
+                    localStatus = app.requestSmsCode(phoneField.text)
+                    if (localStatus.indexOf("ALREADY_AUTHORIZED") >= 0) {
+                        showMain()
+                    }
+                }
+            }
+
+            TextField {
+                id: codeField
+                hintText: qsTr("Telegram code") + Retranslate.onLocaleOrLanguageChanged
+                inputMode: TextFieldInputMode.PhoneNumber
+                textFormat: TextFormat.Plain
+                horizontalAlignment: HorizontalAlignment.Fill
+            }
+
+            Button {
+                text: qsTr("Submit Code") + Retranslate.onLocaleOrLanguageChanged
+                horizontalAlignment: HorizontalAlignment.Fill
+                onClicked: {
+                    localStatus = app.submitAuthCode(codeField.text)
+                    if (localStatus.indexOf("AUTH_READY") >= 0) {
+                        showMain()
+                    }
+                }
+            }
+
+            Container {
+                topMargin: 18
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+
+                Button {
+                    text: qsTr("Resend") + Retranslate.onLocaleOrLanguageChanged
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        localStatus = app.resendAuthCode()
+                    }
+                }
+
+                Button {
+                    text: qsTr("Reset") + Retranslate.onLocaleOrLanguageChanged
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: {
+                        manualAuthorized = false
+                        page.inChat = false
+                        localStatus = app.resetLoginData()
+                    }
+                }
+            }
+        }
+
+        Container {
+            id: mainPane
+            visible: authorized && !page.inChat
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layout: StackLayout {
+            }
+
+            Container {
+                background: Color.create("#0a171c")
+                leftPadding: 16
+                rightPadding: 16
+                topPadding: 12
+                bottomPadding: 12
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                SegmentedControl {
+                    id: tabs
+                    selectedIndex: page.activeTab
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    Option {
+                        text: qsTr("Contacts") + Retranslate.onLocaleOrLanguageChanged
+                        value: "contacts"
+                    }
+                    Option {
+                        text: qsTr("Calls") + Retranslate.onLocaleOrLanguageChanged
+                        value: "calls"
+                    }
+                    Option {
+                        text: qsTr("Chats") + Retranslate.onLocaleOrLanguageChanged
+                        value: "chats"
+                    }
+                    onSelectedIndexChanged: {
+                        page.activeTab = selectedIndex
+                    }
+                }
+            }
+
+            Container {
+                visible: page.activeTab == 0
+                leftPadding: 24
+                rightPadding: 24
+                topPadding: 26
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+
+                Label {
+                    text: qsTr("Contacts") + Retranslate.onLocaleOrLanguageChanged
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.color: Color.White
+                }
+
+                Label {
+                    text: qsTr("Contact sync will be added after chat loading is stable.") + Retranslate.onLocaleOrLanguageChanged
+                    multiline: true
+                    textStyle.fontSize: FontSize.Small
+                    textStyle.color: Color.create("#86a6ae")
+                }
+            }
+
+            Container {
+                visible: page.activeTab == 1
+                leftPadding: 24
+                rightPadding: 24
+                topPadding: 26
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+
+                Label {
+                    text: qsTr("Calls") + Retranslate.onLocaleOrLanguageChanged
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.color: Color.White
+                }
+
+                Label {
+                    text: qsTr("Voice calls are available in the backend, but the UI is not wired yet.") + Retranslate.onLocaleOrLanguageChanged
+                    multiline: true
+                    textStyle.fontSize: FontSize.Small
+                    textStyle.color: Color.create("#86a6ae")
+                }
+            }
+
+            Container {
+                visible: page.activeTab == 2
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+                layout: StackLayout {
+                }
+
+                ListView {
+                    id: chatList
+                    property int focusedIndex: -1
+                    dataModel: chatModel
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    onActivationChanged: {
+                        if (active && indexPath.length > 0) {
+                            focusedIndex = indexPath[0]
+                        }
+                    }
+                    onSelectionChanged: {
+                        if (selected && indexPath.length > 0) {
+                            focusedIndex = indexPath[0]
+                        }
+                    }
+                    onTriggered: {
+                        if (indexPath.length > 0) {
+                            focusedIndex = indexPath[0]
+                        }
+                        var picked = dataModel.data(indexPath)
+                        if (picked && picked.chatId && picked.chatId.length > 0) {
+                            page.currentChatId = picked.chatId
+                            page.currentChatTitle = picked.title
+                            page.inChat = true
+                            page.localStatus = ""
+                            app.openChat(picked.chatId, picked.title)
+                        }
+                    }
+
+                    listItemComponents: [
+                        ListItemComponent {
+                            type: ""
+
+                            CustomListItem {
+                                id: itemRoot
+                                dividerVisible: true
+                                highlightAppearance: HighlightAppearance.None
+
+                                Container {
+                                    property bool rowFocused: itemRoot.ListItem.active || itemRoot.ListItem.indexInSection == itemRoot.ListItem.view.focusedIndex
+                                    background: Color.create("#071014")
+                                    leftPadding: 0
+                                    rightPadding: 16
+                                    topPadding: 12
+                                    bottomPadding: 12
+                                    horizontalAlignment: HorizontalAlignment.Fill
+
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    Container {
+                                        preferredWidth: 4
+                                        background: parent.rowFocused ? Color.create("#3d6570") : Color.create("#071014")
+                                        verticalAlignment: VerticalAlignment.Fill
+                                    }
+
+                                    Container {
+                                        preferredWidth: 62
+                                        preferredHeight: 62
+                                        leftMargin: 12
+                                        background: Color.create("#0088cc")
+                                        verticalAlignment: VerticalAlignment.Center
+
+                                        Label {
+                                            horizontalAlignment: HorizontalAlignment.Center
+                                            verticalAlignment: VerticalAlignment.Center
+                                            text: ListItemData.title && ListItemData.title.length > 0 ? ListItemData.title.charAt(0).toUpperCase() : "T"
+                                            textStyle.color: Color.White
+                                            textStyle.fontWeight: FontWeight.Bold
+                                            textStyle.fontSize: FontSize.Medium
+                                        }
+                                    }
+
+                                    Container {
+                                        leftMargin: 14
+                                        verticalAlignment: VerticalAlignment.Center
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+
+                                        Label {
+                                            text: ListItemData.title
+                                            textStyle.color: Color.White
+                                            textStyle.fontWeight: FontWeight.Bold
+                                            textStyle.fontSize: FontSize.Small
+                                            multiline: false
+                                        }
+
+                                        Label {
+                                            text: ListItemData.lastText
+                                            textStyle.color: Color.create("#8aa2aa")
+                                            textStyle.fontSize: FontSize.XSmall
+                                            multiline: false
+                                        }
+                                    }
+
+                                    Container {
+                                        preferredWidth: 74
+                                        horizontalAlignment: HorizontalAlignment.Right
+                                        verticalAlignment: VerticalAlignment.Center
+
+                                        Label {
+                                            text: ListItemData.dateText
+                                            horizontalAlignment: HorizontalAlignment.Right
+                                            textStyle.color: Color.create("#64b7d9")
+                                            textStyle.fontSize: FontSize.XXSmall
+                                        }
+
+                                        Container {
+                                            visible: ListItemData.unreadText && ListItemData.unreadText.length > 0
+                                            background: Color.create("#0088cc")
+                                            preferredWidth: 44
+                                            preferredHeight: 34
+                                            horizontalAlignment: HorizontalAlignment.Right
+                                            topMargin: 4
+
+                                            Label {
+                                                text: ListItemData.unreadText
+                                                horizontalAlignment: HorizontalAlignment.Center
+                                                verticalAlignment: VerticalAlignment.Center
+                                                textStyle.color: Color.White
+                                                textStyle.fontSize: FontSize.XXSmall
+                                                textStyle.fontWeight: FontWeight.Bold
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+
+        Container {
+            id: chatPane
+            visible: authorized && page.inChat
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layout: StackLayout {
+            }
+
+            Container {
+                background: Color.create("#0a171c")
+                leftPadding: 16
+                rightPadding: 16
+                topPadding: 12
+                bottomPadding: 12
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Label {
+                    text: page.currentChatTitle
+                    textStyle.fontSize: FontSize.Medium
+                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.color: Color.White
+                    multiline: false
+                }
+            }
+
+            ListView {
+                id: messageList
+                dataModel: messageModel
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+
+                onCreationCompleted: {
+                    page.scrollMessagesToBottom()
+                }
+
+                listItemComponents: [
+                    ListItemComponent {
+                        type: ""
+
+                        CustomListItem {
+                            id: messageRoot
+                            dividerVisible: false
+                            highlightAppearance: HighlightAppearance.None
+
+                            Container {
+                                background: Color.create("#071014")
+                                leftPadding: 14
+                                rightPadding: 14
+                                topPadding: 6
+                                bottomPadding: 6
+                                horizontalAlignment: HorizontalAlignment.Fill
+
+                                Container {
+                                    background: ListItemData.outgoing ? Color.create("#16323a") : Color.create("#111d22")
+                                    leftPadding: 12
+                                    rightPadding: 12
+                                    topPadding: 8
+                                    bottomPadding: 8
+                                    horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
+
+                                    Label {
+                                        visible: !ListItemData.outgoing
+                                        text: ListItemData.sender
+                                        textStyle.color: Color.create("#8ec7d8")
+                                        textStyle.fontSize: FontSize.XXSmall
+                                        textStyle.fontWeight: FontWeight.Bold
+                                        multiline: false
+                                    }
+
+                                    Label {
+                                        text: ListItemData.text
+                                        multiline: true
+                                        textStyle.color: Color.White
+                                        textStyle.fontSize: FontSize.Small
+                                    }
+
+                                    Label {
+                                        text: ListItemData.dateText
+                                        horizontalAlignment: HorizontalAlignment.Right
+                                        textStyle.color: Color.create("#8aa2aa")
+                                        textStyle.fontSize: FontSize.XXSmall
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+
+            Container {
+                background: Color.create("#0a171c")
+                leftPadding: 12
+                rightPadding: 12
+                topPadding: 10
+                bottomPadding: 10
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                layout: StackLayout {
+                }
+
+                TextArea {
+                    id: messageField
+                    hintText: qsTr("Message") + Retranslate.onLocaleOrLanguageChanged
+                    inputMode: TextAreaInputMode.Chat
+                    textFormat: TextFormat.Auto
+                    preferredHeight: 96
+                    focusHighlightEnabled: true
+                    verticalAlignment: VerticalAlignment.Center
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    autoSize {
+                        maxLineCount: 4
+                    }
+                    shortcuts: [
+                        Shortcut {
+                            key: "Enter"
+                            onTriggered: {
+                                page.sendCurrentMessage()
+                            }
+                        },
+                        Shortcut {
+                            key: "Shift+Enter"
+                            onTriggered: {
+                                messageField.text = messageField.text + "\n"
+                            }
+                        }
+                    ]
+                    input {
+                        submitKey: SubmitKey.Send
+                        submitKeyFocusBehavior: SubmitKeyFocusBehavior.Keep
+                        onSubmitted: {
+                            page.sendCurrentMessage()
+                        }
+                    }
+                }
+            }
+        }
+
+        Container {
+            visible: !authorized
+            background: Color.create("#061014")
+            leftPadding: 16
+            rightPadding: 16
+            topPadding: 8
+            bottomPadding: 8
+            horizontalAlignment: HorizontalAlignment.Fill
+
+            Label {
+                id: statusLabel
+                multiline: true
+                text: page.localStatus.length > 0 ? page.localStatus : app.statusText
+                textStyle.color: Color.create("#7fb6c6")
+                textStyle.fontSize: FontSize.XXSmall
+
+                onTextChanged: {
+                    if (page.inChat && text.indexOf("Loaded ") == 0) {
+                        page.scrollMessagesToBottom()
+                    }
+                }
+            }
+        }
+    }
+}

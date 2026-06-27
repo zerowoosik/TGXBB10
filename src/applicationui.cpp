@@ -1,0 +1,3107 @@
+/*
+ * Copyright (c) 2011-2015 BlackBerry Limited.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ */
+
+#include "applicationui.hpp"
+
+#include <bb/cascades/AbstractPane>
+#include <bb/cascades/Application>
+#include <bb/cascades/ArrayDataModel>
+#include <bb/cascades/LocaleHandler>
+#include <bb/cascades/QmlDocument>
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QMap>
+#include <QProcess>
+#include <QStringList>
+#include <QTextStream>
+#include <QThread>
+#include <QTime>
+#include <QTimer>
+#include <QVariant>
+#include <QVariantMap>
+
+using namespace bb::cascades;
+
+namespace {
+const char *kLogDir = "/accounts/1000/shared/misc/TGXBB10";
+const char *kLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_smoke.log";
+const char *kExportLogDir = "/accounts/1000/shared/documents";
+const char *kExportLogPath = "/accounts/1000/shared/documents/tdlib_smoke.log";
+const char *kBackendEventsPath = "/accounts/1000/shared/misc/TGXBB10/backend_events.jsonl";
+const char *kTdlibLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib.log";
+const char *kTdlibMirrorLogPath = "/accounts/1000/shared/documents/tgxbb10_tdlib.log";
+const char *kTgxApiEnvPath = "/accounts/1000/shared/misc/TGXBB10/tg_api.env";
+const char *kTbbxApiEnvPath = "/accounts/1000/shared/misc/bb10-telegram-client/tg_api.env";
+const char *kContactSyncPreferencePath = "/accounts/1000/shared/misc/TGXBB10/contact_sync.pref";
+const char *kDefaultApiId = "37717856";
+const char *kDefaultApiHash = "60a867a49f1d55632f85afcb24b591e1";
+
+class SmsCodeRequestThread : public QThread
+{
+public:
+    SmsCodeRequestThread(const ApplicationUI *app, const QString &phoneNumber)
+        : m_app(app)
+        , m_phoneNumber(phoneNumber)
+    {
+    }
+
+    QString result() const
+    {
+        return m_result;
+    }
+
+protected:
+    virtual void run()
+    {
+        m_result = m_app->requestSmsCode(m_phoneNumber);
+    }
+
+private:
+    const ApplicationUI *m_app;
+    QString m_phoneNumber;
+    QString m_result;
+};
+
+class ResendAuthCodeThread : public QThread
+{
+public:
+    explicit ResendAuthCodeThread(const ApplicationUI *app)
+        : m_app(app)
+    {
+    }
+
+    QString result() const
+    {
+        return m_result;
+    }
+
+protected:
+    virtual void run()
+    {
+        m_result = m_app->resendAuthCode();
+    }
+
+private:
+    const ApplicationUI *m_app;
+    QString m_result;
+};
+
+void ensureLogDir()
+{
+    QDir().mkpath(QString::fromLatin1(kLogDir));
+    QDir().mkpath(QString::fromLatin1(kExportLogDir));
+}
+
+void appendLogPath(const char *path, const QString &line)
+{
+    QFile file(QString::fromLatin1(path));
+    if (!file.open(QIODevice::Append | QIODevice::Text)) {
+        return;
+    }
+
+    QTextStream stream(&file);
+    stream << line << "\n";
+    stream.flush();
+    file.flush();
+}
+
+void appendLog(const QString &line)
+{
+    ensureLogDir();
+    appendLogPath(kLogPath, line);
+    appendLogPath(kExportLogPath, line);
+}
+
+void resetLogs()
+{
+    ensureLogDir();
+    QFile::remove(QString::fromLatin1(kLogPath));
+    QFile::remove(QString::fromLatin1(kExportLogPath));
+    QFile::remove(QString::fromLatin1(kBackendEventsPath));
+    QFile::remove(QString::fromLatin1(kTdlibLogPath));
+    QFile::remove(QString::fromLatin1(kTdlibMirrorLogPath));
+
+    QFile logFile(QString::fromLatin1(kLogPath));
+    if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        logFile.close();
+    }
+
+    QFile exportLogFile(QString::fromLatin1(kExportLogPath));
+    if (exportLogFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        exportLogFile.close();
+    }
+}
+
+QString readContactSyncPreference()
+{
+    QFile file(QString::fromLatin1(kContactSyncPreferencePath));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString::fromLatin1("unset");
+    }
+
+    const QString value = QString::fromLocal8Bit(file.readAll()).trimmed().toLower();
+    if (value == QString::fromLatin1("allow") || value == QString::fromLatin1("deny")) {
+        return value;
+    }
+    return QString::fromLatin1("unset");
+}
+
+void writeContactSyncPreference(const QString &preference)
+{
+    const QString normalized = preference.trimmed().toLower();
+    if (normalized != QString::fromLatin1("allow") && normalized != QString::fromLatin1("deny")) {
+        return;
+    }
+
+    ensureLogDir();
+    QFile file(QString::fromLatin1(kContactSyncPreferencePath));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        appendLog(QString("contact sync preference write failed: %1").arg(file.errorString()));
+        return;
+    }
+
+    QTextStream stream(&file);
+    stream << normalized << "\n";
+    stream.flush();
+    file.flush();
+    appendLog(QString("contact sync preference saved: %1").arg(normalized));
+}
+
+void setEnvironmentValue(QStringList *env, const QString &key, const QString &value)
+{
+    const QString prefix = key + "=";
+    for (int i = env->count() - 1; i >= 0; --i) {
+        if (env->at(i).startsWith(prefix)) {
+            env->removeAt(i);
+        }
+    }
+    env->append(prefix + value);
+}
+
+QString environmentValue(const QStringList &env, const QString &key)
+{
+    const QString prefix = key + "=";
+    for (int i = 0; i < env.count(); ++i) {
+        if (env.at(i).startsWith(prefix)) {
+            return env.at(i).mid(prefix.length());
+        }
+    }
+    return QString();
+}
+
+QString cleanEnvValue(QString value)
+{
+    value = value.trimmed();
+    if ((value.startsWith('"') && value.endsWith('"'))
+            || (value.startsWith('\'') && value.endsWith('\''))) {
+        value = value.mid(1, value.length() - 2);
+    }
+    return value;
+}
+
+bool loadEnvFile(QStringList *env, const QString &path, QStringList *loadedKeys)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        appendLog(QString("env file skip: %1").arg(path));
+        return false;
+    }
+
+    appendLog(QString("env file load: %1").arg(path));
+    while (!file.atEnd()) {
+        QString line = QString::fromLocal8Bit(file.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith('#')) {
+            continue;
+        }
+        if (line.startsWith(QString::fromLatin1("export "))) {
+            line = line.mid(7).trimmed();
+        }
+        const int eq = line.indexOf('=');
+        if (eq <= 0) {
+            continue;
+        }
+
+        const QString key = line.left(eq).trimmed();
+        const QString value = cleanEnvValue(line.mid(eq + 1));
+        if (key.isEmpty()) {
+            continue;
+        }
+
+        setEnvironmentValue(env, key, value);
+        if (loadedKeys && !loadedKeys->contains(key)) {
+            loadedKeys->append(key);
+        }
+    }
+    return true;
+}
+
+QString normalizePhoneNumber(QString phone)
+{
+    phone = phone.trimmed();
+    phone.remove(' ');
+    phone.remove('-');
+    phone.remove('(');
+    phone.remove(')');
+    if (phone.startsWith(QString::fromLatin1("00"))) {
+        phone = QString::fromLatin1("+") + phone.mid(2);
+    }
+    return phone;
+}
+
+bool isDecimalNumber(const QString &value)
+{
+    if (value.isEmpty()) {
+        return false;
+    }
+    for (int i = 0; i < value.length(); ++i) {
+        if (!value.at(i).isDigit()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isApiHashValue(const QString &value)
+{
+    if (value.length() != 32) {
+        return false;
+    }
+    for (int i = 0; i < value.length(); ++i) {
+        const QChar ch = value.at(i);
+        const bool ok = ch.isDigit()
+                || (ch >= QLatin1Char('a') && ch <= QLatin1Char('f'))
+                || (ch >= QLatin1Char('A') && ch <= QLatin1Char('F'));
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool writeApiEnvFile(const QString &apiId, const QString &apiHash, QString *error)
+{
+    QDir().mkpath(QString::fromLatin1(kLogDir));
+
+    QFile file(QString::fromLatin1(kTgxApiEnvPath));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (error) {
+            *error = file.errorString();
+        }
+        return false;
+    }
+
+    QTextStream stream(&file);
+    stream << "TG_API_ID=" << apiId << "\n";
+    stream << "TG_API_HASH=" << apiHash << "\n";
+    stream.flush();
+    file.flush();
+    return true;
+}
+
+bool ensureDefaultApiEnvFile(QString *error, bool *created)
+{
+    if (created) {
+        *created = false;
+    }
+
+    if (QFile::exists(QString::fromLatin1(kTgxApiEnvPath))) {
+        return true;
+    }
+
+    if (!writeApiEnvFile(QString::fromLatin1(kDefaultApiId), QString::fromLatin1(kDefaultApiHash), error)) {
+        return false;
+    }
+
+    if (created) {
+        *created = true;
+    }
+    return true;
+}
+
+bool ensureApiEnvironment(QStringList *env, QStringList *loadedKeys)
+{
+    QString error;
+    bool created = false;
+    if (!ensureDefaultApiEnvFile(&error, &created)) {
+        appendLog(QString("default api config write failed: %1").arg(error));
+        return false;
+    }
+    if (created) {
+        appendLog(QString("default api config created: %1 id_len=%2 hash_len=%3")
+                .arg(QString::fromLatin1(kTgxApiEnvPath))
+                .arg(QString::fromLatin1(kDefaultApiId).length())
+                .arg(QString::fromLatin1(kDefaultApiHash).length()));
+    }
+
+    // TBBX's env file is only a compatibility fallback. The TGXBB10 env must
+    // win because it contains the user-visible/default API configuration.
+    loadEnvFile(env, QString::fromLatin1(kTbbxApiEnvPath), loadedKeys);
+    loadEnvFile(env, QString::fromLatin1(kTgxApiEnvPath), loadedKeys);
+
+    if (environmentValue(*env, QString::fromLatin1("TG_API_ID")).isEmpty()
+            || environmentValue(*env, QString::fromLatin1("TG_API_HASH")).isEmpty()) {
+        setEnvironmentValue(env, QString::fromLatin1("TG_API_ID"), QString::fromLatin1(kDefaultApiId));
+        setEnvironmentValue(env, QString::fromLatin1("TG_API_HASH"), QString::fromLatin1(kDefaultApiHash));
+        if (!writeApiEnvFile(QString::fromLatin1(kDefaultApiId), QString::fromLatin1(kDefaultApiHash), &error)) {
+            appendLog(QString("default api config repair failed: %1").arg(error));
+            return false;
+        }
+        appendLog(QString("default api config repaired: %1 id_len=%2 hash_len=%3")
+                .arg(QString::fromLatin1(kTgxApiEnvPath))
+                .arg(QString::fromLatin1(kDefaultApiId).length())
+                .arg(QString::fromLatin1(kDefaultApiHash).length()));
+    }
+
+    return true;
+}
+
+QString readTextFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+    return QString::fromLocal8Bit(file.readAll());
+}
+
+QString processStateName(QProcess::ProcessState state)
+{
+    if (state == QProcess::NotRunning) {
+        return QString::fromLatin1("not-running");
+    }
+    if (state == QProcess::Starting) {
+        return QString::fromLatin1("starting");
+    }
+    return QString::fromLatin1("running");
+}
+
+QString exitStatusName(QProcess::ExitStatus status)
+{
+    return status == QProcess::NormalExit
+            ? QString::fromLatin1("normal")
+            : QString::fromLatin1("crash");
+}
+
+void ensureSmokeDataDir(const QString &path)
+{
+    QDir dir;
+    const bool ok = dir.mkpath(path);
+    appendLog(QString("mkpath %1: %2 exists=%3")
+            .arg(path)
+            .arg(ok ? "ok" : "fail")
+            .arg(QDir(path).exists() ? "yes" : "no"));
+}
+
+bool removePathRecursively(const QString &path)
+{
+    QFileInfo info(path);
+    if (!info.exists()) {
+        return true;
+    }
+    if (info.isFile() || info.isSymLink()) {
+        return QFile::remove(path);
+    }
+    if (!info.isDir()) {
+        return false;
+    }
+
+    QDir dir(path);
+    QFileInfoList entries = dir.entryInfoList(
+            QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs | QDir::Hidden | QDir::System);
+    for (int i = 0; i < entries.count(); ++i) {
+        if (!removePathRecursively(entries.at(i).absoluteFilePath())) {
+            return false;
+        }
+    }
+    return QDir().rmdir(path);
+}
+
+void prepareBackendDataDirs(QString *dbDir, QString *filesDir)
+{
+    const QString smokeDataDir = QString::fromLatin1(kLogDir);
+    *dbDir = smokeDataDir + QString::fromLatin1("/tdlib-db");
+    *filesDir = smokeDataDir + QString::fromLatin1("/tdlib-files");
+    ensureSmokeDataDir(*dbDir);
+    ensureSmokeDataDir(*filesDir);
+}
+
+void prepareCommonBackendEnvironment(QStringList *env, const QString &dbDir, const QString &filesDir)
+{
+    setEnvironmentValue(env, QString::fromLatin1("LD_LIBRARY_PATH"),
+            QString::fromLatin1("app/native:app/native/lib:/usr/lib/qt4/lib"));
+    setEnvironmentValue(env, QString::fromLatin1("OPENSSL_armcap"), QString::fromLatin1("0"));
+    setEnvironmentValue(env, QString::fromLatin1("TD_BACKEND_MODE"), QString::fromLatin1("direct"));
+    setEnvironmentValue(env, QString::fromLatin1("TD_RAISE_RLIMIT"), QString::fromLatin1("0"));
+    setEnvironmentValue(env, QString::fromLatin1("TD_AUTO_SET_PARAMS"), QString::fromLatin1("1"));
+    setEnvironmentValue(env, QString::fromLatin1("TD_USE_FILE_DATABASE"), QString::fromLatin1("1"));
+    setEnvironmentValue(env, QString::fromLatin1("TD_USE_CHAT_INFO_DATABASE"), QString::fromLatin1("1"));
+    setEnvironmentValue(env, QString::fromLatin1("TD_USE_MESSAGE_DATABASE"), QString::fromLatin1("1"));
+    setEnvironmentValue(env, QString::fromLatin1("TD_USE_SECRET_CHATS"), QString::fromLatin1("0"));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_DB_DIR"), dbDir);
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_FILES_DIR"), filesDir);
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_FILE"), QString::fromLatin1(kTdlibLogPath));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_MIRROR_FILE"), QString::fromLatin1(kTdlibMirrorLogPath));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_VERBOSITY"), QString::fromLatin1("2"));
+    setEnvironmentValue(env, QString::fromLatin1("BACKEND_LOG_STDERR"), QString::fromLatin1("1"));
+    setEnvironmentValue(env, QString::fromLatin1("BACKEND_EVENTS_FILE"), QString::fromLatin1(kBackendEventsPath));
+}
+
+bool packageFilesReady(QStringList *report)
+{
+    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
+    const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+
+    if (report) {
+        *report << QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no");
+        *report << QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
+        *report << QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no");
+    }
+
+    return QFile::exists(backendPath) && QFile::exists(tdlibPath) && QFile::exists(zlibPath);
+}
+
+void stopBackend(QProcess *backend)
+{
+    if (!backend || backend->state() == QProcess::NotRunning) {
+        return;
+    }
+
+    backend->write("quit\n");
+    backend->waitForBytesWritten(1000);
+    if (!backend->waitForFinished(3000)) {
+        backend->terminate();
+        if (!backend->waitForFinished(2000)) {
+            backend->kill();
+            backend->waitForFinished(2000);
+        }
+    }
+}
+
+bool textHasAuthReady(const QString &text)
+{
+    return text.contains(QString::fromLatin1("authorizationStateReady"))
+            || text.contains(QString::fromLatin1("\"state\":\"Ready\""))
+            || text.contains(QString::fromLatin1("AUTH_STATE Ready"));
+}
+
+bool textHasAuthWait(const QString &text)
+{
+    return text.contains(QString::fromLatin1("NEED phone"))
+            || text.contains(QString::fromLatin1("NEED code"))
+            || text.contains(QString::fromLatin1("NEED password"))
+            || text.contains(QString::fromLatin1("authorizationStateWaitPhoneNumber"))
+            || text.contains(QString::fromLatin1("authorizationStateWaitCode"))
+            || text.contains(QString::fromLatin1("authorizationStateWaitPassword"))
+            || text.contains(QString::fromLatin1("WaitPhoneNumber"))
+            || text.contains(QString::fromLatin1("WaitCode"))
+            || text.contains(QString::fromLatin1("WaitPassword"));
+}
+
+bool textHasBackendFailure(const QString &text)
+{
+    return text.contains(QString::fromLatin1("FATAL "))
+            || text.contains(QString::fromLatin1("DB_LOCK busy"))
+            || text.contains(QString::fromLatin1("TD_ERROR"))
+            || text.contains(QString::fromLatin1("\"type\":\"td_error\""));
+}
+
+QString codeDeliverySuffix(const QString &text)
+{
+    if (text.contains(QString::fromLatin1("\"delivery\":\"sms\""))
+            || text.contains(QString::fromLatin1("CODE_INFO type=sms"))
+            || text.contains(QString::fromLatin1("authenticationCodeTypeSms"))) {
+        return QString::fromLatin1("SMS");
+    }
+    if (text.contains(QString::fromLatin1("\"delivery\":\"telegram_message\""))
+            || text.contains(QString::fromLatin1("CODE_INFO type=telegram_message"))
+            || text.contains(QString::fromLatin1("authenticationCodeTypeTelegramMessage"))) {
+        return QString::fromLatin1("TELEGRAM_MESSAGE");
+    }
+    if (text.contains(QString::fromLatin1("\"delivery\":\"call\""))
+            || text.contains(QString::fromLatin1("CODE_INFO type=call"))
+            || text.contains(QString::fromLatin1("authenticationCodeTypeCall"))) {
+        return QString::fromLatin1("CALL");
+    }
+    if (text.contains(QString::fromLatin1("\"delivery\":\"flash_call\""))
+            || text.contains(QString::fromLatin1("CODE_INFO type=flash_call"))
+            || text.contains(QString::fromLatin1("authenticationCodeTypeFlashCall"))) {
+        return QString::fromLatin1("FLASH_CALL");
+    }
+    if (text.contains(QString::fromLatin1("\"delivery\":\"missed_call\""))
+            || text.contains(QString::fromLatin1("CODE_INFO type=missed_call"))
+            || text.contains(QString::fromLatin1("authenticationCodeTypeMissedCall"))) {
+        return QString::fromLatin1("MISSED_CALL");
+    }
+    return QString();
+}
+
+QString codeRequestResult(const QString &base, const QString &text)
+{
+    const QString suffix = codeDeliverySuffix(text);
+    return suffix.isEmpty()
+            ? base
+            : base + QString::fromLatin1("_") + suffix;
+}
+
+int jsonValueOffset(const QString &line, const QString &key)
+{
+    const QString compactPattern = QString::fromLatin1("\"") + key + QString::fromLatin1("\":");
+    int pos = line.indexOf(compactPattern);
+    if (pos >= 0) {
+        pos += compactPattern.length();
+    } else {
+        const QString spacedPattern = QString::fromLatin1("\"") + key + QString::fromLatin1("\"");
+        pos = line.indexOf(spacedPattern);
+        if (pos < 0) {
+            return -1;
+        }
+        pos += spacedPattern.length();
+        while (pos < line.length() && line.at(pos).isSpace()) {
+            ++pos;
+        }
+        if (pos >= line.length() || line.at(pos) != QLatin1Char(':')) {
+            return -1;
+        }
+        ++pos;
+    }
+
+    int valuePos = pos;
+    while (valuePos < line.length() && line.at(valuePos).isSpace()) {
+        ++valuePos;
+    }
+    return valuePos;
+}
+
+QString unescapeJsonString(const QString &value)
+{
+    QString result;
+    result.reserve(value.length());
+    for (int i = 0; i < value.length(); ++i) {
+        const QChar ch = value.at(i);
+        if (ch != QLatin1Char('\\') || i + 1 >= value.length()) {
+            result.append(ch);
+            continue;
+        }
+
+        const QChar esc = value.at(++i);
+        if (esc == QLatin1Char('n')) {
+            result.append(QLatin1Char('\n'));
+        } else if (esc == QLatin1Char('r')) {
+            result.append(QLatin1Char('\r'));
+        } else if (esc == QLatin1Char('t')) {
+            result.append(QLatin1Char('\t'));
+        } else if (esc == QLatin1Char('"')) {
+            result.append(QLatin1Char('"'));
+        } else if (esc == QLatin1Char('\\')) {
+            result.append(QLatin1Char('\\'));
+        } else if (esc == QLatin1Char('/')) {
+            result.append(QLatin1Char('/'));
+        } else {
+            result.append(esc);
+        }
+    }
+    return result;
+}
+
+QString jsonStringValue(const QString &line, const QString &key)
+{
+    int pos = jsonValueOffset(line, key);
+    if (pos < 0 || pos >= line.length() || line.at(pos) != QLatin1Char('"')) {
+        return QString();
+    }
+
+    ++pos;
+    QString raw;
+    bool escaped = false;
+    for (int i = pos; i < line.length(); ++i) {
+        const QChar ch = line.at(i);
+        if (escaped) {
+            raw.append(QLatin1Char('\\'));
+            raw.append(ch);
+            escaped = false;
+            continue;
+        }
+        if (ch == QLatin1Char('\\')) {
+            escaped = true;
+            continue;
+        }
+        if (ch == QLatin1Char('"')) {
+            break;
+        }
+        raw.append(ch);
+    }
+
+    return unescapeJsonString(raw).trimmed();
+}
+
+qint64 jsonIntegerValue(const QString &line, const QString &key, bool *ok)
+{
+    if (ok) {
+        *ok = false;
+    }
+
+    int pos = jsonValueOffset(line, key);
+    if (pos < 0 || pos >= line.length()) {
+        return 0;
+    }
+
+    int end = pos;
+    if (line.at(end) == QLatin1Char('-')) {
+        ++end;
+    }
+    while (end < line.length() && line.at(end).isDigit()) {
+        ++end;
+    }
+    if (end <= pos) {
+        return 0;
+    }
+
+    bool localOk = false;
+    const qint64 value = line.mid(pos, end - pos).toLongLong(&localOk);
+    if (ok) {
+        *ok = localOk;
+    }
+    return localOk ? value : 0;
+}
+
+bool jsonBoolValue(const QString &line, const QString &key, bool defaultValue = false)
+{
+    const int pos = jsonValueOffset(line, key);
+    if (pos < 0) {
+        return defaultValue;
+    }
+    return line.mid(pos, 4) == QString::fromLatin1("true");
+}
+
+QString formatChatDate(qint64 timestamp)
+{
+    if (timestamp <= 0) {
+        return QString();
+    }
+
+    const QDateTime when = QDateTime::fromTime_t(static_cast<uint>(timestamp)).toLocalTime();
+    const QDate today = QDate::currentDate();
+    if (when.date() == today) {
+        return when.toString(QString::fromLatin1("hh:mm"));
+    }
+    if (when.date().year() == today.year()) {
+        return when.toString(QString::fromLatin1("MM-dd"));
+    }
+    return when.toString(QString::fromLatin1("yyyy-MM"));
+}
+
+QString avatarColorForText(const QString &text)
+{
+    static const char *kColors[] = {
+        "#35a7df", "#d96fa8", "#8e5ad7", "#ff9650",
+        "#44b28f", "#607d8b", "#bd6b73", "#7e8bd6"
+    };
+    uint hash = 0;
+    for (int i = 0; i < text.length(); ++i) {
+        hash = hash * 33u + text.at(i).unicode();
+    }
+    return QString::fromLatin1(kColors[hash % (sizeof(kColors) / sizeof(kColors[0]))]);
+}
+
+QString avatarInitials(const QString &title)
+{
+    const QString trimmed = title.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString::fromLatin1("T");
+    }
+
+    QString result;
+    const QStringList parts = trimmed.split(QLatin1Char(' '), QString::SkipEmptyParts);
+    for (int i = 0; i < parts.count() && result.length() < 2; ++i) {
+        const QString part = parts.at(i).trimmed();
+        if (!part.isEmpty()) {
+            result.append(part.at(0).toUpper());
+        }
+    }
+
+    if (result.isEmpty()) {
+        result = trimmed.at(0).toUpper();
+    }
+    return result;
+}
+
+bool isChatEventLine(const QString &line)
+{
+    return line.contains(QString::fromLatin1("\"type\":\"chat\""))
+            || line.contains(QString::fromLatin1("\"type\": \"chat\""))
+            || (line.contains(QString::fromLatin1("\"chat\""))
+                    && line.contains(QString::fromLatin1("\"title\""))
+                    && line.contains(QString::fromLatin1("\"id\"")));
+}
+
+bool isMessageEventLine(const QString &line)
+{
+    return line.contains(QString::fromLatin1("\"type\":\"message\""))
+            || line.contains(QString::fromLatin1("\"type\": \"message\""))
+            || line.contains(QString::fromLatin1("\"type\":\"message_new\""))
+            || line.contains(QString::fromLatin1("\"type\": \"message_new\""));
+}
+
+void insertMessageRowChronological(ArrayDataModel *model, const QVariantMap &row)
+{
+    if (!model) {
+        return;
+    }
+
+    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
+    int insertAt = model->size();
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantList indexPath;
+        indexPath << i;
+        const QVariantMap existing = model->data(indexPath).toMap();
+        const qint64 existingDate = existing.value(QString::fromLatin1("dateValue")).toLongLong();
+        if (existingDate > rowDate) {
+            insertAt = i;
+            break;
+        }
+    }
+    model->insert(insertAt, QVariant(row));
+}
+
+int newestChatInsertIndex(ArrayDataModel *model, qint64 rowDate)
+{
+    if (!model) {
+        return 0;
+    }
+
+    for (int i = 0; i < model->size(); ++i) {
+        const QVariantMap existing = model->value(i).toMap();
+        const qint64 existingDate = existing.value(QString::fromLatin1("dateValue")).toLongLong();
+        if (existingDate < rowDate) {
+            return i;
+        }
+    }
+    return model->size();
+}
+
+bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
+{
+    if (!model) {
+        return false;
+    }
+
+    const QString chatId = row.value(QString::fromLatin1("chatId")).toString();
+    bool inserted = true;
+    if (!chatId.isEmpty()) {
+        for (int i = 0; i < model->size(); ++i) {
+            const QVariantMap existing = model->value(i).toMap();
+            if (existing.value(QString::fromLatin1("chatId")).toString() == chatId) {
+                model->removeAt(i);
+                inserted = false;
+                break;
+            }
+        }
+    }
+
+    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
+    model->insert(newestChatInsertIndex(model, rowDate), QVariant(row));
+    return inserted;
+}
+
+QString imageSourceForLocalPath(const QString &path)
+{
+    if (path.isEmpty() || !QFileInfo(path).exists()) {
+        return QString();
+    }
+    return QString::fromLatin1("file://") + path;
+}
+
+void updateChatAvatarSource(ArrayDataModel *model, const QString &photoSmallId, const QString &avatarSource)
+{
+    if (!model || photoSmallId.isEmpty() || avatarSource.isEmpty()) {
+        return;
+    }
+
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("photoSmallId")).toString() != photoSmallId) {
+            continue;
+        }
+        if (row.value(QString::fromLatin1("avatarSource")).toString() == avatarSource) {
+            continue;
+        }
+        row.insert(QString::fromLatin1("avatarSource"), avatarSource);
+        model->replace(i, QVariant(row));
+    }
+}
+
+bool replacePendingOutgoingDuplicate(ArrayDataModel *model, const QVariantMap &row)
+{
+    if (!model || !row.value(QString::fromLatin1("outgoing")).toBool()) {
+        return false;
+    }
+
+    const QString rowText = row.value(QString::fromLatin1("text")).toString().trimmed();
+    if (rowText.isEmpty()) {
+        return false;
+    }
+
+    const QString rowChatId = row.value(QString::fromLatin1("chatId")).toString();
+    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
+    for (int i = model->size() - 1; i >= 0; --i) {
+        QVariantList indexPath;
+        indexPath << i;
+        const QVariantMap existing = model->data(indexPath).toMap();
+        if (!existing.value(QString::fromLatin1("outgoing")).toBool()) {
+            continue;
+        }
+        if (existing.value(QString::fromLatin1("chatId")).toString() != rowChatId) {
+            continue;
+        }
+        if (existing.value(QString::fromLatin1("text")).toString().trimmed() != rowText) {
+            continue;
+        }
+
+        const QString existingState = existing.value(QString::fromLatin1("sendingState")).toString();
+        const QString rowState = row.value(QString::fromLatin1("sendingState")).toString();
+        const QString existingId = existing.value(QString::fromLatin1("messageId")).toString();
+        const QString rowId = row.value(QString::fromLatin1("messageId")).toString();
+        const qint64 existingDate = existing.value(QString::fromLatin1("dateValue")).toLongLong();
+        const qint64 diff = rowDate > existingDate ? rowDate - existingDate : existingDate - rowDate;
+        const bool looksLikePendingPair = !existingState.isEmpty()
+                || !rowState.isEmpty()
+                || existingId.startsWith(QLatin1Char('-'))
+                || rowId.startsWith(QLatin1Char('-'))
+                || existingDate == 0
+                || rowDate == 0;
+        if (looksLikePendingPair && diff <= 600) {
+            model->replace(i, QVariant(row));
+            return true;
+        }
+    }
+    return false;
+}
+
+QString readTextFileFromOffset(const QString &path, qint64 *offset)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+
+    if (offset && *offset > 0 && *offset < file.size()) {
+        file.seek(*offset);
+    } else if (offset && *offset >= file.size()) {
+        return QString();
+    }
+
+    const QByteArray data = file.readAll();
+    if (offset) {
+        *offset = file.pos();
+    }
+    return QString::fromLocal8Bit(data);
+}
+
+bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringList *seenIds,
+        const QMap<QString, QString> *photoFileSources = 0)
+{
+    if (!model || !isChatEventLine(line)) {
+        return false;
+    }
+
+    bool idOk = false;
+    const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+    const QString chatIdText = idOk ? QString::number(chatId) : QString();
+
+    QString title = jsonStringValue(line, QString::fromLatin1("title"));
+    if (title.isEmpty()) {
+        title = QString::fromLatin1("Untitled chat");
+    }
+
+    QString lastText = jsonStringValue(line, QString::fromLatin1("last_text"));
+    if (lastText.isEmpty()) {
+        const QString contentType = jsonStringValue(line, QString::fromLatin1("last_content_type"));
+        if (!contentType.isEmpty()) {
+            lastText = contentType;
+        }
+    }
+    if (lastText.isEmpty()) {
+        lastText = QString::fromLatin1("No recent messages");
+    }
+
+    bool unreadOk = false;
+    const qint64 unread = jsonIntegerValue(line, QString::fromLatin1("unread_count"), &unreadOk);
+    bool dateOk = false;
+    const qint64 lastDate = jsonIntegerValue(line, QString::fromLatin1("last_date"), &dateOk);
+    bool photoOk = false;
+    const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
+    const QString photoSmallIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
+    const bool muted = jsonBoolValue(line, QString::fromLatin1("muted"));
+    const bool lastOutgoing = jsonBoolValue(line, QString::fromLatin1("last_outgoing"));
+    QString avatarSource;
+    if (photoFileSources && !photoSmallIdText.isEmpty()) {
+        avatarSource = photoFileSources->value(photoSmallIdText);
+    }
+    if (avatarSource.isEmpty() && title == QString::fromLatin1("Telegram")) {
+        avatarSource = QString::fromLatin1("asset:///icons/telegram.png");
+    }
+
+    QVariantMap row;
+    row.insert(QString::fromLatin1("title"), title);
+    row.insert(QString::fromLatin1("lastText"), lastText);
+    row.insert(QString::fromLatin1("chatId"), chatIdText);
+    row.insert(QString::fromLatin1("chatType"), jsonStringValue(line, QString::fromLatin1("chat_type")));
+    row.insert(QString::fromLatin1("dateText"), dateOk ? formatChatDate(lastDate) : QString());
+    row.insert(QString::fromLatin1("dateValue"), dateOk ? lastDate : 0);
+    row.insert(QString::fromLatin1("unreadText"), (unreadOk && unread > 0) ? QString::number(unread) : QString());
+    row.insert(QString::fromLatin1("photoSmallId"), photoSmallIdText);
+    row.insert(QString::fromLatin1("avatarSource"), avatarSource);
+    row.insert(QString::fromLatin1("avatarInitials"), avatarInitials(title));
+    row.insert(QString::fromLatin1("avatarColor"), title == QString::fromLatin1("Telegram") ? QString::fromLatin1("#35a7df") : avatarColorForText(title));
+    row.insert(QString::fromLatin1("muted"), muted);
+    row.insert(QString::fromLatin1("lastOutgoing"), lastOutgoing);
+
+    const bool inserted = upsertChatRowNewestFirst(model, row);
+    if (seenIds && !chatIdText.isEmpty() && !seenIds->contains(chatIdText)) {
+        seenIds->append(chatIdText);
+    }
+    return inserted;
+}
+
+bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
+        QStringList *seenIds, bool chronological)
+{
+    if (!model || currentChatId.isEmpty() || !isMessageEventLine(line)) {
+        return false;
+    }
+
+    bool chatOk = false;
+    const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+    const QString chatIdText = chatOk ? QString::number(chatId) : QString();
+    if (chatIdText != currentChatId) {
+        return false;
+    }
+
+    bool messageOk = false;
+    const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &messageOk);
+    const QString messageIdText = messageOk ? QString::number(messageId) : QString();
+    if (seenIds && !messageIdText.isEmpty() && seenIds->contains(messageIdText)) {
+        return false;
+    }
+
+    QString text = jsonStringValue(line, QString::fromLatin1("text"));
+    QString contentType = jsonStringValue(line, QString::fromLatin1("content_type"));
+    if (contentType.isEmpty()) {
+        contentType = jsonStringValue(line, QString::fromLatin1("@type"));
+    }
+    if (text.isEmpty()) {
+        text = contentType.isEmpty() ? QString::fromLatin1("[message]") : contentType;
+    }
+
+    QString sender = jsonStringValue(line, QString::fromLatin1("sender_name"));
+    if (sender.isEmpty()) {
+        bool senderOk = false;
+        const qint64 senderUserId = jsonIntegerValue(line, QString::fromLatin1("sender_user_id"), &senderOk);
+        sender = senderOk ? QString("user %1").arg(senderUserId) : QString::fromLatin1("Telegram");
+    }
+
+    bool dateOk = false;
+    const qint64 date = jsonIntegerValue(line, QString::fromLatin1("date"), &dateOk);
+    const bool outgoing = jsonBoolValue(line, QString::fromLatin1("outgoing"),
+            jsonBoolValue(line, QString::fromLatin1("is_outgoing")));
+    const QString sendingState = jsonStringValue(line, QString::fromLatin1("sending_state"));
+
+    QVariantMap row;
+    row.insert(QString::fromLatin1("messageId"), messageIdText);
+    row.insert(QString::fromLatin1("chatId"), chatIdText);
+    row.insert(QString::fromLatin1("sender"), sender);
+    row.insert(QString::fromLatin1("text"), text);
+    row.insert(QString::fromLatin1("contentType"), contentType);
+    row.insert(QString::fromLatin1("dateText"), dateOk ? formatChatDate(date) : QString());
+    row.insert(QString::fromLatin1("dateValue"), dateOk ? date : 0);
+    row.insert(QString::fromLatin1("outgoing"), outgoing);
+    row.insert(QString::fromLatin1("sendingState"), sendingState);
+
+    if (replacePendingOutgoingDuplicate(model, row)) {
+        if (seenIds && !messageIdText.isEmpty()) {
+            seenIds->append(messageIdText);
+        }
+        return false;
+    }
+
+    if (chronological) {
+        insertMessageRowChronological(model, row);
+    } else {
+        model->append(QVariant(row));
+    }
+    if (seenIds && !messageIdText.isEmpty()) {
+        seenIds->append(messageIdText);
+    }
+    return true;
+}
+
+int appendChatRowsFromText(ArrayDataModel *model, const QString &text)
+{
+    if (!model) {
+        return 0;
+    }
+
+    QStringList seenIds;
+    int count = 0;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (int i = 0; i < lines.count(); ++i) {
+        const QString line = lines.at(i).trimmed();
+        if (appendChatRowFromLine(model, line, &seenIds)) {
+            ++count;
+        }
+    }
+    return count;
+}
+}
+
+ApplicationUI::ApplicationUI() :
+        QObject(),
+        m_chatModel(new ArrayDataModel(this)),
+        m_messageModel(new ArrayDataModel(this)),
+        m_backend(0),
+        m_backendPollTimer(new QTimer(this)),
+        m_autoRefreshTimer(new QTimer(this)),
+        m_backendEventsOffset(0),
+        m_statusText(QString::fromLatin1("Starting...")),
+        m_smsCodeRequestResult(),
+        m_authorized(false),
+        m_authStateKnown(false),
+        m_backendReady(false),
+        m_chatsRequested(false),
+        m_loadingChats(false),
+        m_historyRequested(false),
+        m_loadingHistory(false),
+        m_smsCodeRequestRunning(false),
+        m_chatCount(0),
+        m_messageCount(0)
+{
+    m_pTranslator = new QTranslator(this);
+    m_pLocaleHandler = new LocaleHandler(this);
+
+    bool res = QObject::connect(m_pLocaleHandler, SIGNAL(systemLanguageChanged()), this, SLOT(onSystemLanguageChanged()));
+    Q_ASSERT(res);
+    Q_UNUSED(res);
+
+    onSystemLanguageChanged();
+
+    m_backendPollTimer->setInterval(300);
+    connect(m_backendPollTimer, SIGNAL(timeout()), this, SLOT(onBackendPoll()));
+
+    m_autoRefreshTimer->setInterval(20000);
+    connect(m_autoRefreshTimer, SIGNAL(timeout()), this, SLOT(onAutoRefresh()));
+    m_autoRefreshTimer->start();
+
+    QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
+    qml->setContextProperty("app", this);
+    qml->setContextProperty("chatModel", m_chatModel);
+    qml->setContextProperty("messageModel", m_messageModel);
+
+    AbstractPane *root = qml->createRootObject<AbstractPane>();
+    Application::instance()->setScene(root);
+    QTimer::singleShot(500, this, SLOT(onDeferredStartup()));
+}
+
+ApplicationUI::~ApplicationUI()
+{
+    if (m_backendPollTimer) {
+        m_backendPollTimer->stop();
+    }
+    if (m_autoRefreshTimer) {
+        m_autoRefreshTimer->stop();
+    }
+    if (m_backend && m_backend->state() != QProcess::NotRunning) {
+        m_backend->write("quit\n");
+        m_backend->waitForBytesWritten(500);
+        if (!m_backend->waitForFinished(1000)) {
+            m_backend->terminate();
+            if (!m_backend->waitForFinished(1000)) {
+                m_backend->kill();
+                m_backend->waitForFinished(1000);
+            }
+        }
+    }
+}
+
+void ApplicationUI::onSystemLanguageChanged()
+{
+    QCoreApplication::instance()->removeTranslator(m_pTranslator);
+    QString locale_string = QLocale().name();
+    QString file_name = QString("TGXBB10_%1").arg(locale_string);
+    if (m_pTranslator->load(file_name, "app/native/qm")) {
+        QCoreApplication::instance()->installTranslator(m_pTranslator);
+    }
+}
+
+bool ApplicationUI::authorized() const
+{
+    return m_authorized;
+}
+
+bool ApplicationUI::authStateKnown() const
+{
+    return m_authStateKnown;
+}
+
+QString ApplicationUI::statusText() const
+{
+    return m_statusText;
+}
+
+int ApplicationUI::messageCount() const
+{
+    return m_messageCount;
+}
+
+QString ApplicationUI::smsCodeRequestResult() const
+{
+    return m_smsCodeRequestResult;
+}
+
+QString ApplicationUI::contactSyncPreference() const
+{
+    return readContactSyncPreference();
+}
+
+void ApplicationUI::setContactSyncPreference(const QString &preference) const
+{
+    writeContactSyncPreference(preference);
+}
+
+void ApplicationUI::setAuthorized(bool authorized)
+{
+    if (authorized) {
+        setAuthStateKnown(true);
+    }
+    if (m_authorized == authorized) {
+        return;
+    }
+
+    m_authorized = authorized;
+    emit authorizedChanged();
+}
+
+void ApplicationUI::setAuthStateKnown(bool known)
+{
+    if (m_authStateKnown == known) {
+        return;
+    }
+
+    m_authStateKnown = known;
+    emit authStateKnownChanged();
+}
+
+void ApplicationUI::setStatusText(const QString &statusText)
+{
+    if (m_statusText == statusText) {
+        return;
+    }
+
+    m_statusText = statusText;
+    appendLog(QString("UI_STATUS: %1").arg(statusText));
+    emit statusTextChanged();
+}
+
+void ApplicationUI::stopBackendForAuthAction(const QString &reason)
+{
+    if (m_backendPollTimer) {
+        m_backendPollTimer->stop();
+    }
+
+    if (m_backend && m_backend->state() != QProcess::NotRunning) {
+        appendLog(QString("auth action '%1': stopping existing td_backend").arg(reason));
+        stopBackend(m_backend);
+    }
+
+    if (m_backend) {
+        m_backend->deleteLater();
+        m_backend = 0;
+    }
+
+    m_backendReady = false;
+    m_chatsRequested = false;
+    m_loadingChats = false;
+    m_historyRequested = false;
+    m_loadingHistory = false;
+}
+
+void ApplicationUI::startTelegram()
+{
+    startBackend();
+}
+
+void ApplicationUI::refreshChats()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return;
+    }
+
+    requestChatsFromBackend();
+}
+
+void ApplicationUI::openChat(const QString &chatId, const QString &title)
+{
+    const QString trimmedChatId = chatId.trimmed();
+    if (trimmedChatId.isEmpty()) {
+        setStatusText(QString::fromLatin1("Chat id is missing."));
+        return;
+    }
+
+    m_currentChatId = trimmedChatId;
+    m_messageModel->clear();
+    m_seenMessageIds.clear();
+    m_messageCount = 0;
+    emit messageCountChanged();
+    m_historyRequested = false;
+    m_loadingHistory = false;
+    setStatusText(QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("chat") : title));
+    requestHistoryFromBackend(m_currentChatId, true);
+}
+
+void ApplicationUI::closeCurrentChat()
+{
+    if (!m_currentChatId.isEmpty() && m_backend && m_backend->state() != QProcess::NotRunning) {
+        const QString command = QString("close %1\n").arg(m_currentChatId);
+        m_backend->write(command.toLocal8Bit());
+        m_backend->waitForBytesWritten(100);
+        appendLog(QString("async send command: %1").arg(command.trimmed()));
+    }
+
+    m_currentChatId.clear();
+    m_messageModel->clear();
+    m_seenMessageIds.clear();
+    m_messageCount = 0;
+    m_historyRequested = false;
+    m_loadingHistory = false;
+    emit messageCountChanged();
+}
+
+void ApplicationUI::refreshCurrentChat()
+{
+    if (m_currentChatId.isEmpty()) {
+        setStatusText(QString::fromLatin1("No chat is open."));
+        return;
+    }
+    m_messageModel->clear();
+    m_seenMessageIds.clear();
+    m_messageCount = 0;
+    emit messageCountChanged();
+    m_historyRequested = false;
+    requestHistoryFromBackend(m_currentChatId, true);
+}
+
+QString ApplicationUI::sendCurrentChatMessage(const QString &text)
+{
+    const QString body = text.trimmed();
+    if (body.isEmpty()) {
+        return QString::fromLatin1("Type a message first.");
+    }
+    if (m_currentChatId.isEmpty()) {
+        return QString::fromLatin1("No chat is open.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return QString::fromLatin1("Connecting to Telegram...");
+    }
+    if (!m_authorized) {
+        setStatusText(QString::fromLatin1("Login is required."));
+        return QString::fromLatin1("Login is required.");
+    }
+
+    const QByteArray encoded = body.toUtf8().toBase64();
+    const QString command = QString("send64 %1 %2\n")
+            .arg(m_currentChatId)
+            .arg(QString::fromLatin1(encoded.constData()));
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(100)) {
+        const QString message = QString("Message send failed: %1").arg(m_backend->errorString());
+        appendLog(message);
+        setStatusText(message);
+        return message;
+    }
+
+    appendLog(QString("async send command: send64 %1 <text>").arg(m_currentChatId));
+    setStatusText(QString::fromLatin1("Sending message..."));
+    return QString::fromLatin1("Sending message...");
+}
+
+QString ApplicationUI::runCurrentChatAction(const QString &action)
+{
+    const QString normalized = action.trimmed().toLower();
+    if (m_currentChatId.isEmpty()) {
+        return QString::fromLatin1("No chat is open.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return QString::fromLatin1("Connecting to Telegram...");
+    }
+    if (!m_authorized) {
+        setStatusText(QString::fromLatin1("Login is required."));
+        return QString::fromLatin1("Login is required.");
+    }
+
+    QString command;
+    QString message;
+    if (normalized == QString::fromLatin1("call")) {
+        command = QString("call_start %1\n").arg(m_currentChatId);
+        message = QString::fromLatin1("Starting call...");
+    } else if (normalized == QString::fromLatin1("mute")) {
+        command = QString("mute_toggle %1\n").arg(m_currentChatId);
+        message = QString::fromLatin1("Toggling notifications...");
+    } else if (normalized == QString::fromLatin1("clear")) {
+        command = QString("clear_history %1\n").arg(m_currentChatId);
+        message = QString::fromLatin1("Clearing chat history...");
+    } else if (normalized == QString::fromLatin1("leave")) {
+        command = QString("leave %1\n").arg(m_currentChatId);
+        message = QString::fromLatin1("Leaving chat...");
+    } else if (normalized == QString::fromLatin1("delete")) {
+        command = QString("delete_chat %1\n").arg(m_currentChatId);
+        message = QString::fromLatin1("Deleting chat...");
+    } else if (normalized == QString::fromLatin1("info")) {
+        command = QString("chat_info %1\n").arg(m_currentChatId);
+        message = QString::fromLatin1("Refreshing chat info...");
+    } else {
+        return QString::fromLatin1("Unsupported chat action.");
+    }
+
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(100)) {
+        const QString error = QString("Chat action failed: %1").arg(m_backend->errorString());
+        appendLog(error);
+        setStatusText(error);
+        return error;
+    }
+
+    appendLog(QString("async send command: %1").arg(command.trimmed()));
+    if (normalized == QString::fromLatin1("clear")) {
+        m_messageModel->clear();
+        m_seenMessageIds.clear();
+        m_messageCount = 0;
+        emit messageCountChanged();
+    }
+    setStatusText(message);
+    return message;
+}
+
+void ApplicationUI::onDeferredStartup()
+{
+    startTelegram();
+}
+
+void ApplicationUI::startBackend()
+{
+    if (m_backend && m_backend->state() != QProcess::NotRunning) {
+        if (!m_authorized) {
+            m_backend->write("state\n");
+            m_backend->write("params\n");
+            m_backend->write("state\n");
+            m_backend->waitForBytesWritten(100);
+        } else {
+            requestChatsFromBackend();
+        }
+        return;
+    }
+
+    resetLogs();
+    m_backendEventsOffset = 0;
+    m_backendReady = false;
+    m_chatsRequested = false;
+    m_loadingChats = false;
+    m_historyRequested = false;
+    m_loadingHistory = false;
+    m_chatCount = 0;
+    m_seenChatIds.clear();
+    m_requestedPhotoFileIds.clear();
+    m_photoFileSources.clear();
+    if (!m_authorized) {
+        setAuthStateKnown(false);
+    }
+    setStatusText(QString::fromLatin1("Starting Telegram backend..."));
+
+    QStringList packageReport;
+    if (!packageFilesReady(&packageReport)) {
+        appendLog(packageReport.join(QString::fromLatin1("\n")));
+        setStatusText(QString::fromLatin1("Telegram backend files are missing."));
+        return;
+    }
+    appendLog(packageReport.join(QString::fromLatin1("\n")));
+
+    QString dbDir;
+    QString filesDir;
+    prepareBackendDataDirs(&dbDir, &filesDir);
+
+    QStringList env = QProcess::systemEnvironment();
+    QStringList loadedKeys;
+    prepareCommonBackendEnvironment(&env, dbDir, filesDir);
+    if (!ensureApiEnvironment(&env, &loadedKeys)) {
+        setStatusText(QString::fromLatin1("API config could not be prepared."));
+        return;
+    }
+    appendLog(QString("api env keys loaded: %1").arg(loadedKeys.isEmpty() ? QString::fromLatin1("(none)") : loadedKeys.join(QString::fromLatin1(","))));
+
+    if (m_backend) {
+        m_backend->deleteLater();
+        m_backend = 0;
+    }
+
+    m_backend = new QProcess(this);
+    connect(m_backend, SIGNAL(started()), this, SLOT(onBackendStarted()));
+    connect(m_backend, SIGNAL(readyRead()), this, SLOT(onBackendReadyRead()));
+    connect(m_backend, SIGNAL(finished(int,QProcess::ExitStatus)), this, SLOT(onBackendFinished(int,QProcess::ExitStatus)));
+    connect(m_backend, SIGNAL(error(QProcess::ProcessError)), this, SLOT(onBackendError(QProcess::ProcessError)));
+    m_backend->setWorkingDirectory(QDir::currentPath());
+    m_backend->setEnvironment(env);
+    m_backend->setProcessChannelMode(QProcess::MergedChannels);
+    m_backend->start(QString::fromLatin1("app/native/td_backend"), QIODevice::ReadWrite);
+    if (m_backendPollTimer && !m_backendPollTimer->isActive()) {
+        m_backendPollTimer->start();
+    }
+}
+
+void ApplicationUI::onBackendStarted()
+{
+    appendLog("async td_backend started");
+    setStatusText(QString::fromLatin1("Connecting to Telegram..."));
+    if (!m_backend) {
+        return;
+    }
+
+    m_backend->write("state\n");
+    m_backend->write("params\n");
+    m_backend->write("state\n");
+    m_backend->waitForBytesWritten(100);
+}
+
+void ApplicationUI::requestChatsFromBackend()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return;
+    }
+
+    if (!m_authorized) {
+        setStatusText(QString::fromLatin1("Login is required."));
+        m_backend->write("state\n");
+        m_backend->write("params\n");
+        m_backend->write("state\n");
+        m_backend->waitForBytesWritten(100);
+        return;
+    }
+
+    if (m_chatsRequested) {
+        setStatusText(QString::fromLatin1("Loading chats..."));
+        return;
+    }
+
+    m_chatsRequested = true;
+    m_loadingChats = true;
+    setStatusText(QString::fromLatin1("Loading chats..."));
+    m_backend->write("chats\n");
+    if (!m_backend->waitForBytesWritten(100)) {
+        appendLog(QString("async chats write warning: %1").arg(m_backend->errorString()));
+    } else {
+        appendLog("async send command: chats");
+    }
+}
+
+void ApplicationUI::requestHistoryFromBackend(const QString &chatId, bool clear)
+{
+    if (chatId.trimmed().isEmpty()) {
+        setStatusText(QString::fromLatin1("Chat id is missing."));
+        return;
+    }
+
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return;
+    }
+
+    if (!m_authorized) {
+        setStatusText(QString::fromLatin1("Login is required."));
+        m_backend->write("state\n");
+        m_backend->write("params\n");
+        m_backend->write("state\n");
+        m_backend->waitForBytesWritten(100);
+        return;
+    }
+
+    if (m_historyRequested && m_currentChatId == chatId) {
+        setStatusText(QString::fromLatin1("Loading chat history..."));
+        return;
+    }
+
+    m_historyRequested = true;
+    m_loadingHistory = true;
+    setStatusText(QString::fromLatin1("Loading chat history..."));
+
+    const QString command = clear
+            ? QString("open %1\n").arg(chatId)
+            : QString("history %1 50\n").arg(chatId);
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(100)) {
+        appendLog(QString("async history write warning: %1").arg(m_backend->errorString()));
+    } else {
+        appendLog(QString("async send command: %1").arg(command.trimmed()));
+    }
+}
+
+void ApplicationUI::onBackendReadyRead()
+{
+    if (!m_backend) {
+        return;
+    }
+
+    const QString text = QString::fromLocal8Bit(m_backend->readAll());
+    if (!text.isEmpty()) {
+        handleBackendText(text);
+    }
+
+    onBackendPoll();
+}
+
+void ApplicationUI::onBackendPoll()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        return;
+    }
+
+    const QString eventsText = readTextFileFromOffset(QString::fromLatin1(kBackendEventsPath), &m_backendEventsOffset);
+    if (!eventsText.isEmpty()) {
+        handleBackendEvents(eventsText);
+    }
+}
+
+void ApplicationUI::handleBackendText(const QString &text)
+{
+    if (text.contains(QString::fromLatin1("BACKEND_READY"))) {
+        m_backendReady = true;
+    }
+
+    if (textHasAuthReady(text)) {
+        setAuthStateKnown(true);
+        setAuthorized(true);
+        if (!m_currentChatId.isEmpty() && !m_loadingHistory && m_messageCount <= 0) {
+            requestHistoryFromBackend(m_currentChatId, true);
+        } else if (!m_loadingChats && m_chatCount <= 0) {
+            requestChatsFromBackend();
+        }
+        return;
+    }
+
+    if (textHasAuthWait(text)) {
+        setAuthStateKnown(true);
+        setAuthorized(false);
+        setStatusText(QString::fromLatin1("Login is required."));
+    }
+
+    if (textHasBackendFailure(text)) {
+        setAuthStateKnown(true);
+        setStatusText(QString::fromLatin1("Telegram backend reported an error."));
+        appendLog("ASYNC_BACKEND_TEXT_FAILURE_BEGIN");
+        appendLog(text);
+        appendLog("ASYNC_BACKEND_TEXT_FAILURE_END");
+    }
+}
+
+void ApplicationUI::handleBackendEvents(const QString &text)
+{
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (int i = 0; i < lines.count(); ++i) {
+        const QString line = lines.at(i).trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"backend_ready\""))) {
+            m_backendReady = true;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"auth_state\""))) {
+            const QString state = jsonStringValue(line, QString::fromLatin1("state"));
+            if (state == QString::fromLatin1("Ready")) {
+                setAuthStateKnown(true);
+                setAuthorized(true);
+                if (!m_currentChatId.isEmpty() && !m_loadingHistory && m_messageCount <= 0) {
+                    requestHistoryFromBackend(m_currentChatId, true);
+                } else if (!m_loadingChats && m_chatCount <= 0) {
+                    requestChatsFromBackend();
+                }
+            } else if (state == QString::fromLatin1("WaitTdlibParameters")) {
+                setStatusText(QString::fromLatin1("Preparing Telegram..."));
+            } else if (state.startsWith(QString::fromLatin1("Wait"))) {
+                setAuthStateKnown(true);
+                setAuthorized(false);
+                setStatusText(QString::fromLatin1("Login is required."));
+            }
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"need\""))) {
+            const QString need = jsonStringValue(line, QString::fromLatin1("what"));
+            if (need == QString::fromLatin1("params")
+                    || need == QString::fromLatin1("tdlib_parameters")
+                    || line.contains(QString::fromLatin1("params"))) {
+                setStatusText(QString::fromLatin1("Preparing Telegram..."));
+            } else {
+                setAuthStateKnown(true);
+                setAuthorized(false);
+                setStatusText(QString::fromLatin1("Login is required."));
+            }
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chats_begin\""))) {
+            if (m_chatModel->size() == 0) {
+                m_seenChatIds.clear();
+                m_chatCount = 0;
+            } else {
+                m_chatCount = m_chatModel->size();
+            }
+            m_loadingChats = true;
+            setStatusText(QString::fromLatin1("Loading chats..."));
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"file\""))) {
+            bool fileIdOk = false;
+            const qint64 fileId = jsonIntegerValue(line, QString::fromLatin1("id"), &fileIdOk);
+            const QString path = jsonStringValue(line, QString::fromLatin1("path"));
+            const QString source = imageSourceForLocalPath(path);
+            if (fileIdOk && !source.isEmpty()) {
+                const QString fileIdText = QString::number(fileId);
+                m_photoFileSources.insert(fileIdText, source);
+                updateChatAvatarSource(m_chatModel, fileIdText, source);
+                appendLog(QString("profile photo ready: id=%1 source=%2").arg(fileIdText).arg(source));
+            }
+            continue;
+        }
+
+        if (appendChatRowFromLine(m_chatModel, line, &m_seenChatIds, &m_photoFileSources)) {
+            ++m_chatCount;
+            bool photoOk = false;
+            const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
+            const QString photoIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
+            if (!photoIdText.isEmpty() && !m_requestedPhotoFileIds.contains(photoIdText)
+                    && m_backend && m_backend->state() != QProcess::NotRunning) {
+                const QString command = QString("downloadp %1\n").arg(photoIdText);
+                m_backend->write(command.toLocal8Bit());
+                m_backend->waitForBytesWritten(50);
+                m_requestedPhotoFileIds.append(photoIdText);
+                appendLog(QString("async send command: downloadp %1 (chat photo)").arg(photoIdText));
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"history_begin\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            if (chatOk && QString::number(chatId) == m_currentChatId) {
+                const bool clear = jsonBoolValue(line, QString::fromLatin1("clear"), true);
+                if (clear) {
+                    m_messageModel->clear();
+                    m_seenMessageIds.clear();
+                    m_messageCount = 0;
+                    emit messageCountChanged();
+                }
+                m_loadingHistory = true;
+                setStatusText(QString::fromLatin1("Loading chat history..."));
+            }
+            continue;
+        }
+
+        const bool liveNewMessage = line.contains(QString::fromLatin1("\"type\":\"message_new\""))
+                || line.contains(QString::fromLatin1("\"type\": \"message_new\""));
+        if (appendMessageRowFromLine(m_messageModel, line, m_currentChatId, &m_seenMessageIds, !liveNewMessage)) {
+            ++m_messageCount;
+            emit messageCountChanged();
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"history_end\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            if (chatOk && QString::number(chatId) == m_currentChatId) {
+                m_loadingHistory = false;
+                m_historyRequested = false;
+                if (m_messageCount > 0) {
+                    setStatusText(QString("Loaded %1 messages.").arg(m_messageCount));
+                } else {
+                    setStatusText(QString::fromLatin1("No messages in this chat yet."));
+                }
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chats_end\""))) {
+            m_loadingChats = false;
+            m_chatsRequested = false;
+            if (m_chatCount > 0) {
+                setStatusText(QString("Loaded %1 chats.").arg(m_chatCount));
+            } else {
+                setStatusText(QString::fromLatin1("No chats received yet."));
+            }
+        }
+    }
+}
+
+void ApplicationUI::onAutoRefresh()
+{
+    if (!m_authorized) {
+        return;
+    }
+    if (!m_currentChatId.isEmpty()) {
+        return;
+    }
+    if (m_chatsRequested || m_loadingChats) {
+        return;
+    }
+
+    requestChatsFromBackend();
+}
+
+void ApplicationUI::onBackendFinished(int exitCode, QProcess::ExitStatus exitStatus)
+{
+    appendLog(QString("async td_backend finished exitCode=%1 exitStatus=%2")
+            .arg(exitCode)
+            .arg(exitStatusName(exitStatus)));
+    m_backendReady = false;
+    m_chatsRequested = false;
+    m_loadingChats = false;
+    m_historyRequested = false;
+    m_loadingHistory = false;
+    if (m_backendPollTimer) {
+        m_backendPollTimer->stop();
+    }
+    if (exitStatus == QProcess::CrashExit) {
+        setAuthStateKnown(true);
+        setStatusText(QString::fromLatin1("Telegram backend crashed."));
+    } else if (m_authorized && m_chatCount > 0) {
+        setStatusText(QString("Loaded %1 chats.").arg(m_chatCount));
+    } else if (!m_authorized) {
+        setAuthStateKnown(true);
+        setStatusText(QString::fromLatin1("Login is required."));
+    }
+}
+
+void ApplicationUI::onBackendError(QProcess::ProcessError error)
+{
+    Q_UNUSED(error);
+    const QString message = m_backend
+            ? QString("Telegram backend error: %1").arg(m_backend->errorString())
+            : QString::fromLatin1("Telegram backend error.");
+    appendLog(message);
+    setAuthStateKnown(true);
+    setStatusText(message);
+}
+
+QString ApplicationUI::runTdlibSmokeTest() const
+{
+    resetLogs();
+
+    QStringList report;
+    report << "TGXBB10 TDLib backend smoke test";
+    report << QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__));
+    report << QString("cwd: %1").arg(QDir::currentPath());
+    report << QString("log: %1").arg(QString::fromLatin1(kLogPath));
+    report << QString("export log: %1").arg(QString::fromLatin1(kExportLogPath));
+    report << QString("backend events: %1").arg(QString::fromLatin1(kBackendEventsPath));
+    appendLog(report.join("\n"));
+
+    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
+    const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    report << QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no");
+    report << QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
+    report << QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no");
+    appendLog(QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no"));
+    appendLog(QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no"));
+    appendLog(QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no"));
+
+    if (!QFile::exists(backendPath)) {
+        appendLog("RESULT: FAIL_NO_BACKEND");
+        return readTextFile(QString::fromLatin1(kLogPath));
+    }
+
+    const QString smokeDataDir = QString::fromLatin1(kLogDir);
+    const QString dbDir = smokeDataDir + QString::fromLatin1("/tdlib-db");
+    const QString filesDir = smokeDataDir + QString::fromLatin1("/tdlib-files");
+    ensureSmokeDataDir(dbDir);
+    ensureSmokeDataDir(filesDir);
+
+    QStringList env = QProcess::systemEnvironment();
+    setEnvironmentValue(&env, QString::fromLatin1("LD_LIBRARY_PATH"),
+            QString::fromLatin1("app/native:app/native/lib:/usr/lib/qt4/lib"));
+    setEnvironmentValue(&env, QString::fromLatin1("OPENSSL_armcap"), QString::fromLatin1("0"));
+    setEnvironmentValue(&env, QString::fromLatin1("TD_BACKEND_MODE"), QString::fromLatin1("direct"));
+    setEnvironmentValue(&env, QString::fromLatin1("TD_RAISE_RLIMIT"), QString::fromLatin1("0"));
+    setEnvironmentValue(&env, QString::fromLatin1("TG_API_ID"), QString::fromLatin1("1"));
+    setEnvironmentValue(&env, QString::fromLatin1("TG_API_HASH"), QString::fromLatin1("0123456789abcdef0123456789abcdef"));
+    setEnvironmentValue(&env, QString::fromLatin1("TD_AUTO_SET_PARAMS"), QString::fromLatin1("1"));
+    setEnvironmentValue(&env, QString::fromLatin1("TD_USE_FILE_DATABASE"), QString::fromLatin1("1"));
+    setEnvironmentValue(&env, QString::fromLatin1("TD_USE_CHAT_INFO_DATABASE"), QString::fromLatin1("1"));
+    setEnvironmentValue(&env, QString::fromLatin1("TD_USE_MESSAGE_DATABASE"), QString::fromLatin1("1"));
+    setEnvironmentValue(&env, QString::fromLatin1("TD_USE_SECRET_CHATS"), QString::fromLatin1("0"));
+    setEnvironmentValue(&env, QString::fromLatin1("TDLIB_DB_DIR"), dbDir);
+    setEnvironmentValue(&env, QString::fromLatin1("TDLIB_FILES_DIR"), filesDir);
+    setEnvironmentValue(&env, QString::fromLatin1("TDLIB_LOG_FILE"), QString::fromLatin1(kTdlibLogPath));
+    setEnvironmentValue(&env, QString::fromLatin1("TDLIB_LOG_MIRROR_FILE"), QString::fromLatin1(kTdlibMirrorLogPath));
+    setEnvironmentValue(&env, QString::fromLatin1("TDLIB_LOG_VERBOSITY"), QString::fromLatin1("2"));
+    setEnvironmentValue(&env, QString::fromLatin1("BACKEND_LOG_STDERR"), QString::fromLatin1("1"));
+    setEnvironmentValue(&env, QString::fromLatin1("BACKEND_EVENTS_FILE"), QString::fromLatin1(kBackendEventsPath));
+
+    appendLog(QString("db dir: %1").arg(dbDir));
+    appendLog(QString("files dir: %1").arg(filesDir));
+    appendLog("backend launch begin");
+
+    QProcess backend;
+    backend.setWorkingDirectory(QDir::currentPath());
+    backend.setEnvironment(env);
+    backend.setProcessChannelMode(QProcess::MergedChannels);
+    backend.start(backendPath, QIODevice::ReadWrite);
+    if (!backend.waitForStarted(5000)) {
+        const QString line = QString("td_backend start failed: %1").arg(backend.errorString());
+        appendLog(line);
+        appendLog("RESULT: FAIL_BACKEND_START");
+        return readTextFile(QString::fromLatin1(kLogPath));
+    }
+
+    appendLog("td_backend started");
+    backend.write("ping\n");
+    backend.write("state\n");
+    backend.write("params\n");
+    backend.write("state\n");
+    if (!backend.waitForBytesWritten(3000)) {
+        appendLog(QString("td_backend write warning: %1").arg(backend.errorString()));
+    }
+
+    QByteArray output;
+    QTime timer;
+    timer.start();
+    bool sawDecisionSignal = false;
+    bool sawBackendReady = false;
+    bool sawAuthSignal = false;
+    int backendReadyAt = -1;
+    while (timer.elapsed() < 15000) {
+        if (backend.waitForReadyRead(250)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output);
+
+            if (text.contains(QString::fromLatin1("BACKEND_READY"))
+                    || text.contains(QString::fromLatin1("\"backend_ready\""))) {
+                sawDecisionSignal = true;
+                sawBackendReady = true;
+                if (backendReadyAt < 0) {
+                    backendReadyAt = timer.elapsed();
+                }
+            }
+
+            if (text.contains(QString::fromLatin1("NEED "))
+                    || text.contains(QString::fromLatin1("AUTH_STATE"))
+                    || text.contains(QString::fromLatin1("\"auth_state\""))) {
+                sawDecisionSignal = true;
+                sawAuthSignal = true;
+            }
+
+            if (text.contains(QString::fromLatin1("FATAL "))
+                    || text.contains(QString::fromLatin1("TD_ERROR"))
+                    || text.contains(QString::fromLatin1("DB_LOCK busy"))) {
+                sawDecisionSignal = true;
+                break;
+            }
+
+            if (sawBackendReady && sawAuthSignal && backendReadyAt >= 0
+                    && timer.elapsed() - backendReadyAt > 1500) {
+                break;
+            }
+
+            if (sawBackendReady && backendReadyAt >= 0
+                    && timer.elapsed() - backendReadyAt > 4000) {
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            break;
+        }
+    }
+
+    output += backend.readAll();
+    appendLog(QString("td_backend decision signal: %1").arg(sawDecisionSignal ? "yes" : "no"));
+    appendLog(QString("td_backend ready signal: %1").arg(sawBackendReady ? "yes" : "no"));
+    appendLog(QString("td_backend auth signal: %1").arg(sawAuthSignal ? "yes" : "no"));
+
+    if (backend.state() != QProcess::NotRunning) {
+        backend.write("quit\n");
+        backend.waitForBytesWritten(1000);
+        if (!backend.waitForFinished(3000)) {
+            appendLog("td_backend did not exit after quit; terminate");
+            backend.terminate();
+            if (!backend.waitForFinished(2000)) {
+                appendLog("td_backend did not terminate; kill");
+                backend.kill();
+                backend.waitForFinished(2000);
+            }
+        }
+    }
+
+    output += backend.readAll();
+    const QString backendText = QString::fromLocal8Bit(output);
+    const QString eventsText = readTextFile(QString::fromLatin1(kBackendEventsPath));
+    QString backendError = backend.errorString();
+    if (backend.exitStatus() == QProcess::NormalExit && backend.exitCode() == 0) {
+        backendError = QString::fromLatin1("none");
+    }
+    appendLog(QString("td_backend state=%1 exitCode=%2 exitStatus=%3 error=%4")
+            .arg(processStateName(backend.state()))
+            .arg(backend.exitCode())
+            .arg(exitStatusName(backend.exitStatus()))
+            .arg(backendError));
+    appendLog("BACKEND_OUTPUT_BEGIN");
+    appendLog(backendText.isEmpty() ? QString::fromLatin1("(empty)") : backendText);
+    appendLog("BACKEND_OUTPUT_END");
+    appendLog("BACKEND_EVENTS_BEGIN");
+    appendLog(eventsText.isEmpty() ? QString::fromLatin1("(empty)") : eventsText);
+    appendLog("BACKEND_EVENTS_END");
+
+    const QString combined = backendText + QString::fromLatin1("\n") + eventsText;
+    QString result = QString::fromLatin1("FAIL_BACKEND_NO_READY");
+    if (combined.contains(QString::fromLatin1("BACKEND_READY"))
+            || combined.contains(QString::fromLatin1("\"backend_ready\""))) {
+        result = QString::fromLatin1("PASS_BACKEND_READY");
+    } else if (combined.contains(QString::fromLatin1("FATAL failed to load TDLib"))) {
+        result = QString::fromLatin1("FAIL_TDLIB_DLOPEN");
+    } else if (combined.contains(QString::fromLatin1("FATAL missing TG_API_ID/TG_API_HASH"))) {
+        result = QString::fromLatin1("FAIL_MISSING_API_ENV");
+    } else if (combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
+            || combined.contains(QString::fromLatin1("DB_LOCK busy"))) {
+        result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
+    } else if (backend.exitStatus() == QProcess::CrashExit) {
+        result = QString::fromLatin1("FAIL_BACKEND_CRASH");
+    } else if (!combined.isEmpty()) {
+        result = QString::fromLatin1("FAIL_BACKEND_OUTPUT_UNRECOGNIZED");
+    }
+
+    appendLog(QString("RESULT: %1").arg(result));
+    return readTextFile(QString::fromLatin1(kLogPath));
+}
+
+QString ApplicationUI::submitAuthCode(const QString &code)
+{
+    stopBackendForAuthAction(QString::fromLatin1("submit_code"));
+    resetLogs();
+
+    QString cleanCode = code.trimmed();
+    cleanCode.remove(' ');
+    cleanCode.remove('-');
+
+    appendLog("TGXBB10 Telegram auth code submit");
+    appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
+    appendLog(QString("cwd: %1").arg(QDir::currentPath()));
+    appendLog(QString("code length: %1").arg(cleanCode.length()));
+
+    if (cleanCode.isEmpty()) {
+        appendLog("RESULT: FAIL_CODE_EMPTY");
+        return QString::fromLatin1("FAIL_CODE_EMPTY");
+    }
+
+    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
+    const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    appendLog(QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no"));
+    appendLog(QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no"));
+    appendLog(QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no"));
+
+    if (!QFile::exists(backendPath) || !QFile::exists(tdlibPath) || !QFile::exists(zlibPath)) {
+        appendLog("RESULT: FAIL_PACKAGE_INCOMPLETE");
+        return QString::fromLatin1("FAIL_PACKAGE_INCOMPLETE");
+    }
+
+    QString dbDir;
+    QString filesDir;
+    prepareBackendDataDirs(&dbDir, &filesDir);
+    appendLog(QString("db dir: %1").arg(dbDir));
+    appendLog(QString("files dir: %1").arg(filesDir));
+
+    QStringList env = QProcess::systemEnvironment();
+    QStringList loadedKeys;
+    prepareCommonBackendEnvironment(&env, dbDir, filesDir);
+    if (!ensureApiEnvironment(&env, &loadedKeys)) {
+        appendLog("RESULT: FAIL_API_CONFIG_WRITE");
+        return QString::fromLatin1("FAIL_API_CONFIG_WRITE");
+    }
+    appendLog(QString("api env keys loaded: %1").arg(loadedKeys.isEmpty() ? QString::fromLatin1("(none)") : loadedKeys.join(QString::fromLatin1(","))));
+
+    if (environmentValue(env, QString::fromLatin1("TG_API_ID")).isEmpty()
+            || environmentValue(env, QString::fromLatin1("TG_API_HASH")).isEmpty()) {
+        appendLog(QString("missing TG_API_ID/TG_API_HASH. expected env file: %1").arg(QString::fromLatin1(kTgxApiEnvPath)));
+        appendLog("RESULT: FAIL_API_CONFIG_MISSING");
+        return QString::fromLatin1("FAIL_API_CONFIG_MISSING");
+    }
+
+    appendLog("backend launch begin");
+    QProcess backend;
+    backend.setWorkingDirectory(QDir::currentPath());
+    backend.setEnvironment(env);
+    backend.setProcessChannelMode(QProcess::MergedChannels);
+    backend.start(backendPath, QIODevice::ReadWrite);
+    if (!backend.waitForStarted(5000)) {
+        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog("RESULT: FAIL_BACKEND_START");
+        return QString::fromLatin1("FAIL_BACKEND_START");
+    }
+
+    QByteArray output;
+    QTime timer;
+    timer.start();
+    bool sawBackendReady = false;
+    bool sawNeedCode = false;
+    bool sawFailure = false;
+
+    appendLog("td_backend started");
+    backend.write("state\n");
+    backend.write("params\n");
+    backend.write("state\n");
+    backend.waitForBytesWritten(3000);
+
+    while (timer.elapsed() < 15000) {
+        if (backend.waitForReadyRead(250)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output);
+            if (text.contains(QString::fromLatin1("BACKEND_READY"))
+                    || text.contains(QString::fromLatin1("\"backend_ready\""))) {
+                sawBackendReady = true;
+            }
+            if (text.contains(QString::fromLatin1("NEED code"))
+                    || text.contains(QString::fromLatin1("authorizationStateWaitCode"))
+                    || text.contains(QString::fromLatin1("WaitCode"))) {
+                sawNeedCode = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("FATAL "))
+                    || text.contains(QString::fromLatin1("DB_LOCK busy"))) {
+                sawFailure = true;
+                break;
+            }
+            if (sawBackendReady && timer.elapsed() > 5000) {
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            sawFailure = true;
+            break;
+        }
+    }
+
+    appendLog(QString("backend ready before code: %1").arg(sawBackendReady ? "yes" : "no"));
+    appendLog(QString("backend need code before send: %1").arg(sawNeedCode ? "yes" : "no"));
+
+    if (!sawFailure && backend.state() != QProcess::NotRunning) {
+        const QString command = QString::fromLatin1("code ") + cleanCode + QString::fromLatin1("\n");
+        appendLog("send command: code <redacted>");
+        backend.write(command.toLocal8Bit());
+        if (!backend.waitForBytesWritten(3000)) {
+            appendLog(QString("code command write warning: %1").arg(backend.errorString()));
+        }
+    }
+
+    bool sawOkCode = false;
+    bool sawAuthReady = false;
+    bool sawNeedPassword = false;
+    timer.restart();
+    while (!sawFailure && timer.elapsed() < 60000) {
+        if (backend.waitForReadyRead(500)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output);
+            if (text.contains(QString::fromLatin1("OK code"))
+                    || text.contains(QString::fromLatin1("SEND checkAuthenticationCode"))
+                    || text.contains(QString::fromLatin1("TD_OK checkCode"))) {
+                sawOkCode = true;
+            }
+            if (text.contains(QString::fromLatin1("authorizationStateReady"))
+                    || text.contains(QString::fromLatin1("\"state\":\"Ready\""))
+                    || text.contains(QString::fromLatin1("AUTH_STATE Ready"))) {
+                sawAuthReady = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("NEED password"))
+                    || text.contains(QString::fromLatin1("authorizationStateWaitPassword"))
+                    || text.contains(QString::fromLatin1("WaitPassword"))) {
+                sawNeedPassword = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("FATAL "))
+                    || text.contains(QString::fromLatin1("TD_ERROR"))
+                    || text.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
+                sawFailure = true;
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            sawFailure = true;
+            break;
+        }
+    }
+
+    output += backend.readAll();
+    if (backend.state() != QProcess::NotRunning) {
+        backend.write("quit\n");
+        backend.waitForBytesWritten(1000);
+        if (!backend.waitForFinished(3000)) {
+            backend.terminate();
+            if (!backend.waitForFinished(2000)) {
+                backend.kill();
+                backend.waitForFinished(2000);
+            }
+        }
+    }
+
+    output += backend.readAll();
+    const QString backendText = QString::fromLocal8Bit(output);
+    const QString eventsText = readTextFile(QString::fromLatin1(kBackendEventsPath));
+    const QString combined = backendText + QString::fromLatin1("\n") + eventsText;
+
+    if (combined.contains(QString::fromLatin1("OK code"))
+            || combined.contains(QString::fromLatin1("SEND checkAuthenticationCode"))
+            || combined.contains(QString::fromLatin1("TD_OK checkCode"))) {
+        sawOkCode = true;
+    }
+    if (combined.contains(QString::fromLatin1("authorizationStateReady"))
+            || combined.contains(QString::fromLatin1("\"state\":\"Ready\""))
+            || combined.contains(QString::fromLatin1("AUTH_STATE Ready"))) {
+        sawAuthReady = true;
+    }
+    if (combined.contains(QString::fromLatin1("NEED password"))
+            || combined.contains(QString::fromLatin1("authorizationStateWaitPassword"))
+            || combined.contains(QString::fromLatin1("WaitPassword"))) {
+        sawNeedPassword = true;
+    }
+
+    appendLog(QString("code command accepted: %1").arg(sawOkCode ? "yes" : "no"));
+    appendLog(QString("auth ready signal: %1").arg(sawAuthReady ? "yes" : "no"));
+    appendLog(QString("need password signal: %1").arg(sawNeedPassword ? "yes" : "no"));
+    appendLog(QString("td_backend exitCode=%1 exitStatus=%2")
+            .arg(backend.exitCode())
+            .arg(exitStatusName(backend.exitStatus())));
+    appendLog("BACKEND_OUTPUT_BEGIN");
+    appendLog(backendText.isEmpty() ? QString::fromLatin1("(empty)") : backendText);
+    appendLog("BACKEND_OUTPUT_END");
+    appendLog("BACKEND_EVENTS_BEGIN");
+    appendLog(eventsText.isEmpty() ? QString::fromLatin1("(empty)") : eventsText);
+    appendLog("BACKEND_EVENTS_END");
+
+    QString result = QString::fromLatin1("FAIL_CODE_SUBMIT");
+    if (sawAuthReady) {
+        result = QString::fromLatin1("AUTH_READY");
+    } else if (sawNeedPassword) {
+        result = QString::fromLatin1("NEED_PASSWORD");
+    } else if (combined.contains(QString::fromLatin1("PHONE_CODE_INVALID"))
+            || combined.contains(QString::fromLatin1("CODE_INVALID"))
+            || combined.contains(QString::fromLatin1("TD_ERROR checkCode"))) {
+        result = QString::fromLatin1("FAIL_CODE_INVALID");
+    } else if (combined.contains(QString::fromLatin1("PHONE_CODE_EXPIRED"))
+            || combined.contains(QString::fromLatin1("CODE_EXPIRED"))) {
+        result = QString::fromLatin1("FAIL_CODE_EXPIRED");
+    } else if (combined.contains(QString::fromLatin1("FATAL missing TG_API_ID/TG_API_HASH"))) {
+        result = QString::fromLatin1("FAIL_API_CONFIG_MISSING");
+    } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
+            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))) {
+        result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
+    } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
+            || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
+        result = QString::fromLatin1("FAIL_TD_ERROR");
+    } else if (sawOkCode) {
+        result = QString::fromLatin1("CODE_SENT_NO_AUTH_SIGNAL");
+    }
+
+    appendLog(QString("RESULT: %1").arg(result));
+    return result;
+}
+
+QString ApplicationUI::resetLoginData() const
+{
+    resetLogs();
+
+    appendLog("TGXBB10 reset login data");
+    appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
+    appendLog(QString("cwd: %1").arg(QDir::currentPath()));
+
+    const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    const QString filesDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-files");
+    const bool dbRemoved = removePathRecursively(dbDir);
+    const bool filesRemoved = removePathRecursively(filesDir);
+    appendLog(QString("remove db dir: %1").arg(dbRemoved ? "ok" : "fail"));
+    appendLog(QString("remove files dir: %1").arg(filesRemoved ? "ok" : "fail"));
+
+    QDir().mkpath(dbDir);
+    QDir().mkpath(filesDir);
+    appendLog(QString("api config kept: %1 exists=%2")
+            .arg(QString::fromLatin1(kTgxApiEnvPath))
+            .arg(QFile::exists(QString::fromLatin1(kTgxApiEnvPath)) ? "yes" : "no"));
+
+    const QString result = (dbRemoved && filesRemoved)
+            ? QString::fromLatin1("LOGIN_DATA_RESET")
+            : QString::fromLatin1("FAIL_RESET_LOGIN_DATA");
+    appendLog(QString("RESULT: %1").arg(result));
+    return result;
+}
+
+QString ApplicationUI::resendAuthCode() const
+{
+    resetLogs();
+
+    appendLog("TGXBB10 Telegram auth code resend");
+    appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
+    appendLog(QString("cwd: %1").arg(QDir::currentPath()));
+
+    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
+    const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    appendLog(QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no"));
+    appendLog(QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no"));
+    appendLog(QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no"));
+
+    if (!QFile::exists(backendPath) || !QFile::exists(tdlibPath) || !QFile::exists(zlibPath)) {
+        appendLog("RESULT: FAIL_PACKAGE_INCOMPLETE");
+        return QString::fromLatin1("FAIL_PACKAGE_INCOMPLETE");
+    }
+
+    QString dbDir;
+    QString filesDir;
+    prepareBackendDataDirs(&dbDir, &filesDir);
+    appendLog(QString("db dir: %1").arg(dbDir));
+    appendLog(QString("files dir: %1").arg(filesDir));
+
+    QStringList env = QProcess::systemEnvironment();
+    QStringList loadedKeys;
+    prepareCommonBackendEnvironment(&env, dbDir, filesDir);
+    if (!ensureApiEnvironment(&env, &loadedKeys)) {
+        appendLog("RESULT: FAIL_API_CONFIG_WRITE");
+        return QString::fromLatin1("FAIL_API_CONFIG_WRITE");
+    }
+    appendLog(QString("api env keys loaded: %1").arg(loadedKeys.isEmpty() ? QString::fromLatin1("(none)") : loadedKeys.join(QString::fromLatin1(","))));
+
+    appendLog("backend launch begin");
+    QProcess backend;
+    backend.setWorkingDirectory(QDir::currentPath());
+    backend.setEnvironment(env);
+    backend.setProcessChannelMode(QProcess::MergedChannels);
+    backend.start(backendPath, QIODevice::ReadWrite);
+    if (!backend.waitForStarted(5000)) {
+        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog("RESULT: FAIL_BACKEND_START");
+        return QString::fromLatin1("FAIL_BACKEND_START");
+    }
+
+    QByteArray output;
+    QTime timer;
+    timer.start();
+    bool sawBackendReady = false;
+    bool sawNeedCode = false;
+    bool sawAuthReady = false;
+    bool sawFailure = false;
+
+    appendLog("td_backend started");
+    backend.write("state\n");
+    backend.write("params\n");
+    backend.write("state\n");
+    backend.waitForBytesWritten(3000);
+
+    while (timer.elapsed() < 15000) {
+        if (backend.waitForReadyRead(250)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output);
+            if (text.contains(QString::fromLatin1("BACKEND_READY"))
+                    || text.contains(QString::fromLatin1("\"backend_ready\""))) {
+                sawBackendReady = true;
+            }
+            if (text.contains(QString::fromLatin1("NEED code"))
+                    || text.contains(QString::fromLatin1("authorizationStateWaitCode"))
+                    || text.contains(QString::fromLatin1("WaitCode"))) {
+                sawNeedCode = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("authorizationStateReady"))
+                    || text.contains(QString::fromLatin1("\"state\":\"Ready\""))
+                    || text.contains(QString::fromLatin1("AUTH_STATE Ready"))) {
+                sawAuthReady = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("FATAL "))
+                    || text.contains(QString::fromLatin1("TD_ERROR"))
+                    || text.contains(QString::fromLatin1("DB_LOCK busy"))) {
+                sawFailure = true;
+                break;
+            }
+            if (sawBackendReady && timer.elapsed() > 5000) {
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            sawFailure = true;
+            break;
+        }
+    }
+
+    appendLog(QString("backend ready before resend: %1").arg(sawBackendReady ? "yes" : "no"));
+    appendLog(QString("backend need code before resend: %1").arg(sawNeedCode ? "yes" : "no"));
+    appendLog(QString("auth ready before resend: %1").arg(sawAuthReady ? "yes" : "no"));
+
+    if (!sawFailure && !sawAuthReady && backend.state() != QProcess::NotRunning) {
+        appendLog("send command: resend");
+        backend.write("resend\n");
+        if (!backend.waitForBytesWritten(3000)) {
+            appendLog(QString("resend command write warning: %1").arg(backend.errorString()));
+        }
+    }
+
+    bool sawOkResend = false;
+    timer.restart();
+    while (!sawFailure && !sawAuthReady && timer.elapsed() < 60000) {
+        if (backend.waitForReadyRead(500)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output);
+            if (text.contains(QString::fromLatin1("OK resend"))
+                    || text.contains(QString::fromLatin1("SEND resendAuthenticationCode"))
+                    || text.contains(QString::fromLatin1("TD_OK resend"))) {
+                sawOkResend = true;
+            }
+            if (text.contains(QString::fromLatin1("NEED code"))
+                    || text.contains(QString::fromLatin1("CODE_INFO"))
+                    || text.contains(QString::fromLatin1("code_info"))) {
+                break;
+            }
+            if (text.contains(QString::fromLatin1("authorizationStateReady"))
+                    || text.contains(QString::fromLatin1("\"state\":\"Ready\""))
+                    || text.contains(QString::fromLatin1("AUTH_STATE Ready"))) {
+                sawAuthReady = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("FATAL "))
+                    || text.contains(QString::fromLatin1("TD_ERROR"))
+                    || text.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
+                sawFailure = true;
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            sawFailure = true;
+            break;
+        }
+    }
+
+    output += backend.readAll();
+    if (backend.state() != QProcess::NotRunning) {
+        backend.write("quit\n");
+        backend.waitForBytesWritten(1000);
+        if (!backend.waitForFinished(3000)) {
+            backend.terminate();
+            if (!backend.waitForFinished(2000)) {
+                backend.kill();
+                backend.waitForFinished(2000);
+            }
+        }
+    }
+
+    output += backend.readAll();
+    const QString backendText = QString::fromLocal8Bit(output);
+    const QString eventsText = readTextFile(QString::fromLatin1(kBackendEventsPath));
+    const QString combined = backendText + QString::fromLatin1("\n") + eventsText;
+
+    if (combined.contains(QString::fromLatin1("OK resend"))
+            || combined.contains(QString::fromLatin1("SEND resendAuthenticationCode"))
+            || combined.contains(QString::fromLatin1("TD_OK resend"))) {
+        sawOkResend = true;
+    }
+    if (combined.contains(QString::fromLatin1("authorizationStateReady"))
+            || combined.contains(QString::fromLatin1("\"state\":\"Ready\""))
+            || combined.contains(QString::fromLatin1("AUTH_STATE Ready"))) {
+        sawAuthReady = true;
+    }
+
+    appendLog(QString("resend command accepted: %1").arg(sawOkResend ? "yes" : "no"));
+    appendLog(QString("auth ready signal: %1").arg(sawAuthReady ? "yes" : "no"));
+    appendLog(QString("td_backend exitCode=%1 exitStatus=%2")
+            .arg(backend.exitCode())
+            .arg(exitStatusName(backend.exitStatus())));
+    appendLog("BACKEND_OUTPUT_BEGIN");
+    appendLog(backendText.isEmpty() ? QString::fromLatin1("(empty)") : backendText);
+    appendLog("BACKEND_OUTPUT_END");
+    appendLog("BACKEND_EVENTS_BEGIN");
+    appendLog(eventsText.isEmpty() ? QString::fromLatin1("(empty)") : eventsText);
+    appendLog("BACKEND_EVENTS_END");
+
+    QString result = QString::fromLatin1("FAIL_RESEND_REQUEST");
+    if (sawAuthReady) {
+        result = QString::fromLatin1("ALREADY_AUTHORIZED");
+    } else if (combined.contains(QString::fromLatin1("Authentication code can't be resend"))
+            || combined.contains(QString::fromLatin1("RESEND_CODE_UNAVAILABLE"))
+            || combined.contains(QString::fromLatin1("PHONE_CODE_EXPIRED"))) {
+        result = QString::fromLatin1("FAIL_RESEND_UNAVAILABLE");
+    } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
+            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))) {
+        result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
+    } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
+            || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
+        result = QString::fromLatin1("FAIL_TD_ERROR");
+    } else if (sawOkResend
+            || combined.contains(QString::fromLatin1("\"delivery\":\""))
+            || combined.contains(QString::fromLatin1("CODE_INFO type="))) {
+        result = codeRequestResult(QString::fromLatin1("RESEND_REQUESTED"), combined);
+    }
+
+    appendLog(QString("RESULT: %1").arg(result));
+    return result;
+}
+
+QString ApplicationUI::requestSmsCode(const QString &phoneNumber) const
+{
+    return requestSmsCodeWithApi(phoneNumber, QString(), QString());
+}
+
+void ApplicationUI::requestSmsCodeAsync(const QString &phoneNumber)
+{
+    if (m_smsCodeRequestRunning) {
+        m_smsCodeRequestResult = QString::fromLatin1("FAIL_SMS_BUSY");
+        emit smsCodeRequestResultChanged();
+        return;
+    }
+
+    stopBackendForAuthAction(QString::fromLatin1("request_phone_code"));
+
+    m_smsCodeRequestRunning = true;
+    m_smsCodeRequestResult.clear();
+    emit smsCodeRequestResultChanged();
+
+    SmsCodeRequestThread *worker = new SmsCodeRequestThread(this, phoneNumber);
+    connect(worker, SIGNAL(finished()), this, SLOT(onSmsCodeRequestThreadFinished()));
+    worker->start();
+}
+
+void ApplicationUI::resendAuthCodeAsync()
+{
+    if (m_smsCodeRequestRunning) {
+        m_smsCodeRequestResult = QString::fromLatin1("FAIL_SMS_BUSY");
+        emit smsCodeRequestResultChanged();
+        return;
+    }
+
+    stopBackendForAuthAction(QString::fromLatin1("resend_auth_code"));
+
+    m_smsCodeRequestRunning = true;
+    m_smsCodeRequestResult.clear();
+    emit smsCodeRequestResultChanged();
+
+    ResendAuthCodeThread *worker = new ResendAuthCodeThread(this);
+    connect(worker, SIGNAL(finished()), this, SLOT(onResendAuthCodeThreadFinished()));
+    worker->start();
+}
+
+void ApplicationUI::onSmsCodeRequestThreadFinished()
+{
+    SmsCodeRequestThread *worker = static_cast<SmsCodeRequestThread *>(sender());
+    const QString result = worker ? worker->result() : QString::fromLatin1("FAIL_SMS_REQUEST");
+    m_smsCodeRequestRunning = false;
+    m_smsCodeRequestResult = result;
+    emit smsCodeRequestResultChanged();
+    if (worker) {
+        worker->deleteLater();
+    }
+}
+
+void ApplicationUI::onResendAuthCodeThreadFinished()
+{
+    ResendAuthCodeThread *worker = static_cast<ResendAuthCodeThread *>(sender());
+    const QString result = worker ? worker->result() : QString::fromLatin1("FAIL_RESEND_REQUEST");
+    m_smsCodeRequestRunning = false;
+    m_smsCodeRequestResult = result;
+    emit smsCodeRequestResultChanged();
+    if (worker) {
+        worker->deleteLater();
+    }
+}
+
+QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const QString &apiId, const QString &apiHash) const
+{
+    resetLogs();
+
+    const QString cleanApiId = apiId.trimmed();
+    const QString cleanApiHash = apiHash.trimmed();
+    if (!cleanApiId.isEmpty() || !cleanApiHash.isEmpty()) {
+        appendLog("api config input: yes");
+        if (!isDecimalNumber(cleanApiId)) {
+            appendLog("api id format warning: API ID must be decimal digits");
+            appendLog("RESULT: FAIL_API_ID_FORMAT");
+            return QString::fromLatin1("FAIL_API_ID_FORMAT");
+        }
+        if (!isApiHashValue(cleanApiHash)) {
+            appendLog("api hash format warning: API HASH must be 32 hex characters");
+            appendLog("RESULT: FAIL_API_HASH_FORMAT");
+            return QString::fromLatin1("FAIL_API_HASH_FORMAT");
+        }
+
+        QString error;
+        if (!writeApiEnvFile(cleanApiId, cleanApiHash, &error)) {
+            appendLog(QString("api config write failed: %1").arg(error));
+            appendLog("RESULT: FAIL_API_CONFIG_WRITE");
+            return QString::fromLatin1("FAIL_API_CONFIG_WRITE");
+        }
+        appendLog(QString("api config saved: %1 id_len=%2 hash_len=%3")
+                .arg(QString::fromLatin1(kTgxApiEnvPath))
+                .arg(cleanApiId.length())
+                .arg(cleanApiHash.length()));
+    } else {
+        appendLog("api config input: no");
+    }
+
+    QString phone = normalizePhoneNumber(phoneNumber);
+    appendLog("TGXBB10 Telegram SMS auth request");
+    appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
+    appendLog(QString("cwd: %1").arg(QDir::currentPath()));
+    appendLog(QString("phone normalized: %1").arg(phone.isEmpty() ? QString::fromLatin1("(empty)") : phone));
+
+    if (phone.isEmpty()) {
+        appendLog("RESULT: FAIL_PHONE_EMPTY");
+        return QString::fromLatin1("FAIL_PHONE_EMPTY");
+    }
+
+    if (!phone.startsWith(QString::fromLatin1("+"))) {
+        appendLog("phone format warning: use international format, for example +821012345678");
+        appendLog("RESULT: FAIL_PHONE_FORMAT");
+        return QString::fromLatin1("FAIL_PHONE_FORMAT");
+    }
+
+    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
+    const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    appendLog(QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no"));
+    appendLog(QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no"));
+    appendLog(QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no"));
+
+    if (!QFile::exists(backendPath) || !QFile::exists(tdlibPath) || !QFile::exists(zlibPath)) {
+        appendLog("RESULT: FAIL_PACKAGE_INCOMPLETE");
+        return QString::fromLatin1("FAIL_PACKAGE_INCOMPLETE");
+    }
+
+    QString dbDir;
+    QString filesDir;
+    prepareBackendDataDirs(&dbDir, &filesDir);
+    appendLog(QString("db dir: %1").arg(dbDir));
+    appendLog(QString("files dir: %1").arg(filesDir));
+
+    QStringList env = QProcess::systemEnvironment();
+    QStringList loadedKeys;
+    prepareCommonBackendEnvironment(&env, dbDir, filesDir);
+    if (!ensureApiEnvironment(&env, &loadedKeys)) {
+        appendLog("RESULT: FAIL_API_CONFIG_WRITE");
+        return QString::fromLatin1("FAIL_API_CONFIG_WRITE");
+    }
+    appendLog(QString("api env keys loaded: %1").arg(loadedKeys.isEmpty() ? QString::fromLatin1("(none)") : loadedKeys.join(QString::fromLatin1(","))));
+
+    if (environmentValue(env, QString::fromLatin1("TG_API_ID")).isEmpty()
+            || environmentValue(env, QString::fromLatin1("TG_API_HASH")).isEmpty()) {
+        appendLog(QString("missing TG_API_ID/TG_API_HASH. expected env file: %1").arg(QString::fromLatin1(kTgxApiEnvPath)));
+        appendLog("RESULT: FAIL_API_CONFIG_MISSING");
+        return QString::fromLatin1("FAIL_API_CONFIG_MISSING");
+    }
+
+    setEnvironmentValue(&env, QString::fromLatin1("TG_PHONE_NUMBER"), phone);
+
+    appendLog("backend launch begin");
+    QProcess backend;
+    backend.setWorkingDirectory(QDir::currentPath());
+    backend.setEnvironment(env);
+    backend.setProcessChannelMode(QProcess::MergedChannels);
+    backend.start(backendPath, QIODevice::ReadWrite);
+    if (!backend.waitForStarted(5000)) {
+        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog("RESULT: FAIL_BACKEND_START");
+        return QString::fromLatin1("FAIL_BACKEND_START");
+    }
+
+    QByteArray output;
+    QTime timer;
+    timer.start();
+    bool sawBackendReady = false;
+    bool sawNeedPhone = false;
+    bool sawFailure = false;
+
+    appendLog("td_backend started");
+    backend.write("state\n");
+    backend.write("params\n");
+    backend.write("state\n");
+    backend.waitForBytesWritten(3000);
+
+    while (timer.elapsed() < 15000) {
+        if (backend.waitForReadyRead(250)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output);
+            if (text.contains(QString::fromLatin1("BACKEND_READY"))
+                    || text.contains(QString::fromLatin1("\"backend_ready\""))) {
+                sawBackendReady = true;
+            }
+            if (text.contains(QString::fromLatin1("NEED phone"))
+                    || text.contains(QString::fromLatin1("authorizationStateWaitPhoneNumber"))
+                    || text.contains(QString::fromLatin1("WaitPhoneNumber"))) {
+                sawNeedPhone = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("FATAL "))
+                    || text.contains(QString::fromLatin1("TD_ERROR"))
+                    || text.contains(QString::fromLatin1("DB_LOCK busy"))) {
+                sawFailure = true;
+                break;
+            }
+            if (sawBackendReady && timer.elapsed() > 5000) {
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            sawFailure = true;
+            break;
+        }
+    }
+
+    appendLog(QString("backend ready before phone: %1").arg(sawBackendReady ? "yes" : "no"));
+    appendLog(QString("backend need phone before send: %1").arg(sawNeedPhone ? "yes" : "no"));
+
+    if (!sawFailure && backend.state() != QProcess::NotRunning) {
+        const QString command = QString::fromLatin1("phone ") + phone + QString::fromLatin1("\n");
+        appendLog("send command: phone <redacted>");
+        backend.write(command.toLocal8Bit());
+        if (!backend.waitForBytesWritten(3000)) {
+            appendLog(QString("phone command write warning: %1").arg(backend.errorString()));
+        }
+    }
+
+    bool sawOkPhone = false;
+    bool sawNeedCode = false;
+    bool sawAuthReady = false;
+    timer.restart();
+    while (!sawFailure && timer.elapsed() < 45000) {
+        if (backend.waitForReadyRead(500)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output);
+            if (text.contains(QString::fromLatin1("OK phone"))
+                    || text.contains(QString::fromLatin1("SEND setAuthenticationPhoneNumber"))) {
+                sawOkPhone = true;
+            }
+            if (text.contains(QString::fromLatin1("NEED code"))
+                    || text.contains(QString::fromLatin1("authorizationStateWaitCode"))
+                    || text.contains(QString::fromLatin1("WaitCode"))
+                    || text.contains(QString::fromLatin1("\"state\":\"WaitCode\""))) {
+                sawNeedCode = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("authorizationStateReady"))
+                    || text.contains(QString::fromLatin1("\"state\":\"Ready\""))) {
+                sawAuthReady = true;
+                break;
+            }
+            if (text.contains(QString::fromLatin1("FATAL "))
+                    || text.contains(QString::fromLatin1("TD_ERROR"))
+                    || text.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
+                sawFailure = true;
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            sawFailure = true;
+            break;
+        }
+    }
+
+    output += backend.readAll();
+    if (backend.state() != QProcess::NotRunning) {
+        backend.write("quit\n");
+        backend.waitForBytesWritten(1000);
+        if (!backend.waitForFinished(3000)) {
+            backend.terminate();
+            if (!backend.waitForFinished(2000)) {
+                backend.kill();
+                backend.waitForFinished(2000);
+            }
+        }
+    }
+
+    output += backend.readAll();
+    const QString backendText = QString::fromLocal8Bit(output);
+    const QString eventsText = readTextFile(QString::fromLatin1(kBackendEventsPath));
+    const QString combined = backendText + QString::fromLatin1("\n") + eventsText;
+
+    if (combined.contains(QString::fromLatin1("NEED code"))
+            || combined.contains(QString::fromLatin1("authorizationStateWaitCode"))
+            || combined.contains(QString::fromLatin1("WaitCode"))
+            || combined.contains(QString::fromLatin1("\"state\":\"WaitCode\""))) {
+        sawNeedCode = true;
+    }
+    if (combined.contains(QString::fromLatin1("OK phone"))
+            || combined.contains(QString::fromLatin1("SEND setAuthenticationPhoneNumber"))) {
+        sawOkPhone = true;
+    }
+    if (combined.contains(QString::fromLatin1("authorizationStateReady"))
+            || combined.contains(QString::fromLatin1("\"state\":\"Ready\""))) {
+        sawAuthReady = true;
+    }
+
+    appendLog(QString("phone command accepted: %1").arg(sawOkPhone ? "yes" : "no"));
+    appendLog(QString("need code signal: %1").arg(sawNeedCode ? "yes" : "no"));
+    appendLog(QString("auth ready signal: %1").arg(sawAuthReady ? "yes" : "no"));
+    appendLog(QString("td_backend exitCode=%1 exitStatus=%2")
+            .arg(backend.exitCode())
+            .arg(exitStatusName(backend.exitStatus())));
+    appendLog("BACKEND_OUTPUT_BEGIN");
+    appendLog(backendText.isEmpty() ? QString::fromLatin1("(empty)") : backendText);
+    appendLog("BACKEND_OUTPUT_END");
+    appendLog("BACKEND_EVENTS_BEGIN");
+    appendLog(eventsText.isEmpty() ? QString::fromLatin1("(empty)") : eventsText);
+    appendLog("BACKEND_EVENTS_END");
+
+    QString result = QString::fromLatin1("FAIL_SMS_REQUEST");
+    if (sawNeedCode) {
+        result = codeRequestResult(QString::fromLatin1("CODE_REQUESTED"), combined);
+    } else if (sawAuthReady) {
+        result = QString::fromLatin1("ALREADY_AUTHORIZED");
+    } else if (combined.contains(QString::fromLatin1("PHONE_NUMBER_INVALID"))) {
+        result = QString::fromLatin1("FAIL_PHONE_NUMBER_INVALID");
+    } else if (combined.contains(QString::fromLatin1("FATAL missing TG_API_ID/TG_API_HASH"))) {
+        result = QString::fromLatin1("FAIL_API_CONFIG_MISSING");
+    } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
+            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))) {
+        result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
+    } else if (sawOkPhone) {
+        result = codeRequestResult(QString::fromLatin1("PHONE_SENT_NO_CODE_SIGNAL"), combined);
+    } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
+            || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
+        result = QString::fromLatin1("FAIL_TD_ERROR");
+    }
+
+    appendLog(QString("RESULT: %1").arg(result));
+    return result;
+}
+
+QString ApplicationUI::logout()
+{
+    resetLogs();
+
+    appendLog("TGXBB10 logout");
+    appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
+    appendLog(QString("cwd: %1").arg(QDir::currentPath()));
+
+    if (m_backendPollTimer) {
+        m_backendPollTimer->stop();
+    }
+    if (m_backend && m_backend->state() != QProcess::NotRunning) {
+        appendLog("logout: stopping td_backend");
+        stopBackend(m_backend);
+    }
+    if (m_backend) {
+        m_backend->deleteLater();
+        m_backend = 0;
+    }
+
+    const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    const QString filesDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-files");
+    const bool dbRemoved = removePathRecursively(dbDir);
+    const bool filesRemoved = removePathRecursively(filesDir);
+    QDir().mkpath(dbDir);
+    QDir().mkpath(filesDir);
+
+    m_currentChatId.clear();
+    m_seenChatIds.clear();
+    m_seenMessageIds.clear();
+    m_requestedPhotoFileIds.clear();
+    m_photoFileSources.clear();
+    m_chatModel->clear();
+    m_messageModel->clear();
+    m_backendEventsOffset = 0;
+    m_backendReady = false;
+    m_chatsRequested = false;
+    m_loadingChats = false;
+    m_historyRequested = false;
+    m_loadingHistory = false;
+    m_chatCount = 0;
+    m_messageCount = 0;
+    emit messageCountChanged();
+
+    setAuthorized(false);
+    setAuthStateKnown(true);
+    setStatusText(QString::fromLatin1("Logged out."));
+
+    appendLog(QString("remove db dir: %1").arg(dbRemoved ? "ok" : "fail"));
+    appendLog(QString("remove files dir: %1").arg(filesRemoved ? "ok" : "fail"));
+    appendLog(QString("api config kept: %1 exists=%2")
+            .arg(QString::fromLatin1(kTgxApiEnvPath))
+            .arg(QFile::exists(QString::fromLatin1(kTgxApiEnvPath)) ? "yes" : "no"));
+
+    const QString result = (dbRemoved && filesRemoved)
+            ? QString::fromLatin1("LOGGED_OUT")
+            : QString::fromLatin1("LOGOUT_PARTIAL_RESET");
+    appendLog(QString("RESULT: %1").arg(result));
+    return result;
+}
+
+bool ApplicationUI::isAuthorized() const
+{
+    return m_authorized;
+
+    appendLog("TGXBB10 auth state check");
+
+    QStringList packageReport;
+    if (!packageFilesReady(&packageReport)) {
+        appendLog(packageReport.join(QString::fromLatin1("\n")));
+        appendLog("AUTH_CHECK_RESULT: package_incomplete");
+        return false;
+    }
+
+    QString dbDir;
+    QString filesDir;
+    prepareBackendDataDirs(&dbDir, &filesDir);
+
+    QStringList env = QProcess::systemEnvironment();
+    QStringList loadedKeys;
+    prepareCommonBackendEnvironment(&env, dbDir, filesDir);
+    if (!ensureApiEnvironment(&env, &loadedKeys)) {
+        appendLog("AUTH_CHECK_RESULT: api_config_failed");
+        return false;
+    }
+
+    QProcess backend;
+    backend.setWorkingDirectory(QDir::currentPath());
+    backend.setEnvironment(env);
+    backend.setProcessChannelMode(QProcess::MergedChannels);
+    backend.start(QString::fromLatin1("app/native/td_backend"), QIODevice::ReadWrite);
+    if (!backend.waitForStarted(5000)) {
+        appendLog(QString("auth check backend start failed: %1").arg(backend.errorString()));
+        appendLog("AUTH_CHECK_RESULT: backend_start_failed");
+        return false;
+    }
+
+    QByteArray output;
+    QTime timer;
+    timer.start();
+    bool ready = false;
+    bool waitingForLogin = false;
+    bool failed = false;
+
+    backend.write("state\n");
+    backend.write("params\n");
+    backend.write("state\n");
+    backend.waitForBytesWritten(3000);
+
+    while (timer.elapsed() < 20000) {
+        if (backend.waitForReadyRead(300)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output)
+                    + QString::fromLatin1("\n")
+                    + readTextFile(QString::fromLatin1(kBackendEventsPath));
+            if (textHasAuthReady(text)) {
+                ready = true;
+                break;
+            }
+            if (textHasAuthWait(text)) {
+                waitingForLogin = true;
+                break;
+            }
+            if (textHasBackendFailure(text)) {
+                failed = true;
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            failed = true;
+            break;
+        }
+    }
+
+    output += backend.readAll();
+    stopBackend(&backend);
+
+    const QString backendText = QString::fromLocal8Bit(output);
+    const QString eventsText = readTextFile(QString::fromLatin1(kBackendEventsPath));
+    const QString combined = backendText + QString::fromLatin1("\n") + eventsText;
+    if (textHasAuthReady(combined)) {
+        ready = true;
+    }
+    if (textHasAuthWait(combined)) {
+        waitingForLogin = true;
+    }
+    if (textHasBackendFailure(combined)) {
+        failed = true;
+    }
+
+    appendLog(QString("auth check ready: %1").arg(ready ? "yes" : "no"));
+    appendLog(QString("auth check waiting_login: %1").arg(waitingForLogin ? "yes" : "no"));
+    appendLog(QString("auth check failed_signal: %1").arg(failed ? "yes" : "no"));
+    appendLog(QString("AUTH_CHECK_RESULT: %1").arg(ready ? "ready" : "not_ready"));
+    return ready;
+}
+
+QString ApplicationUI::loadChats()
+{
+    refreshChats();
+    return m_statusText;
+
+    resetLogs();
+    m_chatModel->clear();
+
+    appendLog("TGXBB10 chat list load");
+    appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
+    appendLog(QString("cwd: %1").arg(QDir::currentPath()));
+
+    QStringList packageReport;
+    if (!packageFilesReady(&packageReport)) {
+        appendLog(packageReport.join(QString::fromLatin1("\n")));
+        appendLog("RESULT: FAIL_PACKAGE_INCOMPLETE");
+        return QString::fromLatin1("Telegram backend files are missing.");
+    }
+    appendLog(packageReport.join(QString::fromLatin1("\n")));
+
+    QString dbDir;
+    QString filesDir;
+    prepareBackendDataDirs(&dbDir, &filesDir);
+    appendLog(QString("db dir: %1").arg(dbDir));
+    appendLog(QString("files dir: %1").arg(filesDir));
+
+    QStringList env = QProcess::systemEnvironment();
+    QStringList loadedKeys;
+    prepareCommonBackendEnvironment(&env, dbDir, filesDir);
+    if (!ensureApiEnvironment(&env, &loadedKeys)) {
+        appendLog("RESULT: FAIL_API_CONFIG_WRITE");
+        return QString::fromLatin1("API config could not be prepared.");
+    }
+    appendLog(QString("api env keys loaded: %1").arg(loadedKeys.isEmpty() ? QString::fromLatin1("(none)") : loadedKeys.join(QString::fromLatin1(","))));
+
+    QProcess backend;
+    backend.setWorkingDirectory(QDir::currentPath());
+    backend.setEnvironment(env);
+    backend.setProcessChannelMode(QProcess::MergedChannels);
+    backend.start(QString::fromLatin1("app/native/td_backend"), QIODevice::ReadWrite);
+    if (!backend.waitForStarted(5000)) {
+        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog("RESULT: FAIL_BACKEND_START");
+        return QString::fromLatin1("Telegram backend did not start.");
+    }
+
+    QByteArray output;
+    QTime timer;
+    timer.start();
+    bool ready = false;
+    bool waitingForLogin = false;
+    bool failed = false;
+
+    appendLog("td_backend started");
+    backend.write("state\n");
+    backend.write("params\n");
+    backend.write("state\n");
+    backend.waitForBytesWritten(3000);
+
+    while (timer.elapsed() < 25000) {
+        if (backend.waitForReadyRead(300)) {
+            output += backend.readAll();
+            const QString text = QString::fromLocal8Bit(output)
+                    + QString::fromLatin1("\n")
+                    + readTextFile(QString::fromLatin1(kBackendEventsPath));
+            if (textHasAuthReady(text)) {
+                ready = true;
+                break;
+            }
+            if (textHasAuthWait(text)) {
+                waitingForLogin = true;
+                break;
+            }
+            if (textHasBackendFailure(text)) {
+                failed = true;
+                break;
+            }
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            failed = true;
+            break;
+        }
+    }
+
+    appendLog(QString("auth ready before chats: %1").arg(ready ? "yes" : "no"));
+    appendLog(QString("auth waiting login before chats: %1").arg(waitingForLogin ? "yes" : "no"));
+
+    bool chatsRequested = false;
+    bool chatsEnded = false;
+    if (ready && !failed && backend.state() != QProcess::NotRunning) {
+        backend.write("chats\n");
+        if (backend.waitForBytesWritten(3000)) {
+            chatsRequested = true;
+            appendLog("send command: chats");
+        } else {
+            appendLog(QString("chats command write warning: %1").arg(backend.errorString()));
+        }
+    }
+
+    timer.restart();
+    while (chatsRequested && !failed && timer.elapsed() < 45000) {
+        if (backend.waitForReadyRead(500)) {
+            output += backend.readAll();
+        }
+
+        const QString text = QString::fromLocal8Bit(output)
+                + QString::fromLatin1("\n")
+                + readTextFile(QString::fromLatin1(kBackendEventsPath));
+        if (text.contains(QString::fromLatin1("\"type\":\"chats_end\""))
+                || text.contains(QString::fromLatin1("\"type\": \"chats_end\""))) {
+            chatsEnded = true;
+            break;
+        }
+        if (text.contains(QString::fromLatin1("ERR chats not_ready"))
+                || textHasBackendFailure(text)) {
+            failed = true;
+            break;
+        }
+        if (backend.state() == QProcess::NotRunning) {
+            failed = true;
+            break;
+        }
+    }
+
+    output += backend.readAll();
+    stopBackend(&backend);
+
+    const QString backendText = QString::fromLocal8Bit(output);
+    const QString eventsText = readTextFile(QString::fromLatin1(kBackendEventsPath));
+    const QString combined = backendText + QString::fromLatin1("\n") + eventsText;
+    const int chatCount = appendChatRowsFromText(m_chatModel, combined);
+
+    appendLog(QString("chats command requested: %1").arg(chatsRequested ? "yes" : "no"));
+    appendLog(QString("chats end signal: %1").arg(chatsEnded ? "yes" : "no"));
+    appendLog(QString("chat rows parsed: %1").arg(chatCount));
+    appendLog(QString("td_backend exitCode=%1 exitStatus=%2")
+            .arg(backend.exitCode())
+            .arg(exitStatusName(backend.exitStatus())));
+    appendLog("BACKEND_OUTPUT_BEGIN");
+    appendLog(backendText.isEmpty() ? QString::fromLatin1("(empty)") : backendText);
+    appendLog("BACKEND_OUTPUT_END");
+    appendLog("BACKEND_EVENTS_BEGIN");
+    appendLog(eventsText.isEmpty() ? QString::fromLatin1("(empty)") : eventsText);
+    appendLog("BACKEND_EVENTS_END");
+
+    if (!ready || waitingForLogin) {
+        appendLog("RESULT: NEED_LOGIN");
+        return QString::fromLatin1("Login is required.");
+    }
+    if (failed) {
+        appendLog("RESULT: FAIL_CHATS");
+        return QString::fromLatin1("Could not load chats. Check tdlib_smoke.log.");
+    }
+    if (!chatsRequested) {
+        appendLog("RESULT: FAIL_CHATS_NOT_REQUESTED");
+        return QString::fromLatin1("Chats were not requested.");
+    }
+    if (chatCount <= 0) {
+        appendLog("RESULT: CHATS_EMPTY_OR_PENDING");
+        return QString::fromLatin1("No chats received yet.");
+    }
+
+    appendLog("RESULT: CHATS_LOADED");
+    return QString("Loaded %1 chats.").arg(chatCount);
+}

@@ -1,0 +1,296 @@
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt9basic_iosIcSt11char_traitsIcEE5clearESt12_Ios_Iostate
+00000000      DF *UND*	00000000              closedir
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _Znaj
+00000000      DF *UND*	00000000              pthread_mutex_unlock
+00000000      DF *UND*	00000000              strcpy
+00000000      DF *UND*	00000000              __aeabi_d2ulz
+00000000      DF *UND*	00000000              dup2
+00000000      DF *UND*	00000000              __aeabi_unwind_cpp_pr1
+00000000      DF *UND*	00000000  libsocket.so.2 getnameinfo
+00000000      DF *UND*	00000000  GLIBCXX_3.4.20 _ZSt24__throw_out_of_range_fmtPKcz
+00000000      DO *UND*	00000000              _Stderr
+00000000      DF *UND*	00000000              __sigjmp_prolog
+00000000      DF *UND*	00000000              utimes
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt6locale7classicEv
+00000000      DF *UND*	00000000  GLIBCXX_3.4.26 _ZNSt19_Sp_make_shared_tag5_S_eqERKSt9type_info
+00000000      DF *UND*	00000000              strerror_r
+00000000      DF *UND*	00000000              fchmod
+00000000      DF *UND*	00000000              fseek
+00000000      DF *UND*	00000000              fsync
+00000000      DF *UND*	00000000              pthread_mutexattr_destroy
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNKSs13find_first_ofEPKcjj
+00000000      DF *UND*	00000000              mmap64
+00000000      DF *UND*	00000000              pthread_mutex_init
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZSt7nothrow
+00000000      DF *UND*	00000000              fopen
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs7_M_leakEv
+00000000      DF *UND*	00000000              pthread_self
+00000000      DF *UND*	00000000              vfprintf
+00000000      DF *UND*	00000000              rename
+00000000      DF *UND*	00000000              calloc
+00000000      DO *UND*	00000000              _Stdin
+00000000      DF *UND*	00000000              memcpy
+00000000      DF *UND*	00000000              usleep
+00000000      DF *UND*	00000000  CXXABI_1.3.9 _ZdaPvj
+00000000      DF *UND*	00000000              pthread_mutex_trylock
+00000000      DF *UND*	00000000              _Log
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZNSs4_Rep20_S_empty_rep_storageE
+00000000      DF *UND*	00000000              realloc
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6appendEPKcj
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSsC1ERKSsjj
+00000000      DF *UND*	00000000  libsocket.so.2 socketpair
+00000000      DF *UND*	00000000              mkdir
+00000000      DF *UND*	00000000              pthread_mutex_lock
+00000000      DF *UND*	00000000              __aeabi_ldivmod
+00000000      DF *UND*	00000000  libsocket.so.2 send
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs4_Rep9_S_createEjjRKSaIcE
+00000000      DF *UND*	00000000              sigprocmask
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs9push_backEc
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZdaPv
+00000000      DF *UND*	00000000              fputs
+00000000      DF *UND*	00000000              strncpy
+00000000      DF *UND*	00000000              strcat
+00000000      DF *UND*	00000000              stat
+00000000      DF *UND*	00000000              gmtime_r
+00000000      DF *UND*	00000000              pthread_once
+00000000      DF *UND*	00000000  GLIBCXX_3.4.11 _ZSt20__throw_system_errori
+00000000      DF *UND*	00000000  CXXABI_1.3.9 _ZdlPvj
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNKSs6substrEjj
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs12_M_leak_hardEv
+00000000      DF *UND*	00000000              tcgetattr
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZdlPv
+00000000      DF *UND*	00000000  libsocket.so.2 getpeername
+00000000      DF *UND*	00000000              siglongjmp
+00000000      DF *UND*	00000000              pwrite64
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZNSs4nposE
+00000000      DF *UND*	00000000              fstat64
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _Znwj
+00000000      DF *UND*	00000000              free
+00000000  w   D  *UND*	00000000              getentropy
+00000000      DF *UND*	00000000              fflush
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs4swapERSs
+00000000      DF *UND*	00000000              fstatvfs64
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt9basic_iosIcSt11char_traitsIcEE5imbueERKSt6locale
+00000000      DF *UND*	00000000              abort
+00000000      DF *UND*	00000000              pthread_join
+00000000      DF *UND*	00000000              strcasecmp
+00000000      DF *UND*	00000000              pthread_atfork
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt20__throw_out_of_rangePKc
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt20__throw_length_errorPKc
+00000000      DF *UND*	00000000  GLIBCXX_3.4.18 _ZNSt13random_device7_M_initERKSs
+00000000      DF *UND*	00000000              cexp
+00000000      DF *UND*	00000000              tcsetattr
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs14_M_replace_auxEjjjc
+00000000      DF *UND*	00000000              pthread_detach
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSsaSEPKc
+00000000      DF *UND*	00000000              exp
+00000000      DF *UND*	00000000              isspace
+00000000      DF *UND*	00000000  libsocket.so.2 gethostbyname
+00000000      DF *UND*	00000000              atexit
+00000000      DF *UND*	00000000              nanosleep
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt15basic_stringbufIcSt11char_traitsIcESaIcEE7_M_syncEPcjj
+00000000      DF *UND*	00000000              mprotect
+00000000      DF *UND*	00000000              mmap
+00000000      DF *UND*	00000000              strcspn
+00000000      DF *UND*	00000000              strtol
+00000000      DF *UND*	00000000              inet_ntop
+00000000      DF *UND*	00000000              malloc
+00000000      DF *UND*	00000000              opendir
+00000000      DF *UND*	00000000  GLIBCXX_3.4.9 _ZNSo9_M_insertIdEERSoT_
+00000000      DF *UND*	00000000              access
+00000000      DF *UND*	00000000              pthread_rwlock_init
+00000000      DF *UND*	00000000              read
+00000000      DF *UND*	00000000              memcmp
+00000000      DF *UND*	00000000  GLIBCXX_3.4.18 _ZNKSt8__detail20_Prime_rehash_policy14_M_need_rehashEjjj
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6assignERKSs
+00000000      DF *UND*	00000000              tan
+00000000      DF *UND*	00000000              pthread_rwlock_unlock
+00000000      DF *UND*	00000000              log
+00000000  w   D  *UND*	00000000              __deregister_frame_info
+00000000      DF *UND*	00000000              sigdelset
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6appendERKSs
+00000000      DF *UND*	00000000              ferror
+00000000      DF *UND*	00000000              lseek64
+00000000      DF *UND*	00000000              fstat
+00000000      DF *UND*	00000000              __snprintf_chk
+00000000      DF *UND*	00000000              strstr
+00000000      DF *UND*	00000000  CXXABI_1.3  __cxa_pure_virtual
+00000000      DF *UND*	00000000              pthread_mutex_destroy
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZnwjRKSt9nothrow_t
+00000000      DF *UND*	00000000  GLIBCXX_3.4.19 _ZNSt6chrono3_V212steady_clock3nowEv
+00000000      DF *UND*	00000000              sigfillset
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs4_Rep10_M_destroyERKSaIcE
+00000000      DF *UND*	00000000              feof
+00000000      DF *UND*	00000000              deflate
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNKSs4findEcj
+00000000      DF *UND*	00000000  libsocket.so.2 setsockopt
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt18_Rb_tree_incrementPKSt18_Rb_tree_node_base
+00000000      DF *UND*	00000000              pthread_setspecific
+00000000      DF *UND*	00000000              strlen
+00000000      DF *UND*	00000000              _setjmp
+00000000      DF *UND*	00000000              memmove
+00000000  w   D  *UND*	00000000              _ITM_registerTMCloneTable
+00000000      DF *UND*	00000000              deflateEnd
+00000000      DF *UND*	00000000              fprintf
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs12_S_constructEjcRKSaIcE
+00000000      DF *UND*	00000000              geteuid
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZTVSt18basic_stringstreamIcSt11char_traitsIcESaIcEE
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNKSs7compareEPKc
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base
+00000000      DF *UND*	00000000              ftell
+00000000      DF *UND*	00000000  GLIBCXX_3.4.14 _ZSt25__throw_bad_function_callv
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt18_Rb_tree_decrementPKSt18_Rb_tree_node_base
+00000000      DF *UND*	00000000              mkdtemp
+00000000      DF *UND*	00000000  libsocket.so.2 freeaddrinfo
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNKSs4findEPKcjj
+00000000      DF *UND*	00000000  libsocket.so.2 getsockopt
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt29_Rb_tree_insert_and_rebalancebPSt18_Rb_tree_node_baseS0_RS_
+00000000      DF *UND*	00000000              strrchr
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSo5writeEPKci
+00000000      DF *UND*	00000000  CXXABI_1.3.5 _ZSt11_Hash_bytesPKvjj
+00000000      DF *UND*	00000000              inet_addr
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSsC1EjcRKSaIcE
+00000000      DF *UND*	00000000              munmap
+00000000      DF *UND*	00000000              sysconf
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSsC1EPKcRKSaIcE
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6insertEjjc
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs7reserveEj
+00000000      DF *UND*	00000000              open64
+00000000      DF *UND*	00000000              __strcat_chk
+00000000      DF *UND*	00000000              poll
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt19__throw_logic_errorPKc
+00000000      DF *UND*	00000000              mlock
+00000000      DF *UND*	00000000              crc32
+00000000      DF *UND*	00000000              __aeabi_idiv0
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSsC1ERKSs
+00000000  w   DF *UND*	00000000              __cxa_finalize
+00000000      DF *UND*	00000000              __aeabi_d2lz
+00000000      DF *UND*	00000000              stat64
+00000000      DF *UND*	00000000              readlink
+00000000      DF *UND*	00000000              pthread_getspecific
+00000000      DF *UND*	00000000              pthread_create
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt17__throw_bad_allocv
+00000000      DF *UND*	00000000              dlclose
+00000000  w   D  *UND*	00000000              _ITM_deregisterTMCloneTable
+00000000      DF *UND*	00000000              writev
+00000000      DF *UND*	00000000              fclose
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZTVSt15basic_stringbufIcSt11char_traitsIcESaIcEE
+00000000      DF *UND*	00000000              pthread_rwlock_destroy
+00000000      DF *UND*	00000000  GLIBCXX_3.4.18 _ZNSt13random_device7_M_finiEv
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNKSs5rfindEcj
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSo5tellpEv
+00000000      DF *UND*	00000000              localtime
+00000000      DF *UND*	00000000              write
+00000000      DF *UND*	00000000              sigaction
+00000000      DF *UND*	00000000              fileno
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6resizeEjc
+00000000      DF *UND*	00000000              strtoul
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs5eraseEN9__gnu_cxx17__normal_iteratorIPcSsEES2_
+00000000      DF *UND*	00000000              pthread_attr_init
+00000000      DF *UND*	00000000              __aeabi_uidiv
+00000000      DF *UND*	00000000              inflateInit2_
+00000000      DF *UND*	00000000              getcwd
+00000000      DF *UND*	00000000              realpath
+00000000      DF *UND*	00000000              pthread_equal
+00000000      DF *UND*	00000000              strncmp
+00000000      DF *UND*	00000000  GLIBCXX_3.4.18 _ZNSt13random_device9_M_getvalEv
+00000000      DF *UND*	00000000              pthread_key_delete
+00000000      DF *UND*	00000000              readdir
+00000000      DF *UND*	00000000              dlsym
+00000000      DF *UND*	00000000              strchr
+00000000      DF *UND*	00000000  CXXABI_1.3  __cxa_guard_acquire
+00000000      DF *UND*	00000000  libsocket.so.2 getaddrinfo
+00000000      DF *UND*	00000000              pthread_key_create
+00000000      DF *UND*	00000000              fgets
+00000000      DF *UND*	00000000              open
+00000000      DF *UND*	00000000              fputc
+00000000      DF *UND*	00000000              strspn
+00000000  w   D  *UND*	00000000              __register_frame_info
+00000000      DF *UND*	00000000              pthread_mutexattr_init
+00000000      DF *UND*	00000000              ceil
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSsC1EPKcjRKSaIcE
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNKSs7compareERKSs
+00000000      DF *UND*	00000000              atan
+00000000      DF *UND*	00000000              pthread_rwlock_rdlock
+00000000      DF *UND*	00000000              getpid
+00000000      DF *UND*	00000000  libsocket.so.2 getsockname
+00000000      DF *UND*	00000000  GLIBCXX_3.4.18 _ZNKSt8__detail20_Prime_rehash_policy11_M_next_bktEj
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs9_M_mutateEjjj
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base
+00000000      DF *UND*	00000000  CXXABI_1.3  __cxa_guard_release
+00000000      DF *UND*	00000000              uname
+00000000      DF *UND*	00000000              unlink
+00000000      DF *UND*	00000000              __stackavail
+00000000      DF *UND*	00000000              clock_gettime
+00000000      DF *UND*	00000000              __sprintf_chk
+00000000      DF *UND*	00000000              inflate
+00000000      DF *UND*	00000000              gmtime
+00000000      DF *UND*	00000000              getuid
+00000000      DF *UND*	00000000              dlopen
+00000000      DF *UND*	00000000  GLIBCXX_3.4.9 _ZNSi10_M_extractIdEERSiRT_
+00000000      DF *UND*	00000000              sscanf
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt8ios_base4InitD1Ev
+00000000      DF *UND*	00000000              sin
+00000000      DF *UND*	00000000              ioctl
+00000000      DF *UND*	00000000              atoi
+00000000      DF *UND*	00000000              fread
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSspLEPKc
+00000000      DF *UND*	00000000              qsort
+00000000      DF *UND*	00000000              rmdir
+00000000      DF *UND*	00000000              __aeabi_ldiv0
+00000000      DF *UND*	00000000              fwrite
+00000000      DF *UND*	00000000              memset
+00000000      DF *UND*	00000000  GLIBCXX_3.4.19 _ZNSt6chrono3_V212system_clock3nowEv
+00000000      DF *UND*	00000000              deflateInit2_
+00000000      DF *UND*	00000000  libsocket.so.2 socket
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt6localeC1Ev
+00000000      DF *UND*	00000000              memchr
+00000000      DF *UND*	00000000              pthread_mutexattr_settype
+00000000      DF *UND*	00000000  CXXABI_ARM_1.3.3 __aeabi_atexit
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs5clearEv
+00000000      DF *UND*	00000000              __aeabi_uidivmod
+00000000      DF *UND*	00000000              __get_errno_ptr
+00000000      DF *UND*	00000000              time
+00000000      DF *UND*	00000000              __memcpy_chk
+00000000      DF *UND*	00000000              strncasecmp
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6appendEjc
+00000000      DF *UND*	00000000              lstat64
+00000000      DF *UND*	00000000              pthread_rwlock_wrlock
+00000000      DF *UND*	00000000              readdir64
+00000000      DF *UND*	00000000              pread64
+00000000      DF *UND*	00000000              dlerror
+00000000      DF *UND*	00000000  libsocket.so.2 connect
+00000000      DF *UND*	00000000              getgid
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZSt28_Rb_tree_rebalance_for_erasePSt18_Rb_tree_node_baseRS_
+00000000      DF *UND*	00000000              fchown
+00000000      DF *UND*	00000000  libsocket.so.2 sendmsg
+00000000      DF *UND*	00000000              pthread_attr_setstacksize
+00000000      DF *UND*	00000000              strdup
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZTVSt15basic_streambufIcSt11char_traitsIcEE
+00000000      DF *UND*	00000000              getenv
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6insertEjPKcj
+00000000      DF *UND*	00000000              inet_pton
+00000000      DF *UND*	00000000              close
+00000000      DF *UND*	00000000              pthread_attr_destroy
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt6localeD1Ev
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt8ios_baseC2Ev
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSt8ios_base4InitC1Ev
+00000000      DF *UND*	00000000  libsocket.so.2 accept
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZTVSt9basic_iosIcSt11char_traitsIcEE
+00000000      DF *UND*	00000000  libsocket.so.2 gai_strerror
+00000000      DF *UND*	00000000  libsocket.so.2 listen
+00000000      DF *UND*	00000000              signal
+00000000      DO *UND*	00000000  GLIBCXX_3.4 _ZTTSt18basic_stringstreamIcSt11char_traitsIcESaIcEE
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSs6assignEPKcj
+00000000      DF *UND*	00000000              __memset_chk
+00000000      DF *UND*	00000000              ftruncate64
+00000000      DF *UND*	00000000              inflateEnd
+00000000      DF *UND*	00000000  libsocket.so.2 bind
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSi4readEPci
+00000000      DF *UND*	00000000  GLIBCXX_3.4 _ZNSsD1Ev
+00000000      DF *UND*	00000000              gettimeofday
+00000000      DF *UND*	00000000              strcmp
+00000000      DF *UND*	00000000              fcntl
+00000000      DF *UND*	00000000              getegid
+00000000      DF *UND*	00000000              dladdr
