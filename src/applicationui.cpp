@@ -18,11 +18,13 @@
 #include <QFileInfo>
 #include <QMap>
 #include <QProcess>
+#include <QSettings>
 #include <QStringList>
 #include <QTextStream>
 #include <QThread>
 #include <QTime>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantMap>
 
@@ -43,6 +45,21 @@ const char *kTbbxApiEnvPath = "/accounts/1000/shared/misc/bb10-telegram-client/t
 const char *kContactSyncPreferencePath = "/accounts/1000/shared/misc/TGXBB10/contact_sync.pref";
 const char *kDefaultApiId = "37717856";
 const char *kDefaultApiHash = "60a867a49f1d55632f85afcb24b591e1";
+const char *kNotificationSettingsOrg = "TGXBB10";
+const char *kNotificationSettingsApp = "TelegramXBB10";
+const char *kNotificationModeKey = "notifications/mode";
+const char *kPrivatePushVpsUrlKey = "notifications/privatePushVpsUrl";
+const char *kPrivatePushDeviceIdKey = "notifications/privatePushDeviceId";
+const char *kPrivatePushHeartbeatSecondsKey = "notifications/privatePushHeartbeatSeconds";
+const char *kSimplePushRegistrationStatusKey = "notifications/simplePushRegistrationStatus";
+const char *kLastWakeTimeKey = "notifications/lastWakeTime";
+const char *kLastTelegramSyncTimeKey = "notifications/lastTelegramSyncTime";
+const char *kLastNotificationErrorKey = "notifications/lastNotificationError";
+const char *kNotificationDedupWindowDaysKey = "notifications/dedupWindowDays";
+const char *kNotificationDedupMaxEntriesKey = "notifications/dedupMaxEntries";
+const int kDefaultPrivatePushHeartbeatSeconds = 300;
+const int kDefaultDedupWindowDays = 14;
+const int kDefaultDedupMaxEntries = 2000;
 
 QString backendLibraryPath()
 {
@@ -313,6 +330,96 @@ bool isApiHashValue(const QString &value)
         }
     }
     return true;
+}
+
+QString normalizedNotificationMode(const QString &mode)
+{
+    const QString value = mode.trimmed().toLower();
+    if (value == QString::fromLatin1("private_vps_push")
+            || value == QString::fromLatin1("tbbx_local")) {
+        return value;
+    }
+    return QString();
+}
+
+QString storedNotificationMode()
+{
+    QSettings settings(QString::fromLatin1(kNotificationSettingsOrg),
+            QString::fromLatin1(kNotificationSettingsApp));
+    const QString stored = normalizedNotificationMode(
+            settings.value(QString::fromLatin1(kNotificationModeKey),
+                    QString::fromLatin1("tbbx_local")).toString());
+    if (stored.isEmpty()) {
+        return QString::fromLatin1("tbbx_local");
+    }
+    return stored;
+}
+
+QString storedString(const char *key, const QString &fallback = QString())
+{
+    QSettings settings(QString::fromLatin1(kNotificationSettingsOrg),
+            QString::fromLatin1(kNotificationSettingsApp));
+    return settings.value(QString::fromLatin1(key), fallback).toString();
+}
+
+int storedInt(const char *key, int fallback)
+{
+    QSettings settings(QString::fromLatin1(kNotificationSettingsOrg),
+            QString::fromLatin1(kNotificationSettingsApp));
+    return settings.value(QString::fromLatin1(key), fallback).toInt();
+}
+
+void writeSetting(const char *key, const QVariant &value)
+{
+    QSettings settings(QString::fromLatin1(kNotificationSettingsOrg),
+            QString::fromLatin1(kNotificationSettingsApp));
+    settings.setValue(QString::fromLatin1(key), value);
+    settings.sync();
+}
+
+bool isSafeDeviceId(const QString &deviceId)
+{
+    if (deviceId.length() > 128) {
+        return false;
+    }
+    for (int i = 0; i < deviceId.length(); ++i) {
+        const QChar ch = deviceId.at(i);
+        if (!ch.isLetterOrNumber()
+                && ch != QLatin1Char('-')
+                && ch != QLatin1Char('_')
+                && ch != QLatin1Char('.')
+                && ch != QLatin1Char(':')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isValidPushUrl(const QString &url)
+{
+    if (url.isEmpty()) {
+        return true;
+    }
+
+    const QUrl parsed(url);
+    const QString scheme = parsed.scheme().toLower();
+    return parsed.isValid()
+            && !parsed.host().isEmpty()
+            && scheme == QString::fromLatin1("https");
+}
+
+QString maskedDeviceId(const QString &deviceId)
+{
+    if (deviceId.isEmpty()) {
+        return QString::fromLatin1("unpaired");
+    }
+    if (deviceId.length() <= 8) {
+        return QString::fromLatin1("paired: ") + deviceId.left(2) + QString::fromLatin1("...");
+    }
+    return QString::fromLatin1("paired: ")
+            + deviceId.left(4)
+            + QString::fromLatin1("...")
+            + deviceId.right(4);
 }
 
 bool writeApiEnvFile(const QString &apiId, const QString &apiHash, QString *error)
@@ -1209,6 +1316,191 @@ QString ApplicationUI::contactSyncPreference() const
 void ApplicationUI::setContactSyncPreference(const QString &preference) const
 {
     writeContactSyncPreference(preference);
+}
+
+QString ApplicationUI::notificationMode() const
+{
+    return storedNotificationMode();
+}
+
+QString ApplicationUI::setNotificationMode(const QString &mode) const
+{
+    const QString normalized = normalizedNotificationMode(mode);
+    if (normalized.isEmpty()) {
+        writeSetting(kLastNotificationErrorKey, QString::fromLatin1("Invalid notification mode"));
+        return QString::fromLatin1("Invalid notification mode");
+    }
+
+    writeSetting(kNotificationModeKey, normalized);
+    appendLog(QString("push.settings notificationMode=%1").arg(normalized));
+    return QString::fromLatin1("Notification mode saved");
+}
+
+QString ApplicationUI::privatePushVpsUrl() const
+{
+    return storedString(kPrivatePushVpsUrlKey);
+}
+
+QString ApplicationUI::setPrivatePushVpsUrl(const QString &url) const
+{
+    const QString trimmed = url.trimmed();
+    if (!isValidPushUrl(trimmed)) {
+        writeSetting(kLastNotificationErrorKey,
+                QString::fromLatin1("Invalid VPS URL"));
+        return QString::fromLatin1("Invalid VPS URL");
+    }
+
+    writeSetting(kPrivatePushVpsUrlKey, trimmed);
+    appendLog(QString("push.settings privatePushVpsUrl=%1")
+            .arg(trimmed.isEmpty() ? QString::fromLatin1("<empty>") : trimmed));
+    return trimmed.isEmpty()
+            ? QString::fromLatin1("VPS URL cleared")
+            : QString::fromLatin1("VPS URL saved");
+}
+
+QString ApplicationUI::privatePushDeviceId() const
+{
+    return storedString(kPrivatePushDeviceIdKey);
+}
+
+QString ApplicationUI::setPrivatePushDeviceId(const QString &deviceId) const
+{
+    const QString trimmed = deviceId.trimmed();
+    if (!isSafeDeviceId(trimmed)) {
+        writeSetting(kLastNotificationErrorKey,
+                QString::fromLatin1("Invalid device id"));
+        return QString::fromLatin1("Invalid device id");
+    }
+
+    writeSetting(kPrivatePushDeviceIdKey, trimmed);
+    appendLog(QString("push.settings deviceId=%1").arg(maskedDeviceId(trimmed)));
+    return trimmed.isEmpty()
+            ? QString::fromLatin1("Device id cleared")
+            : QString::fromLatin1("Device id saved");
+}
+
+QString ApplicationUI::privatePushPairingStatus() const
+{
+    const QString deviceId = privatePushDeviceId();
+    const QString url = privatePushVpsUrl();
+    if (deviceId.isEmpty() || url.isEmpty()) {
+        return QString::fromLatin1("unpaired");
+    }
+    return maskedDeviceId(deviceId);
+}
+
+int ApplicationUI::privatePushHeartbeatSeconds() const
+{
+    const int seconds = storedInt(kPrivatePushHeartbeatSecondsKey,
+            kDefaultPrivatePushHeartbeatSeconds);
+    if (seconds < 30 || seconds > 86400) {
+        return kDefaultPrivatePushHeartbeatSeconds;
+    }
+    return seconds;
+}
+
+QString ApplicationUI::setPrivatePushHeartbeatSeconds(int seconds) const
+{
+    if (seconds < 30 || seconds > 86400) {
+        writeSetting(kLastNotificationErrorKey,
+                QString::fromLatin1("Invalid heartbeat interval"));
+        return QString::fromLatin1("Invalid heartbeat interval");
+    }
+
+    writeSetting(kPrivatePushHeartbeatSecondsKey, seconds);
+    appendLog(QString("push.settings heartbeatSeconds=%1").arg(seconds));
+    return QString::fromLatin1("Heartbeat interval saved");
+}
+
+QString ApplicationUI::simplePushRegistrationStatus() const
+{
+    return storedString(kSimplePushRegistrationStatusKey,
+            QString::fromLatin1("not_registered"));
+}
+
+void ApplicationUI::setSimplePushRegistrationStatus(const QString &status) const
+{
+    const QString trimmed = status.trimmed().left(128);
+    writeSetting(kSimplePushRegistrationStatusKey,
+            trimmed.isEmpty() ? QString::fromLatin1("not_registered") : trimmed);
+}
+
+QString ApplicationUI::lastWakeTime() const
+{
+    return storedString(kLastWakeTimeKey, QString::fromLatin1("never"));
+}
+
+void ApplicationUI::setLastWakeTime(const QString &time) const
+{
+    writeSetting(kLastWakeTimeKey,
+            time.trimmed().isEmpty() ? QString::fromLatin1("never") : time.trimmed().left(128));
+}
+
+QString ApplicationUI::lastTelegramSyncTime() const
+{
+    return storedString(kLastTelegramSyncTimeKey, QString::fromLatin1("never"));
+}
+
+void ApplicationUI::setLastTelegramSyncTime(const QString &time) const
+{
+    writeSetting(kLastTelegramSyncTimeKey,
+            time.trimmed().isEmpty() ? QString::fromLatin1("never") : time.trimmed().left(128));
+}
+
+QString ApplicationUI::lastNotificationError() const
+{
+    return storedString(kLastNotificationErrorKey, QString::fromLatin1("none"));
+}
+
+void ApplicationUI::setLastNotificationError(const QString &error) const
+{
+    const QString trimmed = error.trimmed().left(256);
+    writeSetting(kLastNotificationErrorKey,
+            trimmed.isEmpty() ? QString::fromLatin1("none") : trimmed);
+}
+
+int ApplicationUI::notificationDedupWindowDays() const
+{
+    const int days = storedInt(kNotificationDedupWindowDaysKey, kDefaultDedupWindowDays);
+    if (days < 1 || days > 365) {
+        return kDefaultDedupWindowDays;
+    }
+    return days;
+}
+
+QString ApplicationUI::setNotificationDedupWindowDays(int days) const
+{
+    if (days < 1 || days > 365) {
+        writeSetting(kLastNotificationErrorKey,
+                QString::fromLatin1("Invalid dedup retention days"));
+        return QString::fromLatin1("Invalid dedup retention days");
+    }
+
+    writeSetting(kNotificationDedupWindowDaysKey, days);
+    appendLog(QString("push.settings dedupWindowDays=%1").arg(days));
+    return QString::fromLatin1("Dedup retention saved");
+}
+
+int ApplicationUI::notificationDedupMaxEntries() const
+{
+    const int entries = storedInt(kNotificationDedupMaxEntriesKey, kDefaultDedupMaxEntries);
+    if (entries < 1 || entries > 50000) {
+        return kDefaultDedupMaxEntries;
+    }
+    return entries;
+}
+
+QString ApplicationUI::setNotificationDedupMaxEntries(int entries) const
+{
+    if (entries < 1 || entries > 50000) {
+        writeSetting(kLastNotificationErrorKey,
+                QString::fromLatin1("Invalid dedup max entries"));
+        return QString::fromLatin1("Invalid dedup max entries");
+    }
+
+    writeSetting(kNotificationDedupMaxEntriesKey, entries);
+    appendLog(QString("push.settings dedupMaxEntries=%1").arg(entries));
+    return QString::fromLatin1("Dedup max entries saved");
 }
 
 void ApplicationUI::setAuthorized(bool authorized)

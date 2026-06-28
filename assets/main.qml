@@ -33,6 +33,17 @@ Page {
     property string codeDeliveryText: "다른 기기의 텔레그램 앱으로 코드를 보냈습니다."
     property string smsCodeRequestResultMirror: app.smsCodeRequestResult
     property int messageCountMirror: app.messageCount
+    property string notificationModeMirror: app.notificationMode()
+    property string privatePushVpsUrlMirror: app.privatePushVpsUrl()
+    property string privatePushDeviceIdMirror: app.privatePushDeviceId()
+    property string privatePushPairingStatusMirror: app.privatePushPairingStatus()
+    property int privatePushHeartbeatMirror: app.privatePushHeartbeatSeconds()
+    property string simplePushRegistrationStatusMirror: app.simplePushRegistrationStatus()
+    property string lastWakeTimeMirror: app.lastWakeTime()
+    property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
+    property string lastNotificationErrorMirror: app.lastNotificationError()
+    property int notificationDedupWindowDaysMirror: app.notificationDedupWindowDays()
+    property int notificationDedupMaxEntriesMirror: app.notificationDedupMaxEntries()
 
     function setScreen(nextScreen) {
         if (screen != nextScreen) {
@@ -44,6 +55,74 @@ Page {
             activeTab = 2
         }
         localStatus = ""
+        if (nextScreen == "settings") {
+            reloadNotificationSettings()
+        }
+    }
+
+    function reloadNotificationSettings() {
+        notificationModeMirror = app.notificationMode()
+        privatePushVpsUrlMirror = app.privatePushVpsUrl()
+        privatePushDeviceIdMirror = app.privatePushDeviceId()
+        privatePushPairingStatusMirror = app.privatePushPairingStatus()
+        privatePushHeartbeatMirror = app.privatePushHeartbeatSeconds()
+        simplePushRegistrationStatusMirror = app.simplePushRegistrationStatus()
+        lastWakeTimeMirror = app.lastWakeTime()
+        lastTelegramSyncTimeMirror = app.lastTelegramSyncTime()
+        lastNotificationErrorMirror = app.lastNotificationError()
+        notificationDedupWindowDaysMirror = app.notificationDedupWindowDays()
+        notificationDedupMaxEntriesMirror = app.notificationDedupMaxEntries()
+    }
+
+    function invalidResult(value) {
+        return value.indexOf("Invalid") == 0
+    }
+
+    function parseSettingInteger(value, fallbackValue) {
+        var parsed = parseInt(value, 10)
+        if (isNaN(parsed)) {
+            return fallbackValue
+        }
+        return parsed
+    }
+
+    function selectNotificationMode(mode) {
+        localStatus = app.setNotificationMode(mode)
+        reloadNotificationSettings()
+    }
+
+    function saveNotificationSettings() {
+        var result = app.setPrivatePushVpsUrl(notificationVpsUrlField.text)
+        if (invalidResult(result)) {
+            localStatus = result
+            reloadNotificationSettings()
+            return
+        }
+
+        result = app.setPrivatePushDeviceId(notificationDeviceIdField.text)
+        if (invalidResult(result)) {
+            localStatus = result
+            reloadNotificationSettings()
+            return
+        }
+
+        result = app.setPrivatePushHeartbeatSeconds(parseSettingInteger(notificationHeartbeatField.text, privatePushHeartbeatMirror))
+        if (invalidResult(result)) {
+            localStatus = result
+            reloadNotificationSettings()
+            return
+        }
+
+        result = app.setNotificationDedupWindowDays(parseSettingInteger(notificationDedupDaysField.text, notificationDedupWindowDaysMirror))
+        if (invalidResult(result)) {
+            localStatus = result
+            reloadNotificationSettings()
+            return
+        }
+
+        result = app.setNotificationDedupMaxEntries(parseSettingInteger(notificationDedupMaxField.text, notificationDedupMaxEntriesMirror))
+        localStatus = result
+        reloadNotificationSettings()
     }
 
     function showMain() {
@@ -2312,9 +2391,146 @@ Page {
                             }
                         }
 
-                        Button {
+                        Label {
                             text: "Notifications"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                            topMargin: 18
+                        }
+
+                        Label {
+                            text: "Mode: " + notificationModeMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Button {
+                            text: (notificationModeMirror == "private_vps_push" ? "[x] " : "[ ] ") + "Private VPS Push"
                             horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                selectNotificationMode("private_vps_push")
+                            }
+                        }
+
+                        Button {
+                            text: (notificationModeMirror == "tbbx_local" ? "[x] " : "[ ] ") + "TBBX Local Notifications"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                selectNotificationMode("tbbx_local")
+                            }
+                        }
+
+                        Label {
+                            text: "VPS URL"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        TextField {
+                            id: notificationVpsUrlField
+                            text: privatePushVpsUrlMirror
+                            hintText: "https://push.example.com/tgxbb10"
+                            textFormat: TextFormat.Plain
+                            clearButtonVisible: true
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Label {
+                            text: "Device ID"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        TextField {
+                            id: notificationDeviceIdField
+                            text: privatePushDeviceIdMirror
+                            hintText: "unpaired"
+                            textFormat: TextFormat.Plain
+                            clearButtonVisible: true
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Label {
+                            text: "Pairing: " + privatePushPairingStatusMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "Heartbeat interval"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        TextField {
+                            id: notificationHeartbeatField
+                            text: privatePushHeartbeatMirror.toString()
+                            hintText: "300"
+                            textFormat: TextFormat.Plain
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Label {
+                            text: "Dedup retention"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        TextField {
+                            id: notificationDedupDaysField
+                            text: notificationDedupWindowDaysMirror.toString()
+                            hintText: "14"
+                            textFormat: TextFormat.Plain
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        TextField {
+                            id: notificationDedupMaxField
+                            text: notificationDedupMaxEntriesMirror.toString()
+                            hintText: "2000"
+                            textFormat: TextFormat.Plain
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Button {
+                            text: "Save Notification Settings"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                saveNotificationSettings()
+                            }
+                        }
+
+                        Button {
+                            text: "Reload Saved Settings"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                reloadNotificationSettings()
+                                localStatus = "notification settings reloaded"
+                            }
+                        }
+
+                        Label {
+                            text: "Simple Push registration: " + simplePushRegistrationStatusMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "last wake time: " + lastWakeTimeMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "last sync time (Telegram): " + lastTelegramSyncTimeMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "last notification error: " + lastNotificationErrorMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
                         }
 
                         Button {
