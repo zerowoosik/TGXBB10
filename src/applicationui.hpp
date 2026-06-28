@@ -161,6 +161,8 @@ private:
     bb::cascades::LocaleHandler* m_pLocaleHandler;
     bb::cascades::ArrayDataModel* m_chatModel;
     bb::cascades::ArrayDataModel* m_messageModel;
+    bb::cascades::ArrayDataModel* m_mainMenuModel;
+    bb::cascades::ArrayDataModel* m_chatActionMenuModel;
     QProcess* m_backend;
     QNetworkAccessManager* m_wakeNetwork;
     QNetworkReply* m_wakePollReply;

@@ -80,6 +80,17 @@ const int kDefaultDedupWindowDays = 14;
 const int kDefaultDedupMaxEntries = 2000;
 const int kWakeBackoffSeconds[] = { 5, 30, 120, 300 };
 
+void appendMenuItem(ArrayDataModel *model, const char *title, const char *subtitle,
+        const char *icon, const char *action)
+{
+    QVariantMap row;
+    row.insert(QString::fromLatin1("title"), QString::fromUtf8(title));
+    row.insert(QString::fromLatin1("subtitle"), QString::fromUtf8(subtitle));
+    row.insert(QString::fromLatin1("icon"), QString::fromLatin1(icon));
+    row.insert(QString::fromLatin1("action"), QString::fromLatin1(action));
+    model->append(row);
+}
+
 QString backendLibraryPath()
 {
     return QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:app/native/gcc9-runtime:app/native/lib:/usr/lib/qt4/lib");
@@ -1795,6 +1806,8 @@ ApplicationUI::ApplicationUI() :
         QObject(),
         m_chatModel(new ArrayDataModel(this)),
         m_messageModel(new ArrayDataModel(this)),
+        m_mainMenuModel(new ArrayDataModel(this)),
+        m_chatActionMenuModel(new ArrayDataModel(this)),
         m_backend(0),
         m_wakeNetwork(new QNetworkAccessManager(this)),
         m_wakePollReply(0),
@@ -1803,7 +1816,7 @@ ApplicationUI::ApplicationUI() :
         m_wakeHeartbeatTimer(new QTimer(this)),
         m_wakeReconnectTimer(new QTimer(this)),
         m_backendEventsOffset(0),
-        m_statusText(QString::fromLatin1("Starting...")),
+        m_statusText(QString::fromUtf8("시작 중...")),
         m_smsCodeRequestResult(),
         m_authorized(false),
         m_authStateKnown(false),
@@ -1843,10 +1856,26 @@ ApplicationUI::ApplicationUI() :
     m_wakeReconnectTimer->setSingleShot(true);
     connect(m_wakeReconnectTimer, SIGNAL(timeout()), this, SLOT(onWakeReconnect()));
 
+    appendMenuItem(m_mainMenuModel, "연락처", "텔레그램 연락처", "asset:///icons/contacts.png", "contacts");
+    appendMenuItem(m_mainMenuModel, "전화", "통화 목록", "asset:///icons/calls.png", "calls");
+    appendMenuItem(m_mainMenuModel, "새 메시지", "새 대화 만들기", "asset:///icons/compose.png", "newchat");
+    appendMenuItem(m_mainMenuModel, "저장한 메시지", "나에게 보내기", "asset:///icons/bookmark.png", "saved");
+    appendMenuItem(m_mainMenuModel, "설정", "알림 및 계정", "asset:///icons/settings.png", "settings");
+    appendMenuItem(m_mainMenuModel, "친구 초대", "초대 링크 보내기", "asset:///icons/user.png", "invite");
+    appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
+
+    appendMenuItem(m_chatActionMenuModel, "검색", "", "asset:///icons/search.png", "search");
+    appendMenuItem(m_chatActionMenuModel, "알림 끄기", "", "asset:///icons/mute.png", "mute");
+    appendMenuItem(m_chatActionMenuModel, "신고", "", "asset:///icons/info.png", "report");
+    appendMenuItem(m_chatActionMenuModel, "그룹 나가기", "", "asset:///icons/close.png", "leave");
+    appendMenuItem(m_chatActionMenuModel, "고정된 메시지", "", "asset:///icons/bookmark.png", "pinned");
+
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
     qml->setContextProperty("app", this);
     qml->setContextProperty("chatModel", m_chatModel);
     qml->setContextProperty("messageModel", m_messageModel);
+    qml->setContextProperty("mainMenuModel", m_mainMenuModel);
+    qml->setContextProperty("chatActionMenuModel", m_chatActionMenuModel);
 
     AbstractPane *root = qml->createRootObject<AbstractPane>();
     Application::instance()->setScene(root);
@@ -2123,7 +2152,7 @@ QString ApplicationUI::pairPrivatePushWithMockResponse(const QString &vpsUrl,
     appendLog(QString::fromLatin1("push.settings mock_pair result=ok deviceId=%1 secret=%2 simplePush=%3 wake=%4")
             .arg(maskedDeviceId(deviceId), maskedSecret(deviceSecret),
                     endpointSummary(simplePushEndpoint), urlSummary(wakeWebSocketUrl)));
-    return QString::fromLatin1("Private VPS Push paired from mock response");
+    return QString::fromUtf8("개인 VPS 푸시가 모의 응답으로 연결되었습니다.");
 }
 
 QString ApplicationUI::clearPrivatePushPairing() const
@@ -2133,7 +2162,7 @@ QString ApplicationUI::clearPrivatePushPairing() const
     writeSetting(kLastNotificationErrorKey, QString::fromLatin1("none"));
     appendLog(QString::fromLatin1("push.settings pairing cleared deviceId=%1")
             .arg(maskedDeviceId(oldDeviceId)));
-    return QString::fromLatin1("Private VPS Push pairing cleared");
+    return QString::fromUtf8("개인 VPS 푸시 연결을 지웠습니다.");
 }
 
 int ApplicationUI::privatePushHeartbeatSeconds() const
@@ -2731,18 +2760,18 @@ QString ApplicationUI::sendCurrentChatMessage(const QString &text)
 {
     const QString body = text.trimmed();
     if (body.isEmpty()) {
-        return QString::fromLatin1("Type a message first.");
+        return QString::fromUtf8("메시지를 먼저 입력해 주세요.");
     }
     if (m_currentChatId.isEmpty()) {
-        return QString::fromLatin1("No chat is open.");
+        return QString::fromUtf8("열린 대화방이 없습니다.");
     }
     if (!m_backend || m_backend->state() == QProcess::NotRunning) {
         startBackend();
-        return QString::fromLatin1("Connecting to Telegram...");
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
     }
     if (!m_authorized) {
-        setStatusText(QString::fromLatin1("Login is required."));
-        return QString::fromLatin1("Login is required.");
+        setStatusText(QString::fromUtf8("로그인이 필요합니다."));
+        return QString::fromUtf8("로그인이 필요합니다.");
     }
 
     const QByteArray encoded = body.toUtf8().toBase64();
@@ -2751,59 +2780,59 @@ QString ApplicationUI::sendCurrentChatMessage(const QString &text)
             .arg(QString::fromLatin1(encoded.constData()));
     m_backend->write(command.toLocal8Bit());
     if (!m_backend->waitForBytesWritten(100)) {
-        const QString message = QString("Message send failed: %1").arg(m_backend->errorString());
+        const QString message = QString::fromUtf8("메시지 전송 실패: %1").arg(m_backend->errorString());
         appendLog(message);
         setStatusText(message);
         return message;
     }
 
     appendLog(QString("async send command: send64 %1 <text>").arg(m_currentChatId));
-    setStatusText(QString::fromLatin1("Sending message..."));
-    return QString::fromLatin1("Sending message...");
+    setStatusText(QString::fromUtf8("메시지를 전송 중입니다..."));
+    return QString::fromUtf8("메시지를 전송 중입니다...");
 }
 
 QString ApplicationUI::runCurrentChatAction(const QString &action)
 {
     const QString normalized = action.trimmed().toLower();
     if (m_currentChatId.isEmpty()) {
-        return QString::fromLatin1("No chat is open.");
+        return QString::fromUtf8("열린 대화방이 없습니다.");
     }
     if (!m_backend || m_backend->state() == QProcess::NotRunning) {
         startBackend();
-        return QString::fromLatin1("Connecting to Telegram...");
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
     }
     if (!m_authorized) {
-        setStatusText(QString::fromLatin1("Login is required."));
-        return QString::fromLatin1("Login is required.");
+        setStatusText(QString::fromUtf8("로그인이 필요합니다."));
+        return QString::fromUtf8("로그인이 필요합니다.");
     }
 
     QString command;
     QString message;
     if (normalized == QString::fromLatin1("call")) {
         command = QString("call_start %1\n").arg(m_currentChatId);
-        message = QString::fromLatin1("Starting call...");
+        message = QString::fromUtf8("통화를 시작하는 중입니다...");
     } else if (normalized == QString::fromLatin1("mute")) {
         command = QString("mute_toggle %1\n").arg(m_currentChatId);
-        message = QString::fromLatin1("Toggling notifications...");
+        message = QString::fromUtf8("알림 설정을 바꾸는 중입니다...");
     } else if (normalized == QString::fromLatin1("clear")) {
         command = QString("clear_history %1\n").arg(m_currentChatId);
-        message = QString::fromLatin1("Clearing chat history...");
+        message = QString::fromUtf8("대화 기록을 지우는 중입니다...");
     } else if (normalized == QString::fromLatin1("leave")) {
         command = QString("leave %1\n").arg(m_currentChatId);
-        message = QString::fromLatin1("Leaving chat...");
+        message = QString::fromUtf8("대화방에서 나가는 중입니다...");
     } else if (normalized == QString::fromLatin1("delete")) {
         command = QString("delete_chat %1\n").arg(m_currentChatId);
-        message = QString::fromLatin1("Deleting chat...");
+        message = QString::fromUtf8("대화방을 삭제하는 중입니다...");
     } else if (normalized == QString::fromLatin1("info")) {
         command = QString("chat_info %1\n").arg(m_currentChatId);
-        message = QString::fromLatin1("Refreshing chat info...");
+        message = QString::fromUtf8("대화방 정보를 새로고침하는 중입니다...");
     } else {
-        return QString::fromLatin1("Unsupported chat action.");
+        return QString::fromUtf8("지원하지 않는 대화방 작업입니다.");
     }
 
     m_backend->write(command.toLocal8Bit());
     if (!m_backend->waitForBytesWritten(100)) {
-        const QString error = QString("Chat action failed: %1").arg(m_backend->errorString());
+        const QString error = QString::fromUtf8("대화방 작업 실패: %1").arg(m_backend->errorString());
         appendLog(error);
         setStatusText(error);
         return error;
@@ -2902,7 +2931,7 @@ void ApplicationUI::startBackend()
 void ApplicationUI::onBackendStarted()
 {
     appendLog("async td_backend started");
-    setStatusText(QString::fromLatin1("Connecting to Telegram..."));
+    setStatusText(QString::fromUtf8("텔레그램에 연결 중입니다..."));
     if (!m_backend) {
         return;
     }

@@ -18,13 +18,14 @@ Page {
     property int activeTab: 2
     property int chatFolder: 0
     property bool showMenu: false
+    property bool chatActionMenuOpen: false
     property string currentChatId: ""
     property string currentChatTitle: ""
     property string focusedChatId: ""
     property string localStatus: ""
     property string searchQuery: ""
     property string authScreen: "welcome"
-    property string selectedCountryName: "South Korea"
+    property string selectedCountryName: "대한민국"
     property string selectedCountryCode: "82"
     property string countrySearchQuery: ""
     property bool authBusy: false
@@ -42,6 +43,7 @@ Page {
             previousScreen = screen
         }
         showMenu = false
+        chatActionMenuOpen = false
         screen = nextScreen
         if (screen == "main") {
             activeTab = 2
@@ -60,7 +62,7 @@ Page {
 
     function notificationModeLabel(mode) {
         if (mode == "private_vps_push") {
-            return "Private VPS Push"
+            return "개인 VPS 푸시"
         }
         return "로컬 알림"
     }
@@ -87,6 +89,7 @@ Page {
 
     function closeChat() {
         if (inChat) {
+            chatActionMenuOpen = false
             app.closeCurrentChat()
             currentChatId = ""
             currentChatTitle = ""
@@ -107,11 +110,14 @@ Page {
             }
             localStatus = ""
         } else if (showMenu) {
-            showMenu = false
+            closeMenus(true)
+        } else if (chatActionMenuOpen) {
+            closeMenus(true)
         } else if (inChat) {
             closeChat()
         } else if (screen != "main") {
             showMenu = false
+            chatActionMenuOpen = false
             if (previousScreen == "chat" && currentChatId.length > 0) {
                 screen = "chat"
             } else {
@@ -192,15 +198,15 @@ Page {
                 || result.indexOf("FAIL_PHONE_EMPTY") >= 0) {
             localStatus = "전화번호를 다시 확인해 주세요."
         } else if (result.indexOf("FAIL_API") >= 0) {
-            localStatus = "Telegram API 설정을 확인해 주세요."
+            localStatus = "텔레그램 API 설정을 확인해 주세요."
         } else if (result.indexOf("FAIL_PACKAGE") >= 0 || result.indexOf("FAIL_BACKEND") >= 0) {
-            localStatus = "Telegram 백엔드를 시작하지 못했습니다."
+            localStatus = "텔레그램 백엔드를 시작하지 못했습니다."
         } else if (result.indexOf("FAIL_TDLIB_DB_LOCKED") >= 0) {
-            localStatus = "Telegram 백엔드가 정리 중입니다. 잠시 후 다시 눌러 주세요."
+            localStatus = "텔레그램 백엔드가 정리 중입니다. 잠시 후 다시 눌러 주세요."
         } else if (result.indexOf("FAIL_RESEND_UNAVAILABLE") >= 0) {
             localStatus = "아직 다시 받을 수 없습니다. 조금 기다린 뒤 다시 눌러 주세요."
         } else if (result.indexOf("FAIL_TD_ERROR") >= 0) {
-            localStatus = "Telegram 서버가 인증 코드 요청을 거절했습니다. 잠시 후 다시 시도해 주세요."
+            localStatus = "텔레그램 서버가 인증 코드 요청을 거절했습니다. 잠시 후 다시 시도해 주세요."
         } else {
             localStatus = "인증 코드 요청에 실패했습니다."
         }
@@ -220,7 +226,7 @@ Page {
         } else if (result.indexOf("FAIL_CODE_EXPIRED") >= 0) {
             localStatus = "인증 코드가 만료되었습니다. 다시 요청해 주세요."
         } else if (result.indexOf("FAIL_TDLIB_DB_LOCKED") >= 0) {
-            localStatus = "Telegram 백엔드가 정리 중입니다. 잠시 후 다시 눌러 주세요."
+            localStatus = "텔레그램 백엔드가 정리 중입니다. 잠시 후 다시 눌러 주세요."
         } else {
             localStatus = "로그인하지 못했습니다."
         }
@@ -232,7 +238,7 @@ Page {
             return
         }
         localStatus = app.sendCurrentChatMessage(text)
-        if (localStatus.indexOf("Sending") >= 0) {
+        if (localStatus.indexOf("Sending") >= 0 || localStatus.indexOf("전송") >= 0) {
             messageField.text = ""
             scrollMessagesToBottom()
         }
@@ -249,6 +255,7 @@ Page {
         manualAuthorized = false
         authScreen = "welcome"
         showMenu = false
+        chatActionMenuOpen = false
         currentChatId = ""
         currentChatTitle = ""
         focusedChatId = ""
@@ -283,9 +290,87 @@ Page {
             currentChatId = row.chatId
             currentChatTitle = row.title
             showMenu = false
+            chatActionMenuOpen = false
             screen = "chat"
             localStatus = ""
             app.openChat(row.chatId, row.title)
+        }
+    }
+
+    function closeMenus(restoreFocus) {
+        var restoreToMain = showMenu
+        var restoreToChat = chatActionMenuOpen
+        showMenu = false
+        chatActionMenuOpen = false
+        if (restoreFocus && restoreToMain && screen == "main" && activeTab == 2) {
+            chatList.requestFocus()
+        } else if (restoreFocus && restoreToChat && inChat) {
+            messageList.requestFocus()
+        }
+    }
+
+    function openMainMenu() {
+        if (!authorized || inChat) {
+            return
+        }
+        chatActionMenuOpen = false
+        showMenu = true
+        mainMenuList.clearSelection()
+        mainMenuList.select([ 0 ], true)
+        mainMenuList.requestFocus()
+    }
+
+    function openChatActionMenu() {
+        if (!authorized || !inChat) {
+            return
+        }
+        showMenu = false
+        chatActionMenuOpen = true
+        chatActionMenuList.clearSelection()
+        chatActionMenuList.select([ 0 ], true)
+        chatActionMenuList.requestFocus()
+    }
+
+    function activateMainMenu(row) {
+        if (!row || !row.action) {
+            return
+        }
+        closeMenus(false)
+        if (row.action == "contacts") {
+            setScreen("main")
+            activeTab = 0
+        } else if (row.action == "calls") {
+            setScreen("main")
+            activeTab = 1
+        } else if (row.action == "newchat") {
+            setScreen("newchat")
+        } else if (row.action == "saved") {
+            setScreen("saved")
+        } else if (row.action == "settings") {
+            setScreen("settings")
+        } else if (row.action == "invite") {
+            localStatus = "친구 초대 기능은 준비 중입니다."
+        } else if (row.action == "help") {
+            localStatus = "도움말은 아직 준비 중입니다."
+        }
+    }
+
+    function activateChatAction(row) {
+        if (!row || !row.action) {
+            return
+        }
+        closeMenus(false)
+        if (row.action == "search") {
+            setScreen("search")
+        } else if (row.action == "mute") {
+            localStatus = app.runCurrentChatAction("mute")
+        } else if (row.action == "report") {
+            localStatus = "신고 기능은 준비 중입니다."
+        } else if (row.action == "leave") {
+            localStatus = app.runCurrentChatAction("leave")
+            closeChat()
+        } else if (row.action == "pinned") {
+            localStatus = "고정된 메시지는 준비 중입니다."
         }
     }
 
@@ -297,23 +382,23 @@ Page {
             return currentChatTitle
         }
         if (screen == "settings") {
-            return "Settings"
+            return "설정"
         }
         if (screen == "profile") {
-            return "Profile"
+            return "프로필"
         }
         if (screen == "search") {
-            return "Search"
+            return "검색"
         }
         if (screen == "newchat") {
-            return "New Message"
+            return "새 메시지"
         }
         return "Telegram X"
     }
 
     function headerSubtitle() {
         if (!authorized) {
-            return app.authStateKnown ? "Sign in with Telegram" : "Connecting"
+            return app.authStateKnown ? "텔레그램으로 로그인" : "연결 중"
         }
         if (screen == "chat") {
             return "TDLib"
@@ -321,7 +406,7 @@ Page {
         if (screen == "main" && activeTab == 2) {
             return app.statusText
         }
-        return "BlackBerry 10 native"
+        return "BlackBerry 10 네이티브"
     }
 
     onCreationCompleted: {
@@ -367,6 +452,16 @@ Page {
             onTriggered: {
                 navigateBack()
             }
+        },
+        DeviceShortcut {
+            type: DeviceShortcuts.MenuTap
+            onTriggered: {
+                if (screen == "main") {
+                    openMainMenu()
+                } else if (inChat) {
+                    openChatActionMenu()
+                }
+            }
         }
     ]
 
@@ -374,7 +469,7 @@ Page {
         SystemDialog {
             id: contactSyncDialog
             title: "연락처를 찾습니다"
-            body: "친구들, 가족과 연락하는 데 도움을 받으려면, Telegram X BB10의 연락처 접근을 허용해 주세요."
+            body: "친구들, 가족과 연락하는 데 도움을 받으려면, 텔레그램 X BB10의 연락처 접근을 허용해 주세요."
             confirmButton.label: "허용"
             cancelButton.label: "안 함"
 
@@ -419,7 +514,7 @@ Page {
                     if (inChat || screen != "main") {
                         navigateBack()
                     } else {
-                        showMenu = !showMenu
+                        openMainMenu()
                     }
                 }
             }
@@ -481,114 +576,9 @@ Page {
                 verticalAlignment: VerticalAlignment.Center
                 onClicked: {
                     if (inChat) {
-                        setScreen("profile")
+                        openChatActionMenu()
                     } else {
                         setScreen("settings")
-                    }
-                }
-            }
-        }
-
-        Container {
-            id: drawer
-            visible: authorized && showMenu && !inChat
-            background: Color.create("#0f2229")
-            horizontalAlignment: HorizontalAlignment.Fill
-            leftPadding: 18
-            rightPadding: 18
-            topPadding: 16
-            bottomPadding: 16
-            layout: StackLayout {
-            }
-
-            Container {
-                layout: StackLayout {
-                    orientation: LayoutOrientation.LeftToRight
-                }
-
-                ImageView {
-                    preferredWidth: 56
-                    preferredHeight: 56
-                    imageSource: "asset:///icons/user.png"
-                    verticalAlignment: VerticalAlignment.Center
-                }
-
-                Container {
-                    leftMargin: 14
-                    verticalAlignment: VerticalAlignment.Center
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
-
-                    Label {
-                        text: "Telegram X BB10"
-                        textStyle.color: Color.White
-                        textStyle.fontWeight: FontWeight.Bold
-                        textStyle.fontSize: FontSize.Small
-                    }
-
-                    Label {
-                        text: "TDLib session"
-                        textStyle.color: Color.create("#7fb6c6")
-                        textStyle.fontSize: FontSize.XXSmall
-                    }
-                }
-            }
-
-            Container {
-                topMargin: 18
-                layout: StackLayout {
-                }
-
-                Button {
-                    text: "연락처"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        setScreen("main")
-                        activeTab = 0
-                    }
-                }
-
-                Button {
-                    text: "전화"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        setScreen("main")
-                        activeTab = 1
-                    }
-                }
-
-                Button {
-                    text: "저장한 메시지"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        setScreen("saved")
-                    }
-                }
-
-                Button {
-                    text: "설정"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        setScreen("settings")
-                    }
-                }
-
-                Button {
-                    text: "친구 초대"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        showMenu = false
-                        localStatus = "친구 초대 기능은 준비 중입니다."
-                    }
-                }
-
-                Button {
-                    text: "도움말"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        showMenu = false
-                        localStatus = "도움말은 아직 준비 중입니다."
                     }
                 }
             }
@@ -905,57 +895,57 @@ Page {
                     }
 
                     Button {
-                        text: "Afghanistan    +93"
-                        visible: countryFilterMatches("Afghanistan", "93", "afghan")
+                        text: "아프가니스탄    +93"
+                        visible: countryFilterMatches("아프가니스탄", "93", "afghan afghanistan")
                         horizontalAlignment: HorizontalAlignment.Fill
                         topMargin: 18
                         onClicked: {
-                            chooseCountry("Afghanistan", "93")
+                            chooseCountry("아프가니스탄", "93")
                         }
                     }
 
                     Button {
-                        text: "Albania    +355"
-                        visible: countryFilterMatches("Albania", "355", "")
+                        text: "알바니아    +355"
+                        visible: countryFilterMatches("알바니아", "355", "albania")
                         horizontalAlignment: HorizontalAlignment.Fill
                         onClicked: {
-                            chooseCountry("Albania", "355")
+                            chooseCountry("알바니아", "355")
                         }
                     }
 
                     Button {
-                        text: "Algeria    +21"
-                        visible: countryFilterMatches("Algeria", "21", "")
+                        text: "알제리    +21"
+                        visible: countryFilterMatches("알제리", "21", "algeria")
                         horizontalAlignment: HorizontalAlignment.Fill
                         onClicked: {
-                            chooseCountry("Algeria", "21")
+                            chooseCountry("알제리", "21")
                         }
                     }
 
                     Button {
-                        text: "Algeria    +213"
-                        visible: countryFilterMatches("Algeria", "213", "")
+                        text: "알제리    +213"
+                        visible: countryFilterMatches("알제리", "213", "algeria")
                         horizontalAlignment: HorizontalAlignment.Fill
                         onClicked: {
-                            chooseCountry("Algeria", "213")
+                            chooseCountry("알제리", "213")
                         }
                     }
 
                     Button {
-                        text: "American Samoa    +1684"
-                        visible: countryFilterMatches("American Samoa", "1684", "america samoa")
+                        text: "아메리칸 사모아    +1684"
+                        visible: countryFilterMatches("아메리칸 사모아", "1684", "america samoa american samoa")
                         horizontalAlignment: HorizontalAlignment.Fill
                         onClicked: {
-                            chooseCountry("American Samoa", "1684")
+                            chooseCountry("아메리칸 사모아", "1684")
                         }
                     }
 
                     Button {
-                        text: "South Korea    +82"
-                        visible: countryFilterMatches("South Korea", "82", "korea republic of korea korean")
+                        text: "대한민국    +82"
+                        visible: countryFilterMatches("대한민국", "82", "korea south korea republic of korea korean")
                         horizontalAlignment: HorizontalAlignment.Fill
                         onClicked: {
-                            chooseCountry("South Korea", "82")
+                            chooseCountry("대한민국", "82")
                         }
                     }
 
@@ -969,7 +959,7 @@ Page {
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
-                                    chooseCountry("Afghanistan", "93")
+                                    chooseCountry("아프가니스탄", "93")
                                 }
                             }
                         ]
@@ -977,7 +967,7 @@ Page {
                             Shortcut {
                                 key: "Enter"
                                 onTriggered: {
-                                    chooseCountry("Afghanistan", "93")
+                                    chooseCountry("아프가니스탄", "93")
                                 }
                             }
                         ]
@@ -986,7 +976,7 @@ Page {
                         }
 
                         Label {
-                            text: "Afghanistan"
+                            text: "아프가니스탄"
                             verticalAlignment: VerticalAlignment.Center
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
@@ -1018,7 +1008,7 @@ Page {
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
-                                    chooseCountry("Albania", "355")
+                                    chooseCountry("알바니아", "355")
                                 }
                             }
                         ]
@@ -1026,7 +1016,7 @@ Page {
                             Shortcut {
                                 key: "Enter"
                                 onTriggered: {
-                                    chooseCountry("Albania", "355")
+                                    chooseCountry("알바니아", "355")
                                 }
                             }
                         ]
@@ -1035,7 +1025,7 @@ Page {
                         }
 
                         Label {
-                            text: "Albania"
+                            text: "알바니아"
                             verticalAlignment: VerticalAlignment.Center
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
@@ -1067,7 +1057,7 @@ Page {
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
-                                    chooseCountry("Algeria", "21")
+                                    chooseCountry("알제리", "21")
                                 }
                             }
                         ]
@@ -1075,7 +1065,7 @@ Page {
                             Shortcut {
                                 key: "Enter"
                                 onTriggered: {
-                                    chooseCountry("Algeria", "21")
+                                    chooseCountry("알제리", "21")
                                 }
                             }
                         ]
@@ -1084,7 +1074,7 @@ Page {
                         }
 
                         Label {
-                            text: "Algeria"
+                            text: "알제리"
                             verticalAlignment: VerticalAlignment.Center
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
@@ -1116,7 +1106,7 @@ Page {
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
-                                    chooseCountry("Algeria", "213")
+                                    chooseCountry("알제리", "213")
                                 }
                             }
                         ]
@@ -1124,7 +1114,7 @@ Page {
                             Shortcut {
                                 key: "Enter"
                                 onTriggered: {
-                                    chooseCountry("Algeria", "213")
+                                    chooseCountry("알제리", "213")
                                 }
                             }
                         ]
@@ -1133,7 +1123,7 @@ Page {
                         }
 
                         Label {
-                            text: "Algeria"
+                            text: "알제리"
                             verticalAlignment: VerticalAlignment.Center
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
@@ -1165,7 +1155,7 @@ Page {
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
-                                    chooseCountry("American Samoa", "1684")
+                                    chooseCountry("아메리칸 사모아", "1684")
                                 }
                             }
                         ]
@@ -1173,7 +1163,7 @@ Page {
                             Shortcut {
                                 key: "Enter"
                                 onTriggered: {
-                                    chooseCountry("American Samoa", "1684")
+                                    chooseCountry("아메리칸 사모아", "1684")
                                 }
                             }
                         ]
@@ -1182,7 +1172,7 @@ Page {
                         }
 
                         Label {
-                            text: "American Samoa"
+                            text: "아메리칸 사모아"
                             verticalAlignment: VerticalAlignment.Center
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
@@ -1214,7 +1204,7 @@ Page {
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
-                                    chooseCountry("South Korea", "82")
+                                    chooseCountry("대한민국", "82")
                                 }
                             }
                         ]
@@ -1222,7 +1212,7 @@ Page {
                             Shortcut {
                                 key: "Enter"
                                 onTriggered: {
-                                    chooseCountry("South Korea", "82")
+                                    chooseCountry("대한민국", "82")
                                 }
                             }
                         ]
@@ -1231,7 +1221,7 @@ Page {
                         }
 
                         Label {
-                            text: "South Korea"
+                            text: "대한민국"
                             verticalAlignment: VerticalAlignment.Center
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
@@ -1365,8 +1355,15 @@ Page {
             layoutProperties: StackLayoutProperties {
                 spaceQuota: 1
             }
-            layout: StackLayout {
+            layout: DockLayout {
             }
+
+            Container {
+                id: mainContent
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+                layout: StackLayout {
+                }
 
             Container {
                 id: mainTopBar
@@ -1377,8 +1374,7 @@ Page {
                 bottomPadding: 0
                 horizontalAlignment: HorizontalAlignment.Fill
                 preferredHeight: 102
-                layout: StackLayout {
-                    orientation: LayoutOrientation.LeftToRight
+                layout: DockLayout {
                 }
 
                 ImageButton {
@@ -1386,17 +1382,15 @@ Page {
                     preferredHeight: 54
                     defaultImageSource: "asset:///icons/menu.png"
                     pressedImageSource: "asset:///icons/menu.png"
+                    horizontalAlignment: HorizontalAlignment.Left
                     verticalAlignment: VerticalAlignment.Center
                     onClicked: {
-                        showMenu = !showMenu
+                        openMainMenu()
                     }
                 }
 
                 Container {
                     verticalAlignment: VerticalAlignment.Fill
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
                     horizontalAlignment: HorizontalAlignment.Center
                     preferredWidth: 300
                     layout: StackLayout {
@@ -1409,7 +1403,7 @@ Page {
                         preferredWidth: 150
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: (activeTab == 2 || focusedTopTab == 2) ? Color.create("#223543") : Color.Transparent
+                        background: Color.Transparent
                         layout: StackLayout {
                         }
                         onFocusedChanged: {
@@ -1433,15 +1427,6 @@ Page {
                             textStyle.fontSize: FontSize.Medium
                         }
 
-                        Container {
-                            visible: activeTab == 2 || focusedTopTab == 2
-                            preferredHeight: 4
-                            preferredWidth: activeTab == 2 ? 114 : 72
-                            topMargin: 20
-                            horizontalAlignment: HorizontalAlignment.Center
-                            background: activeTab == 2 ? Color.White : Color.create("#75cae8")
-                        }
-
                         keyListeners: [
                             KeyListener {
                                 onKeyReleased: {
@@ -1460,7 +1445,7 @@ Page {
                         preferredWidth: 150
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: (activeTab == 1 || focusedTopTab == 1) ? Color.create("#223543") : Color.Transparent
+                        background: Color.Transparent
                         layout: StackLayout {
                         }
                         onFocusedChanged: {
@@ -1484,15 +1469,6 @@ Page {
                             textStyle.fontSize: FontSize.Medium
                         }
 
-                        Container {
-                            visible: activeTab == 1 || focusedTopTab == 1
-                            preferredHeight: 4
-                            preferredWidth: activeTab == 1 ? 114 : 72
-                            topMargin: 20
-                            horizontalAlignment: HorizontalAlignment.Center
-                            background: activeTab == 1 ? Color.White : Color.create("#75cae8")
-                        }
-
                         keyListeners: [
                             KeyListener {
                                 onKeyReleased: {
@@ -1511,6 +1487,7 @@ Page {
                     preferredHeight: 54
                     defaultImageSource: "asset:///icons/search.png"
                     pressedImageSource: "asset:///icons/search.png"
+                    horizontalAlignment: HorizontalAlignment.Right
                     verticalAlignment: VerticalAlignment.Center
                     onClicked: {
                         setScreen("search")
@@ -1542,7 +1519,7 @@ Page {
                     }
 
                     Button {
-                        text: "All"
+                        text: "전체"
                         layoutProperties: StackLayoutProperties {
                             spaceQuota: 1
                         }
@@ -1552,7 +1529,7 @@ Page {
                     }
 
                     Button {
-                        text: "Unread"
+                        text: "읽지 않음"
                         layoutProperties: StackLayoutProperties {
                             spaceQuota: 1
                         }
@@ -1562,7 +1539,7 @@ Page {
                     }
 
                     Button {
-                        text: "Groups"
+                        text: "그룹"
                         layoutProperties: StackLayoutProperties {
                             spaceQuota: 1
                         }
@@ -1572,7 +1549,7 @@ Page {
                     }
 
                     Button {
-                        text: "Archive"
+                        text: "보관함"
                         layoutProperties: StackLayoutProperties {
                             spaceQuota: 1
                         }
@@ -1794,24 +1771,6 @@ Page {
                     ]
                 }
 
-                Container {
-                    background: Color.create("#071014")
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    topPadding: 6
-                    rightPadding: 22
-                    bottomPadding: 18
-
-                    ImageButton {
-                        preferredWidth: 68
-                        preferredHeight: 68
-                        horizontalAlignment: HorizontalAlignment.Right
-                        defaultImageSource: "asset:///icons/edit.png"
-                        pressedImageSource: "asset:///icons/edit.png"
-                        onClicked: {
-                            setScreen("newchat")
-                        }
-                    }
-                }
             }
 
             Container {
@@ -1828,24 +1787,24 @@ Page {
                 }
 
                 Label {
-                    text: "Contacts"
+                    text: "연락처"
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Bold
                     textStyle.color: Color.White
                 }
 
                 Button {
-                    text: "Find People Nearby"
+                    text: "주변 사람 찾기"
                     horizontalAlignment: HorizontalAlignment.Fill
                 }
 
                 Button {
-                    text: "Invite Friends"
+                    text: "친구 초대"
                     horizontalAlignment: HorizontalAlignment.Fill
                 }
 
                 Label {
-                    text: "No contacts yet."
+                    text: "연락처가 없습니다."
                     multiline: true
                     textStyle.fontSize: FontSize.XSmall
                     textStyle.color: Color.create("#86a6ae")
@@ -1866,26 +1825,199 @@ Page {
                 }
 
                 Label {
-                    text: "Calls"
+                    text: "전화"
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Bold
                     textStyle.color: Color.White
                 }
 
                 Button {
-                    text: "Start Voice Call"
+                    text: "음성 통화 시작"
                     horizontalAlignment: HorizontalAlignment.Fill
                     onClicked: {
-                        localStatus = "Open a chat first, then use the call button."
+                        localStatus = "먼저 대화방을 연 뒤 통화 버튼을 사용해 주세요."
                     }
                 }
 
                 Button {
-                    text: "Call Settings"
+                    text: "통화 설정"
                     horizontalAlignment: HorizontalAlignment.Fill
                     onClicked: {
                         setScreen("settings")
                     }
+                }
+            }
+
+            }
+
+            Container {
+                id: composeFab
+                visible: activeTab == 2 && !showMenu
+                horizontalAlignment: HorizontalAlignment.Right
+                verticalAlignment: VerticalAlignment.Bottom
+                rightPadding: 18
+                bottomPadding: 22
+
+                ImageButton {
+                    preferredWidth: 84
+                    preferredHeight: 84
+                    defaultImageSource: "asset:///icons/compose.png"
+                    pressedImageSource: "asset:///icons/compose.png"
+                    onClicked: {
+                        setScreen("newchat")
+                    }
+                }
+            }
+
+            Container {
+                id: mainMenuPanel
+                visible: showMenu
+                background: Color.create("#10242c")
+                horizontalAlignment: HorizontalAlignment.Left
+                verticalAlignment: VerticalAlignment.Fill
+                preferredWidth: 360
+                leftPadding: 0
+                rightPadding: 0
+                topPadding: 18
+                bottomPadding: 18
+                layout: StackLayout {
+                }
+
+                onVisibleChanged: {
+                    if (visible) {
+                        mainMenuList.clearSelection()
+                        mainMenuList.select([ 0 ], true)
+                        mainMenuList.requestFocus()
+                    }
+                }
+
+                Container {
+                    leftPadding: 22
+                    rightPadding: 18
+                    bottomPadding: 18
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+
+                    ImageView {
+                        preferredWidth: 54
+                        preferredHeight: 54
+                        imageSource: "asset:///icons/user.png"
+                        verticalAlignment: VerticalAlignment.Center
+                    }
+
+                    Container {
+                        leftMargin: 14
+                        verticalAlignment: VerticalAlignment.Center
+                        layoutProperties: StackLayoutProperties {
+                            spaceQuota: 1
+                        }
+
+                        Label {
+                            text: "텔레그램 X BB10"
+                            textStyle.color: Color.White
+                            textStyle.fontWeight: FontWeight.Bold
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "TDLib 세션"
+                            textStyle.color: Color.create("#7fb6c6")
+                            textStyle.fontSize: FontSize.XXSmall
+                        }
+                    }
+                }
+
+                ListView {
+                    id: mainMenuList
+                    dataModel: mainMenuModel
+                    focusPolicy: FocusPolicy.KeyAndTouch
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+
+                    onTriggered: {
+                        page.activateMainMenu(dataModel.data(indexPath))
+                    }
+
+                    listItemComponents: [
+                        ListItemComponent {
+                            type: ""
+
+                            CustomListItem {
+                                id: mainMenuItem
+                                dividerVisible: false
+                                highlightAppearance: HighlightAppearance.None
+                                preferredHeight: 82
+                                focusPolicy: FocusPolicy.KeyAndTouch
+                                navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                                property bool rowFocused: mainMenuItem.focused
+                                        || mainMenuItem.ListItem.active
+                                        || mainMenuItem.ListItem.selected
+
+                                onFocusedChanged: {
+                                    if (focused) {
+                                        mainMenuItem.ListItem.view.clearSelection()
+                                        mainMenuItem.ListItem.view.select(mainMenuItem.ListItem.indexPath, true)
+                                    }
+                                }
+
+                                Container {
+                                    background: rowFocused ? Color.create("#203744") : Color.create("#10242c")
+                                    leftPadding: 0
+                                    rightPadding: 18
+                                    topPadding: 10
+                                    bottomPadding: 10
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    Container {
+                                        preferredWidth: rowFocused ? 7 : 3
+                                        background: rowFocused ? Color.create("#6ec6e6") : Color.Transparent
+                                        verticalAlignment: VerticalAlignment.Fill
+                                    }
+
+                                    ImageView {
+                                        preferredWidth: 42
+                                        preferredHeight: 42
+                                        leftMargin: 18
+                                        imageSource: ListItemData.icon
+                                        verticalAlignment: VerticalAlignment.Center
+                                    }
+
+                                    Container {
+                                        leftMargin: 16
+                                        verticalAlignment: VerticalAlignment.Center
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+
+                                        Label {
+                                            text: ListItemData.title
+                                            textStyle.color: Color.White
+                                            textStyle.fontWeight: FontWeight.Bold
+                                            textStyle.fontSize: FontSize.Small
+                                            multiline: false
+                                        }
+
+                                        Label {
+                                            visible: ListItemData.subtitle && ListItemData.subtitle.length > 0
+                                            text: ListItemData.subtitle
+                                            textStyle.color: Color.create("#8aa2aa")
+                                            textStyle.fontSize: FontSize.XXSmall
+                                            multiline: false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ]
                 }
             }
         }
@@ -1911,7 +2043,7 @@ Page {
 
                 TextField {
                     id: searchField
-                    hintText: "Search"
+                    hintText: "검색"
                     text: page.searchQuery
                     clearButtonVisible: true
                     textFormat: TextFormat.Plain
@@ -2038,8 +2170,15 @@ Page {
             layoutProperties: StackLayoutProperties {
                 spaceQuota: 1
             }
-            layout: StackLayout {
+            layout: DockLayout {
             }
+
+            Container {
+                id: chatContent
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+                layout: StackLayout {
+                }
 
             ListView {
                 id: messageList
@@ -2142,13 +2281,13 @@ Page {
                         pressedImageSource: "asset:///icons/attach.png"
                         verticalAlignment: VerticalAlignment.Center
                         onClicked: {
-                            localStatus = "Attachments unavailable."
+                            localStatus = "첨부 기능은 준비 중입니다."
                         }
                     }
 
                     TextArea {
                         id: messageField
-                        hintText: "Message"
+                        hintText: "메시지"
                         inputMode: TextAreaInputMode.Chat
                         textFormat: TextFormat.Auto
                         preferredHeight: 92
@@ -2194,6 +2333,109 @@ Page {
                             page.sendCurrentMessage()
                         }
                     }
+                }
+            }
+
+            }
+
+            Container {
+                id: chatActionMenuPanel
+                visible: chatActionMenuOpen
+                background: Color.create("#1c2a37")
+                horizontalAlignment: HorizontalAlignment.Right
+                verticalAlignment: VerticalAlignment.Top
+                preferredWidth: 326
+                preferredHeight: 430
+                topPadding: 8
+                bottomPadding: 8
+                layout: StackLayout {
+                }
+
+                onVisibleChanged: {
+                    if (visible) {
+                        chatActionMenuList.clearSelection()
+                        chatActionMenuList.select([ 0 ], true)
+                        chatActionMenuList.requestFocus()
+                    }
+                }
+
+                ListView {
+                    id: chatActionMenuList
+                    dataModel: chatActionMenuModel
+                    focusPolicy: FocusPolicy.KeyAndTouch
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+
+                    onTriggered: {
+                        page.activateChatAction(dataModel.data(indexPath))
+                    }
+
+                    listItemComponents: [
+                        ListItemComponent {
+                            type: ""
+
+                            CustomListItem {
+                                id: chatActionItem
+                                dividerVisible: false
+                                highlightAppearance: HighlightAppearance.None
+                                preferredHeight: 82
+                                focusPolicy: FocusPolicy.KeyAndTouch
+                                navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                                property bool rowFocused: chatActionItem.focused
+                                        || chatActionItem.ListItem.active
+                                        || chatActionItem.ListItem.selected
+
+                                onFocusedChanged: {
+                                    if (focused) {
+                                        chatActionItem.ListItem.view.clearSelection()
+                                        chatActionItem.ListItem.view.select(chatActionItem.ListItem.indexPath, true)
+                                    }
+                                }
+
+                                Container {
+                                    background: rowFocused ? Color.create("#263847") : Color.create("#1c2a37")
+                                    leftPadding: 0
+                                    rightPadding: 18
+                                    topPadding: 12
+                                    bottomPadding: 12
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    Container {
+                                        preferredWidth: rowFocused ? 7 : 0
+                                        background: rowFocused ? Color.create("#6ec6e6") : Color.Transparent
+                                        verticalAlignment: VerticalAlignment.Fill
+                                    }
+
+                                    ImageView {
+                                        preferredWidth: 40
+                                        preferredHeight: 40
+                                        leftMargin: 16
+                                        imageSource: ListItemData.icon
+                                        verticalAlignment: VerticalAlignment.Center
+                                    }
+
+                                    Label {
+                                        text: ListItemData.title
+                                        leftMargin: 18
+                                        verticalAlignment: VerticalAlignment.Center
+                                        textStyle.color: Color.White
+                                        textStyle.fontSize: FontSize.Small
+                                        multiline: false
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ]
                 }
             }
         }
@@ -2256,7 +2498,7 @@ Page {
                         }
 
                         Button {
-                            text: "Search in Chat"
+                            text: "대화방 검색"
                             horizontalAlignment: HorizontalAlignment.Fill
                             topMargin: 18
                             onClicked: {
@@ -2265,7 +2507,7 @@ Page {
                         }
 
                         Button {
-                            text: "Mute Notifications"
+                            text: "알림 끄기"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 localStatus = app.runCurrentChatAction("mute")
@@ -2273,7 +2515,7 @@ Page {
                         }
 
                         Button {
-                            text: "Shared Media"
+                            text: "공유 미디어"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 localStatus = app.runCurrentChatAction("info")
@@ -2281,7 +2523,7 @@ Page {
                         }
 
                         Button {
-                            text: "Clear History"
+                            text: "대화 기록 지우기"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 localStatus = app.runCurrentChatAction("clear")
@@ -2289,7 +2531,7 @@ Page {
                         }
 
                         Button {
-                            text: "Leave Chat"
+                            text: "대화방 나가기"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 localStatus = app.runCurrentChatAction("leave")
@@ -2298,7 +2540,7 @@ Page {
                         }
 
                         Button {
-                            text: "Delete Chat"
+                            text: "대화방 삭제"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 localStatus = app.runCurrentChatAction("delete")
@@ -2362,7 +2604,7 @@ Page {
                                 }
 
                                 Label {
-                                    text: "Telegram X BB10"
+                                    text: "텔레그램 X BB10"
                                     textStyle.color: Color.White
                                     textStyle.fontWeight: FontWeight.Bold
                                     textStyle.fontSize: FontSize.Small
@@ -2399,7 +2641,7 @@ Page {
                         }
 
                         Button {
-                            text: (notificationModeMirror == "private_vps_push" ? "✓ " : "") + "Private VPS Push"
+                            text: (notificationModeMirror == "private_vps_push" ? "✓ " : "") + "개인 VPS 푸시"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 selectNotificationMode("private_vps_push")
@@ -2479,24 +2721,24 @@ Page {
                         }
 
                         Label {
-                            text: "New Message"
+                            text: "새 메시지"
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Large
                             textStyle.fontWeight: FontWeight.Bold
                         }
 
                         Button {
-                            text: "New Group"
+                            text: "새 그룹"
                             horizontalAlignment: HorizontalAlignment.Fill
                         }
 
                         Button {
-                            text: "New Secret Chat"
+                            text: "새 비밀 대화"
                             horizontalAlignment: HorizontalAlignment.Fill
                         }
 
                         Button {
-                            text: "New Channel"
+                            text: "새 채널"
                             horizontalAlignment: HorizontalAlignment.Fill
                         }
                     }
@@ -2508,14 +2750,14 @@ Page {
                         }
 
                         Label {
-                            text: "Saved Messages"
+                            text: "저장한 메시지"
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Large
                             textStyle.fontWeight: FontWeight.Bold
                         }
 
                         Label {
-                            text: "No saved messages yet."
+                            text: "저장한 메시지가 없습니다."
                             multiline: true
                             textStyle.color: Color.create("#86a6ae")
                             textStyle.fontSize: FontSize.Small
