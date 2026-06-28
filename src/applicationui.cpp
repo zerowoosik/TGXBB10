@@ -521,6 +521,47 @@ bool isValidPushUrl(const QString &url)
             && scheme == QString::fromLatin1("https");
 }
 
+bool isValidSimplePushEndpoint(const QString &endpoint)
+{
+    if (endpoint.isEmpty()) {
+        return false;
+    }
+    for (int i = 0; i < endpoint.length(); ++i) {
+        const QChar ch = endpoint.at(i);
+        if (ch.isSpace() || ch.unicode() < 0x20) {
+            return false;
+        }
+    }
+    const QUrl parsed(endpoint);
+    const QString path = parsed.path();
+    const QString marker = QString::fromLatin1("/simple-push/");
+    const int markerIndex = path.indexOf(marker);
+    return isValidPushUrl(endpoint)
+            && markerIndex >= 0
+            && path.mid(markerIndex + marker.length()).length() > 0;
+}
+
+QString endpointSummary(const QString &endpoint)
+{
+    const QUrl parsed(endpoint);
+    return QString::fromLatin1("scheme=%1 host=%2 path_len=%3")
+            .arg(parsed.scheme().toLower())
+            .arg(parsed.host().isEmpty() ? QString::fromLatin1("<invalid>") : parsed.host())
+            .arg(parsed.path().length());
+}
+
+QString firstBackendErrorLine(const QString &text)
+{
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (int i = 0; i < lines.count(); ++i) {
+        const QString line = lines.at(i).trimmed();
+        if (line.startsWith(QString::fromLatin1("ERR "))) {
+            return line.left(160);
+        }
+    }
+    return QString::fromLatin1("ERR backend_error");
+}
+
 QString maskedDeviceId(const QString &deviceId)
 {
     if (deviceId.isEmpty()) {
@@ -1370,6 +1411,7 @@ ApplicationUI::ApplicationUI() :
         m_authStateKnown(false),
         m_backendReady(false),
         m_backendVersionDiagnosticPending(false),
+        m_simplePushRegistrationPending(false),
         m_chatsRequested(false),
         m_loadingChats(false),
         m_historyRequested(false),
@@ -1575,6 +1617,45 @@ void ApplicationUI::setSimplePushRegistrationStatus(const QString &status) const
     const QString trimmed = status.trimmed().left(128);
     writeSetting(kSimplePushRegistrationStatusKey,
             trimmed.isEmpty() ? QString::fromLatin1("not_registered") : trimmed);
+}
+
+QString ApplicationUI::registerSimplePushEndpoint(const QString &endpoint)
+{
+    ensureLogDir();
+    const QString trimmed = endpoint.trimmed();
+    appendLog(QString("push.simple_register requested endpoint=%1")
+            .arg(endpointSummary(trimmed)));
+
+    if (!isValidSimplePushEndpoint(trimmed)) {
+        setSimplePushRegistrationStatus(QString::fromLatin1("invalid_endpoint"));
+        setLastNotificationError(QString::fromLatin1("Invalid Simple Push endpoint"));
+        appendLog(QString::fromLatin1("push.simple_register result: ERR invalid_endpoint"));
+        return QString::fromLatin1("ERR invalid_endpoint");
+    }
+
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        setSimplePushRegistrationStatus(QString::fromLatin1("backend_not_running"));
+        setLastNotificationError(QString::fromLatin1("Simple Push registration requires active td_backend"));
+        appendLog(QString::fromLatin1("push.simple_register result: ERR backend_not_running"));
+        return QString::fromLatin1("ERR backend_not_running");
+    }
+
+    const QString command = QString::fromLatin1("register_simple_push %1\n").arg(trimmed);
+    m_simplePushRegistrationPending = true;
+    setSimplePushRegistrationStatus(QString::fromLatin1("pending_backend_response"));
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(100)) {
+        const QString error = QString::fromLatin1("Simple Push command write failed");
+        m_simplePushRegistrationPending = false;
+        setSimplePushRegistrationStatus(QString::fromLatin1("write_failed"));
+        setLastNotificationError(error);
+        appendLog(QString("push.simple_register result: ERR write_failed %1")
+                .arg(m_backend->errorString().left(120)));
+        return QString::fromLatin1("ERR write_failed");
+    }
+
+    appendLog(QString::fromLatin1("push.simple_register command sent: register_simple_push <endpoint>"));
+    return QString::fromLatin1("OK command_sent register_simple_push");
 }
 
 QString ApplicationUI::lastWakeTime() const
@@ -2131,6 +2212,28 @@ void ApplicationUI::onBackendPoll()
 
 void ApplicationUI::handleBackendText(const QString &text)
 {
+    if (m_simplePushRegistrationPending) {
+        if (text.contains(QString::fromLatin1("ERR unknown_command"))) {
+            m_simplePushRegistrationPending = false;
+            setSimplePushRegistrationStatus(QString::fromLatin1("unsupported: ERR unknown_command"));
+            setLastNotificationError(QString::fromLatin1("Simple Push backend command unsupported"));
+            appendLog(QString::fromLatin1("push.simple_register result: ERR unknown_command"));
+        } else if (text.contains(QString::fromLatin1("OK register_simple_push"))
+                || text.contains(QString::fromLatin1("OK registerDevice"))
+                || text.contains(QString::fromLatin1("TD_OK registerDevice"))) {
+            m_simplePushRegistrationPending = false;
+            setSimplePushRegistrationStatus(QString::fromLatin1("registered"));
+            setLastNotificationError(QString::fromLatin1("none"));
+            appendLog(QString::fromLatin1("push.simple_register result: OK"));
+        } else if (text.contains(QString::fromLatin1("ERR "))) {
+            const QString error = firstBackendErrorLine(text);
+            m_simplePushRegistrationPending = false;
+            setSimplePushRegistrationStatus(QString::fromLatin1("error: ") + error.left(96));
+            setLastNotificationError(QString::fromLatin1("Simple Push backend error"));
+            appendLog(QString("push.simple_register result: %1").arg(error));
+        }
+    }
+
     if (m_backendVersionDiagnosticPending) {
         const QString summary = backendVersionDiagnosticSummary(text);
         if (summary != QString::fromLatin1("NO_BACKEND_VERSION_OUTPUT")) {

@@ -96,6 +96,14 @@ Page {
         reloadNotificationSettings()
     }
 
+    function registerSimplePushEndpoint() {
+        var baseUrl = notificationVpsUrlField.text.replace(/\/+$/, "")
+        var deviceId = notificationDeviceIdField.text
+        var endpoint = baseUrl + "/simple-push/" + encodeURIComponent(deviceId)
+        localStatus = app.registerSimplePushEndpoint(endpoint)
+        reloadNotificationSettings()
+    }
+
     function saveNotificationSettings() {
         var result = app.setPrivatePushVpsUrl(notificationVpsUrlField.text)
         if (invalidResult(result)) {
@@ -2524,6 +2532,14 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 testLocalNotification()
+                            }
+                        }
+
+                        Button {
+                            text: "Send Simple Push registration command"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                registerSimplePushEndpoint()
                             }
                         }
 

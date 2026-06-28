@@ -83,6 +83,7 @@ public:
     Q_INVOKABLE QString setPrivatePushHeartbeatSeconds(int seconds) const;
     Q_INVOKABLE QString simplePushRegistrationStatus() const;
     Q_INVOKABLE void setSimplePushRegistrationStatus(const QString &status) const;
+    Q_INVOKABLE QString registerSimplePushEndpoint(const QString &endpoint);
     Q_INVOKABLE QString lastWakeTime() const;
     Q_INVOKABLE void setLastWakeTime(const QString &time) const;
     Q_INVOKABLE QString lastTelegramSyncTime() const;
@@ -150,6 +151,7 @@ private:
     bool m_authStateKnown;
     bool m_backendReady;
     bool m_backendVersionDiagnosticPending;
+    bool m_simplePushRegistrationPending;
     bool m_chatsRequested;
     bool m_loadingChats;
     bool m_historyRequested;
