@@ -1,6 +1,7 @@
 arm/
 x86/
 outputs/
+docs/
 *.bar
 *.log
 .device.env
