@@ -42,6 +42,10 @@ Page {
     property string privatePushPairingStatusMirror: app.privatePushPairingStatus()
     property int privatePushHeartbeatMirror: app.privatePushHeartbeatSeconds()
     property string simplePushRegistrationStatusMirror: app.simplePushRegistrationStatus()
+    property string wakeConnectionStateMirror: app.wakeConnectionState()
+    property string wakeLastAckMirror: app.wakeLastAck()
+    property string wakeLastErrorMirror: app.wakeLastError()
+    property int wakeReconnectBackoffMirror: app.wakeReconnectBackoffSeconds()
     property string lastWakeTimeMirror: app.lastWakeTime()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
     property string lastNotificationErrorMirror: app.lastNotificationError()
@@ -73,6 +77,10 @@ Page {
         privatePushPairingStatusMirror = app.privatePushPairingStatus()
         privatePushHeartbeatMirror = app.privatePushHeartbeatSeconds()
         simplePushRegistrationStatusMirror = app.simplePushRegistrationStatus()
+        wakeConnectionStateMirror = app.wakeConnectionState()
+        wakeLastAckMirror = app.wakeLastAck()
+        wakeLastErrorMirror = app.wakeLastError()
+        wakeReconnectBackoffMirror = app.wakeReconnectBackoffSeconds()
         lastWakeTimeMirror = app.lastWakeTime()
         lastTelegramSyncTimeMirror = app.lastTelegramSyncTime()
         lastNotificationErrorMirror = app.lastNotificationError()
@@ -107,6 +115,21 @@ Page {
         var deviceId = notificationDeviceIdField.text
         var endpoint = baseUrl + "/simple-push/" + encodeURIComponent(deviceId)
         localStatus = app.registerSimplePushEndpoint(endpoint)
+        reloadNotificationSettings()
+    }
+
+    function startWakeChannel() {
+        localStatus = app.startWakeChannel()
+        reloadNotificationSettings()
+    }
+
+    function stopWakeChannel() {
+        localStatus = app.stopWakeChannel()
+        reloadNotificationSettings()
+    }
+
+    function simulateTelegramWake() {
+        localStatus = app.simulateTelegramWake(notificationMockWakeField.text)
         reloadNotificationSettings()
     }
 
@@ -2631,6 +2654,47 @@ Page {
                         }
 
                         Button {
+                            text: "Start VPS wake channel"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                startWakeChannel()
+                            }
+                        }
+
+                        Button {
+                            text: "Stop VPS wake channel"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                stopWakeChannel()
+                            }
+                        }
+
+                        Label {
+                            text: "Mock wake payload"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        TextArea {
+                            id: notificationMockWakeField
+                            hintText: "{\"type\":\"telegram_wake\",\"id\":\"local-test\"}"
+                            textFormat: TextFormat.Plain
+                            preferredHeight: 92
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            autoSize {
+                                maxLineCount: 4
+                            }
+                        }
+
+                        Button {
+                            text: "Test VPS wake"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                simulateTelegramWake()
+                            }
+                        }
+
+                        Button {
                             text: "Backend TDLib version diagnostic"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
@@ -2642,6 +2706,32 @@ Page {
                             text: "Simple Push registration: " + simplePushRegistrationStatusMirror
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "wake channel state: " + wakeConnectionStateMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "wake reconnect backoff: " + wakeReconnectBackoffMirror + "s"
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "wake last ack: " + wakeLastAckMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                            multiline: true
+                        }
+
+                        Label {
+                            text: "wake last error: " + wakeLastErrorMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                            multiline: true
                         }
 
                         Label {

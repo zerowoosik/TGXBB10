@@ -17,6 +17,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QProcess>
 #include <QSettings>
 #include <QStringList>
@@ -27,6 +30,9 @@
 #include <QUrl>
 #include <QVariant>
 #include <QVariantMap>
+
+#include <openssl/hmac.h>
+#include <openssl/evp.h>
 
 using namespace bb::cascades;
 
@@ -53,7 +59,12 @@ const char *kPrivatePushDeviceIdKey = "notifications/privatePushDeviceId";
 const char *kPrivatePushDeviceSecretKey = "notifications/privatePushDeviceSecret";
 const char *kPrivatePushSimplePushEndpointKey = "notifications/simplePushEndpoint";
 const char *kPrivatePushWakeWebSocketUrlKey = "notifications/wakeWebSocketUrl";
+const char *kPrivatePushTransportKey = "notifications/privatePushTransport";
 const char *kPrivatePushHeartbeatSecondsKey = "notifications/privatePushHeartbeatSeconds";
+const char *kWakeConnectionStateKey = "notifications/wakeConnectionState";
+const char *kWakeLastAckKey = "notifications/wakeLastAck";
+const char *kWakeLastErrorKey = "notifications/wakeLastError";
+const char *kWakeReconnectBackoffSecondsKey = "notifications/wakeReconnectBackoffSeconds";
 const char *kSimplePushRegistrationStatusKey = "notifications/simplePushRegistrationStatus";
 const char *kLastWakeTimeKey = "notifications/lastWakeTime";
 const char *kLastTelegramSyncTimeKey = "notifications/lastTelegramSyncTime";
@@ -67,6 +78,7 @@ const char *kPpsNotifyTargetAction = "bb.action.OPEN";
 const int kDefaultPrivatePushHeartbeatSeconds = 300;
 const int kDefaultDedupWindowDays = 14;
 const int kDefaultDedupMaxEntries = 2000;
+const int kWakeBackoffSeconds[] = { 5, 30, 120, 300 };
 
 QString backendLibraryPath()
 {
@@ -862,6 +874,74 @@ QString endpointSummary(const QString &endpoint)
             .arg(parsed.scheme().toLower())
             .arg(parsed.host().isEmpty() ? QString::fromLatin1("<invalid>") : parsed.host())
             .arg(parsed.path().length());
+}
+
+QString wakeHttpsUrlFromWebSocketUrl(const QString &wakeWebSocketUrl)
+{
+    QUrl parsed(wakeWebSocketUrl);
+    if (!parsed.isValid() || parsed.scheme().toLower() != QString::fromLatin1("wss")) {
+        return QString();
+    }
+    parsed.setScheme(QString::fromLatin1("https"));
+    return parsed.toString();
+}
+
+QString wakePathForAuth(const QUrl &url)
+{
+    QString path = url.path();
+    if (path.isEmpty()) {
+        path = QString::fromLatin1("/");
+    }
+    const QByteArray query = url.encodedQuery();
+    if (!query.isEmpty()) {
+        path += QString::fromLatin1("?")
+                + QString::fromLatin1(query.constData(), query.size());
+    }
+    return path;
+}
+
+QByteArray hmacSha256Base64(const QByteArray &secret, const QByteArray &message)
+{
+    unsigned int len = 0;
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    HMAC(EVP_sha256(),
+            secret.constData(),
+            secret.size(),
+            reinterpret_cast<const unsigned char *>(message.constData()),
+            message.size(),
+            digest,
+            &len);
+    return QByteArray(reinterpret_cast<const char *>(digest), static_cast<int>(len)).toBase64();
+}
+
+void addWakeAuthHeaders(QNetworkRequest *request,
+        const QString &method,
+        const QUrl &url,
+        const QString &deviceId,
+        const QString &deviceSecret)
+{
+    const QString timestamp = QString::number(QDateTime::currentDateTimeUtc().toTime_t());
+    const QString path = wakePathForAuth(url);
+    const QByteArray input = QString::fromLatin1("%1\n%2\n%3\n%4")
+            .arg(method.toUpper(), path, timestamp, deviceId)
+            .toUtf8();
+    const QByteArray signature = hmacSha256Base64(deviceSecret.toUtf8(), input);
+    const QByteArray auth = QByteArray("TGXBB10-HMAC ")
+            + timestamp.toLatin1()
+            + QByteArray(":")
+            + signature;
+    request->setRawHeader("Authorization", auth);
+    request->setRawHeader("X-TGXBB10-Device-Id", deviceId.toUtf8());
+    request->setRawHeader("X-TGXBB10-Timestamp", timestamp.toLatin1());
+}
+
+QString wakeAckPayload(const QString &wakeId, const QString &status)
+{
+    QStringList pairs;
+    pairs << jsonPair(QString::fromLatin1("type"), QString::fromLatin1("wake_ack"));
+    pairs << jsonPair(QString::fromLatin1("id"), wakeId.left(128));
+    pairs << jsonPair(QString::fromLatin1("status"), status.left(64));
+    return QString::fromLatin1("{%1}").arg(pairs.join(QString::fromLatin1(",")));
 }
 
 QString firstBackendErrorLine(const QString &text)
@@ -1716,8 +1796,12 @@ ApplicationUI::ApplicationUI() :
         m_chatModel(new ArrayDataModel(this)),
         m_messageModel(new ArrayDataModel(this)),
         m_backend(0),
+        m_wakeNetwork(new QNetworkAccessManager(this)),
+        m_wakePollReply(0),
         m_backendPollTimer(new QTimer(this)),
         m_autoRefreshTimer(new QTimer(this)),
+        m_wakeHeartbeatTimer(new QTimer(this)),
+        m_wakeReconnectTimer(new QTimer(this)),
         m_backendEventsOffset(0),
         m_statusText(QString::fromLatin1("Starting...")),
         m_smsCodeRequestResult(),
@@ -1731,6 +1815,9 @@ ApplicationUI::ApplicationUI() :
         m_historyRequested(false),
         m_loadingHistory(false),
         m_smsCodeRequestRunning(false),
+        m_wakeStopRequested(false),
+        m_wakeBackoffIndex(0),
+        m_wakeCurrentBackoffSeconds(0),
         m_chatCount(0),
         m_messageCount(0)
 {
@@ -1750,6 +1837,12 @@ ApplicationUI::ApplicationUI() :
     connect(m_autoRefreshTimer, SIGNAL(timeout()), this, SLOT(onAutoRefresh()));
     m_autoRefreshTimer->start();
 
+    m_wakeHeartbeatTimer->setSingleShot(true);
+    connect(m_wakeHeartbeatTimer, SIGNAL(timeout()), this, SLOT(onWakeHeartbeat()));
+
+    m_wakeReconnectTimer->setSingleShot(true);
+    connect(m_wakeReconnectTimer, SIGNAL(timeout()), this, SLOT(onWakeReconnect()));
+
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
     qml->setContextProperty("app", this);
     qml->setContextProperty("chatModel", m_chatModel);
@@ -1767,6 +1860,19 @@ ApplicationUI::~ApplicationUI()
     }
     if (m_autoRefreshTimer) {
         m_autoRefreshTimer->stop();
+    }
+    if (m_wakeHeartbeatTimer) {
+        m_wakeHeartbeatTimer->stop();
+    }
+    if (m_wakeReconnectTimer) {
+        m_wakeReconnectTimer->stop();
+    }
+    if (m_wakePollReply) {
+        QNetworkReply *reply = m_wakePollReply;
+        m_wakePollReply = 0;
+        disconnect(reply, SIGNAL(finished()), this, SLOT(onWakePollFinished()));
+        reply->abort();
+        reply->deleteLater();
     }
     if (m_backend && m_backend->state() != QProcess::NotRunning) {
         m_backend->write("quit\n");
@@ -2105,6 +2211,99 @@ QString ApplicationUI::registerSimplePushEndpoint(const QString &endpoint)
     return QString::fromLatin1("OK command_sent register_simple_push");
 }
 
+QString ApplicationUI::startWakeChannel()
+{
+    ensureLogDir();
+    if (storedNotificationMode() != QString::fromLatin1("private_vps_push")) {
+        setWakeConnectionState(QString::fromLatin1("disconnected"),
+                QString::fromLatin1("mode_not_private_vps_push"));
+        return QString::fromLatin1("Wake channel is disabled for current notification mode");
+    }
+
+    const QString deviceId = privatePushDeviceId();
+    const QString deviceSecret = storedString(kPrivatePushDeviceSecretKey);
+    const QString wakeUrl = privatePushWakeWebSocketUrl();
+    if (deviceId.isEmpty() || deviceSecret.isEmpty() || !isValidWakeWebSocketUrl(wakeUrl)) {
+        const QString error = QString::fromLatin1("Wake channel requires paired device credentials");
+        setWakeLastError(error);
+        setWakeConnectionState(QString::fromLatin1("error"), QString::fromLatin1("missing_credentials"));
+        return error;
+    }
+
+    const QString httpsUrl = wakeHttpsUrlFromWebSocketUrl(wakeUrl);
+    if (httpsUrl.isEmpty()) {
+        const QString error = QString::fromLatin1("Wake channel URL cannot use HTTPS fallback");
+        setWakeLastError(error);
+        setWakeConnectionState(QString::fromLatin1("error"), QString::fromLatin1("invalid_wake_url"));
+        return error;
+    }
+
+    m_wakeStopRequested = false;
+    m_wakeBackoffIndex = 0;
+    m_wakeCurrentBackoffSeconds = 0;
+    writeSetting(kPrivatePushTransportKey, QString::fromLatin1("poll_fallback"));
+    setWakeLastError(QString::fromLatin1("none"));
+    appendLog(QString::fromLatin1("push.wake_channel start transport=poll_fallback websocket=unavailable wake=%1 deviceId=%2 heartbeat=%3")
+            .arg(urlSummary(wakeUrl), maskedDeviceId(deviceId))
+            .arg(privatePushHeartbeatSeconds()));
+    beginWakePoll();
+    return QString::fromLatin1("Wake channel started with HTTPS long-poll fallback");
+}
+
+QString ApplicationUI::stopWakeChannel()
+{
+    m_wakeStopRequested = true;
+    if (m_wakeHeartbeatTimer) {
+        m_wakeHeartbeatTimer->stop();
+    }
+    if (m_wakeReconnectTimer) {
+        m_wakeReconnectTimer->stop();
+    }
+    if (m_wakePollReply) {
+        QNetworkReply *reply = m_wakePollReply;
+        m_wakePollReply = 0;
+        disconnect(reply, SIGNAL(finished()), this, SLOT(onWakePollFinished()));
+        reply->abort();
+        reply->deleteLater();
+    }
+    m_wakeCurrentBackoffSeconds = 0;
+    writeSetting(kWakeReconnectBackoffSecondsKey, 0);
+    setWakeConnectionState(QString::fromLatin1("disconnected"), QString::fromLatin1("stopped_by_user"));
+    appendLog(QString::fromLatin1("push.wake_channel stopped"));
+    return QString::fromLatin1("Wake channel stopped");
+}
+
+QString ApplicationUI::simulateTelegramWake(const QString &mockWakeJson)
+{
+    QString payload = mockWakeJson.trimmed();
+    if (payload.isEmpty()) {
+        payload = QString::fromLatin1("{\"type\":\"telegram_wake\",\"id\":\"local-test\",\"source\":\"settings_test\",\"version\":\"local\"}");
+    }
+    appendLog(QString::fromLatin1("push.wake_channel simulate payload_len=%1").arg(payload.length()));
+    handleWakePayload(payload);
+    return QString::fromLatin1("telegram_wake simulated");
+}
+
+QString ApplicationUI::wakeConnectionState() const
+{
+    return storedString(kWakeConnectionStateKey, QString::fromLatin1("disconnected"));
+}
+
+QString ApplicationUI::wakeLastAck() const
+{
+    return storedString(kWakeLastAckKey, QString::fromLatin1("none"));
+}
+
+QString ApplicationUI::wakeLastError() const
+{
+    return storedString(kWakeLastErrorKey, QString::fromLatin1("none"));
+}
+
+int ApplicationUI::wakeReconnectBackoffSeconds() const
+{
+    return storedInt(kWakeReconnectBackoffSecondsKey, 0);
+}
+
 QString ApplicationUI::lastWakeTime() const
 {
     return storedString(kLastWakeTimeKey, QString::fromLatin1("never"));
@@ -2233,6 +2432,176 @@ QString ApplicationUI::setNotificationDedupMaxEntries(int entries) const
     writeSetting(kNotificationDedupMaxEntriesKey, entries);
     appendLog(QString("push.settings dedupMaxEntries=%1").arg(entries));
     return QString::fromLatin1("Dedup max entries saved");
+}
+
+void ApplicationUI::beginWakePoll()
+{
+    if (m_wakeStopRequested) {
+        return;
+    }
+    if (m_wakePollReply) {
+        appendLog(QString::fromLatin1("push.wake_channel poll skipped active_reply=yes"));
+        return;
+    }
+
+    const QString deviceId = privatePushDeviceId();
+    const QString deviceSecret = storedString(kPrivatePushDeviceSecretKey);
+    const QString wakeUrl = privatePushWakeWebSocketUrl();
+    const QString httpsUrl = wakeHttpsUrlFromWebSocketUrl(wakeUrl);
+    if (deviceId.isEmpty() || deviceSecret.isEmpty() || httpsUrl.isEmpty()) {
+        scheduleWakeReconnect(QString::fromLatin1("missing_credentials"));
+        return;
+    }
+
+    QUrl url(httpsUrl);
+    QNetworkRequest request(url);
+    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("X-TGXBB10-Transport", "poll_fallback");
+    request.setRawHeader("X-TGXBB10-Heartbeat-Seconds",
+            QByteArray::number(privatePushHeartbeatSeconds()));
+    addWakeAuthHeaders(&request, QString::fromLatin1("GET"), url, deviceId, deviceSecret);
+
+    setWakeConnectionState(QString::fromLatin1("connecting"), QString::fromLatin1("poll_fallback"));
+    m_wakePollReply = m_wakeNetwork->get(request);
+    connect(m_wakePollReply, SIGNAL(finished()), this, SLOT(onWakePollFinished()));
+    appendLog(QString::fromLatin1("push.wake_channel poll begin transport=poll_fallback wake=%1 deviceId=%2 auth=hmac_sha256")
+            .arg(urlSummary(httpsUrl), maskedDeviceId(deviceId)));
+}
+
+void ApplicationUI::scheduleWakeReconnect(const QString &reason)
+{
+    if (m_wakeStopRequested) {
+        return;
+    }
+    const int backoffCount = sizeof(kWakeBackoffSeconds) / sizeof(kWakeBackoffSeconds[0]);
+    if (m_wakeBackoffIndex < 0 || m_wakeBackoffIndex >= backoffCount) {
+        m_wakeBackoffIndex = backoffCount - 1;
+    }
+    const int seconds = kWakeBackoffSeconds[m_wakeBackoffIndex];
+    if (m_wakeBackoffIndex < backoffCount - 1) {
+        ++m_wakeBackoffIndex;
+    }
+    m_wakeCurrentBackoffSeconds = seconds;
+    writeSetting(kWakeReconnectBackoffSecondsKey, seconds);
+    setWakeConnectionState(QString::fromLatin1("error"), reason.left(96));
+    setWakeLastError(reason);
+    if (m_wakeReconnectTimer) {
+        m_wakeReconnectTimer->start(seconds * 1000);
+    }
+    appendLog(QString::fromLatin1("push.wake_channel reconnect scheduled backoff=%1 reason=%2")
+            .arg(seconds)
+            .arg(reason.left(120)));
+}
+
+void ApplicationUI::handleWakePayload(const QString &payload)
+{
+    QString parseError;
+    QMap<QString, QString> fields;
+    if (!parseStrictFlatJsonObject(payload.trimmed(), &fields, &parseError)) {
+        setWakeLastError(QString::fromLatin1("Invalid wake payload JSON: %1").arg(parseError).left(256));
+        appendLog(QString::fromLatin1("push.wake_channel payload rejected invalid_json error=%1")
+                .arg(parseError.left(120)));
+        return;
+    }
+
+    QString type;
+    if (!jsonStringField(fields, QString::fromLatin1("type"), true, &type, &parseError)) {
+        setWakeLastError(QString::fromLatin1("Invalid wake payload: %1").arg(parseError).left(256));
+        appendLog(QString::fromLatin1("push.wake_channel payload rejected missing_type"));
+        return;
+    }
+
+    if (type == QString::fromLatin1("telegram_wake")) {
+        QString wakeId;
+        jsonStringField(fields, QString::fromLatin1("id"), false, &wakeId, &parseError);
+        if (wakeId.trimmed().isEmpty()) {
+            wakeId = QString::fromLatin1("missing-id");
+        }
+        const QString now = QDateTime::currentDateTimeUtc()
+                .toString(QString::fromLatin1("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+        setLastWakeTime(now);
+        setWakeConnectionState(QString::fromLatin1("connected"), QString::fromLatin1("telegram_wake"));
+        setWakeLastError(QString::fromLatin1("none"));
+        setWakeLastAck(QString::fromLatin1("wake_received id=%1").arg(wakeId.left(64)));
+        appendLog(QString::fromLatin1("push.wake_channel telegram_wake received id_len=%1 source=%2 version_len=%3")
+                .arg(wakeId.length())
+                .arg(fields.value(QString::fromLatin1("source")).left(32))
+                .arg(fields.value(QString::fromLatin1("version")).length()));
+        sendWakeAck(wakeId, QString::fromLatin1("wake_received"));
+        return;
+    }
+
+    if (type == QString::fromLatin1("pong") || type == QString::fromLatin1("wake_pong")) {
+        const QString now = QDateTime::currentDateTimeUtc()
+                .toString(QString::fromLatin1("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+        setWakeConnectionState(QString::fromLatin1("connected"), QString::fromLatin1("pong"));
+        setWakeLastAck(QString::fromLatin1("pong %1").arg(now));
+        appendLog(QString::fromLatin1("push.wake_channel pong received"));
+        return;
+    }
+
+    setWakeLastError(QString::fromLatin1("Unsupported wake payload type"));
+    appendLog(QString::fromLatin1("push.wake_channel payload ignored type=%1").arg(type.left(64)));
+}
+
+void ApplicationUI::sendWakeAck(const QString &wakeId, const QString &status)
+{
+    const QString deviceId = privatePushDeviceId();
+    const QString deviceSecret = storedString(kPrivatePushDeviceSecretKey);
+    const QString httpsUrl = wakeHttpsUrlFromWebSocketUrl(privatePushWakeWebSocketUrl());
+    if (deviceId.isEmpty() || deviceSecret.isEmpty() || httpsUrl.isEmpty()) {
+        setWakeLastAck(QString::fromLatin1("ack_ready id=%1 status=%2")
+                .arg(wakeId.left(64), status.left(64)));
+        appendLog(QString::fromLatin1("push.wake_channel wake_ack ready no_transport id_len=%1 status=%2")
+                .arg(wakeId.length())
+                .arg(status.left(64)));
+        return;
+    }
+
+    QUrl url(httpsUrl);
+    QNetworkRequest request(url);
+    request.setRawHeader("Content-Type", "application/json");
+    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("X-TGXBB10-Transport", "poll_fallback");
+    addWakeAuthHeaders(&request, QString::fromLatin1("POST"), url, deviceId, deviceSecret);
+
+    const QByteArray body = wakeAckPayload(wakeId, status).toUtf8();
+    QNetworkReply *reply = m_wakeNetwork->post(request, body);
+    connect(reply, SIGNAL(finished()), this, SLOT(onWakeAckFinished()));
+    setWakeLastAck(QString::fromLatin1("ack_sent id=%1 status=%2")
+            .arg(wakeId.left(64), status.left(64)));
+    appendLog(QString::fromLatin1("push.wake_channel wake_ack sent id_len=%1 status=%2")
+            .arg(wakeId.length())
+            .arg(status.left(64)));
+}
+
+void ApplicationUI::setWakeConnectionState(const QString &state, const QString &detail)
+{
+    const QString normalized = state.trimmed().isEmpty()
+            ? QString::fromLatin1("disconnected")
+            : state.trimmed().left(64);
+    writeSetting(kWakeConnectionStateKey, normalized);
+    if (!detail.trimmed().isEmpty()) {
+        appendLog(QString::fromLatin1("push.wake_channel state=%1 detail=%2")
+                .arg(normalized, detail.trimmed().left(120)));
+    }
+}
+
+void ApplicationUI::setWakeLastAck(const QString &ack)
+{
+    const QString trimmed = ack.trimmed().left(256);
+    writeSetting(kWakeLastAckKey,
+            trimmed.isEmpty() ? QString::fromLatin1("none") : trimmed);
+}
+
+void ApplicationUI::setWakeLastError(const QString &error)
+{
+    const QString trimmed = error.trimmed().left(256);
+    writeSetting(kWakeLastErrorKey,
+            trimmed.isEmpty() ? QString::fromLatin1("none") : trimmed);
+    if (!trimmed.isEmpty() && trimmed != QString::fromLatin1("none")) {
+        writeSetting(kLastNotificationErrorKey, trimmed);
+    }
 }
 
 void ApplicationUI::setAuthorized(bool authorized)
@@ -2454,6 +2823,10 @@ QString ApplicationUI::runCurrentChatAction(const QString &action)
 void ApplicationUI::onDeferredStartup()
 {
     startTelegram();
+    if (storedNotificationMode() == QString::fromLatin1("private_vps_push")
+            && privatePushPairingStatus() != QString::fromLatin1("unpaired")) {
+        startWakeChannel();
+    }
 }
 
 void ApplicationUI::startBackend()
@@ -2873,6 +3246,101 @@ void ApplicationUI::onAutoRefresh()
     }
 
     requestChatsFromBackend();
+}
+
+void ApplicationUI::onWakePollFinished()
+{
+    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+    if (!reply) {
+        return;
+    }
+    if (reply != m_wakePollReply) {
+        reply->deleteLater();
+        return;
+    }
+
+    m_wakePollReply = 0;
+    const bool stopped = m_wakeStopRequested;
+    const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString errorString = reply->errorString();
+    const QByteArray body = reply->readAll();
+    const QString payload = QString::fromUtf8(body.constData(), body.size()).trimmed();
+    reply->deleteLater();
+
+    if (stopped) {
+        return;
+    }
+
+    if (networkError != QNetworkReply::NoError) {
+        scheduleWakeReconnect(QString::fromLatin1("poll_failed status=%1 error=%2")
+                .arg(statusCode)
+                .arg(errorString.left(96)));
+        return;
+    }
+
+    m_wakeBackoffIndex = 0;
+    m_wakeCurrentBackoffSeconds = 0;
+    writeSetting(kWakeReconnectBackoffSecondsKey, 0);
+    setWakeConnectionState(QString::fromLatin1("connected"), QString::fromLatin1("poll_ok"));
+    setWakeLastError(QString::fromLatin1("none"));
+    if (payload.isEmpty()) {
+        const QString now = QDateTime::currentDateTimeUtc()
+                .toString(QString::fromLatin1("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+        setWakeLastAck(QString::fromLatin1("heartbeat %1").arg(now));
+        appendLog(QString::fromLatin1("push.wake_channel poll ok empty heartbeat"));
+    } else {
+        appendLog(QString::fromLatin1("push.wake_channel poll ok payload_len=%1").arg(payload.length()));
+        handleWakePayload(payload);
+    }
+
+    if (m_wakeHeartbeatTimer) {
+        m_wakeHeartbeatTimer->start(privatePushHeartbeatSeconds() * 1000);
+    }
+}
+
+void ApplicationUI::onWakeAckFinished()
+{
+    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+    if (!reply) {
+        return;
+    }
+    const int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError networkError = reply->error();
+    const QString errorString = reply->errorString();
+    reply->deleteLater();
+
+    if (networkError == QNetworkReply::NoError) {
+        setWakeLastAck(QString::fromLatin1("ack_confirmed status=%1").arg(statusCode));
+        appendLog(QString::fromLatin1("push.wake_channel wake_ack confirmed status=%1").arg(statusCode));
+        return;
+    }
+
+    setWakeLastError(QString::fromLatin1("wake_ack_failed status=%1 error=%2")
+            .arg(statusCode)
+            .arg(errorString.left(96)));
+    appendLog(QString::fromLatin1("push.wake_channel wake_ack failed status=%1 error=%2")
+            .arg(statusCode)
+            .arg(errorString.left(120)));
+}
+
+void ApplicationUI::onWakeHeartbeat()
+{
+    if (m_wakeStopRequested || m_wakePollReply) {
+        return;
+    }
+    appendLog(QString::fromLatin1("push.wake_channel heartbeat poll"));
+    beginWakePoll();
+}
+
+void ApplicationUI::onWakeReconnect()
+{
+    if (m_wakeStopRequested) {
+        return;
+    }
+    appendLog(QString::fromLatin1("push.wake_channel reconnect firing backoff=%1")
+            .arg(m_wakeCurrentBackoffSeconds));
+    beginWakePoll();
 }
 
 void ApplicationUI::onBackendFinished(int exitCode, QProcess::ExitStatus exitStatus)

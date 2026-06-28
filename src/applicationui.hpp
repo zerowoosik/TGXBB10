@@ -21,6 +21,8 @@
 #include <QObject>
 #include <QProcess>
 
+class QNetworkAccessManager;
+class QNetworkReply;
 class QTimer;
 
 namespace bb
@@ -89,6 +91,13 @@ public:
     Q_INVOKABLE QString simplePushRegistrationStatus() const;
     Q_INVOKABLE void setSimplePushRegistrationStatus(const QString &status) const;
     Q_INVOKABLE QString registerSimplePushEndpoint(const QString &endpoint);
+    Q_INVOKABLE QString startWakeChannel();
+    Q_INVOKABLE QString stopWakeChannel();
+    Q_INVOKABLE QString simulateTelegramWake(const QString &mockWakeJson);
+    Q_INVOKABLE QString wakeConnectionState() const;
+    Q_INVOKABLE QString wakeLastAck() const;
+    Q_INVOKABLE QString wakeLastError() const;
+    Q_INVOKABLE int wakeReconnectBackoffSeconds() const;
     Q_INVOKABLE QString lastWakeTime() const;
     Q_INVOKABLE void setLastWakeTime(const QString &time) const;
     Q_INVOKABLE QString lastTelegramSyncTime() const;
@@ -123,6 +132,10 @@ private slots:
     void onBackendError(QProcess::ProcessError error);
     void onDeferredStartup();
     void onAutoRefresh();
+    void onWakePollFinished();
+    void onWakeAckFinished();
+    void onWakeHeartbeat();
+    void onWakeReconnect();
     void onSmsCodeRequestThreadFinished();
     void onResendAuthCodeThreadFinished();
 private:
@@ -132,6 +145,13 @@ private:
     void requestHistoryFromBackend(const QString &chatId, bool clear);
     void handleBackendText(const QString &text);
     void handleBackendEvents(const QString &text);
+    void beginWakePoll();
+    void scheduleWakeReconnect(const QString &reason);
+    void handleWakePayload(const QString &payload);
+    void sendWakeAck(const QString &wakeId, const QString &status);
+    void setWakeConnectionState(const QString &state, const QString &detail = QString());
+    void setWakeLastAck(const QString &ack);
+    void setWakeLastError(const QString &error);
     void setAuthorized(bool authorized);
     void setAuthStateKnown(bool known);
     void setStatusText(const QString &statusText);
@@ -142,8 +162,12 @@ private:
     bb::cascades::ArrayDataModel* m_chatModel;
     bb::cascades::ArrayDataModel* m_messageModel;
     QProcess* m_backend;
+    QNetworkAccessManager* m_wakeNetwork;
+    QNetworkReply* m_wakePollReply;
     QTimer* m_backendPollTimer;
     QTimer* m_autoRefreshTimer;
+    QTimer* m_wakeHeartbeatTimer;
+    QTimer* m_wakeReconnectTimer;
     qint64 m_backendEventsOffset;
     QStringList m_seenChatIds;
     QStringList m_seenMessageIds;
@@ -162,6 +186,9 @@ private:
     bool m_historyRequested;
     bool m_loadingHistory;
     bool m_smsCodeRequestRunning;
+    bool m_wakeStopRequested;
+    int m_wakeBackoffIndex;
+    int m_wakeCurrentBackoffSeconds;
     int m_chatCount;
     int m_messageCount;
 };
