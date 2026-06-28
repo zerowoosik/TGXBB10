@@ -88,7 +88,6 @@
     <asset path="icon-debug.png">icon-debug.png</asset>
     <asset path="icon-release.png">icon-release.png</asset>
     <asset path="assets">assets</asset>
-    <asset path="lib">lib</asset>
     <asset path="tdprobe">tdprobe</asset>
     <asset path="td_backend">td_backend</asset>
     <asset path="gcc9-runtime/tdlib-compat/libtdjson.so.1.8.61">libtdjson.so.1.8.61</asset>
