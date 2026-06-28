@@ -27,10 +27,10 @@ check-runtime:
 	@if [ -f lib/libstdc++.so.6 ]; then powershell.exe -ExecutionPolicy Bypass -File tools/Check-TGXBB10-Runtime.ps1 -RuntimePath lib/libstdc++.so.6; else echo "WARNING: lib/libstdc++.so.6 is not bundled; device smoke test will probe system libstdc++.so.6."; fi
 
 icon-dev:
-	cp -f icon-debug.png icon.png
+	@echo "using existing icon.png for debug package"
 
 icon-release:
-	cp -f icon-release.png icon.png
+	@echo "using existing icon.png for release package"
 
 debug: qmake
 	$(MAKE) -C arm debug
