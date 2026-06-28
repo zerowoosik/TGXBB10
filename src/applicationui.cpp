@@ -44,6 +44,11 @@ const char *kContactSyncPreferencePath = "/accounts/1000/shared/misc/TGXBB10/con
 const char *kDefaultApiId = "37717856";
 const char *kDefaultApiHash = "60a867a49f1d55632f85afcb24b591e1";
 
+QString backendLibraryPath()
+{
+    return QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:app/native/gcc9-runtime:app/native/lib:/usr/lib/qt4/lib");
+}
+
 class SmsCodeRequestThread : public QThread
 {
 public:
@@ -459,8 +464,7 @@ void prepareBackendDataDirs(QString *dbDir, QString *filesDir)
 
 void prepareCommonBackendEnvironment(QStringList *env, const QString &dbDir, const QString &filesDir)
 {
-    setEnvironmentValue(env, QString::fromLatin1("LD_LIBRARY_PATH"),
-            QString::fromLatin1("app/native:app/native/lib:/usr/lib/qt4/lib"));
+    setEnvironmentValue(env, QString::fromLatin1("LD_LIBRARY_PATH"), backendLibraryPath());
     setEnvironmentValue(env, QString::fromLatin1("OPENSSL_armcap"), QString::fromLatin1("0"));
     setEnvironmentValue(env, QString::fromLatin1("TD_BACKEND_MODE"), QString::fromLatin1("direct"));
     setEnvironmentValue(env, QString::fromLatin1("TD_RAISE_RLIMIT"), QString::fromLatin1("0"));
@@ -482,15 +486,22 @@ bool packageFilesReady(QStringList *report)
 {
     const QString backendPath = QString::fromLatin1("app/native/td_backend");
     const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
+    const QString gcc9TdlibPath = QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib/libtdjson.so.1.8.65");
+    const QString legacyTdlibPath = QString::fromLatin1("app/native/legacy-runtime/tbbx/libtdjson.so.1.8.61");
     const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    const QString gcc9StdlibPath = QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib/libstdc++.so.6");
 
     if (report) {
         *report << QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no");
-        *report << QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
+        *report << QString("tdlib compat exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
+        *report << QString("tdlib gcc9 source exists: %1").arg(QFile::exists(gcc9TdlibPath) ? "yes" : "no");
+        *report << QString("tdlib legacy backup exists: %1").arg(QFile::exists(legacyTdlibPath) ? "yes" : "no");
         *report << QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no");
+        *report << QString("gcc9 stdlib exists: %1").arg(QFile::exists(gcc9StdlibPath) ? "yes" : "no");
     }
 
-    return QFile::exists(backendPath) && QFile::exists(tdlibPath) && QFile::exists(zlibPath);
+    return QFile::exists(backendPath) && QFile::exists(tdlibPath) && QFile::exists(zlibPath)
+            && QFile::exists(gcc9TdlibPath) && QFile::exists(gcc9StdlibPath);
 }
 
 void stopBackend(QProcess *backend)
@@ -1940,8 +1951,7 @@ QString ApplicationUI::runTdlibSmokeTest() const
     ensureSmokeDataDir(filesDir);
 
     QStringList env = QProcess::systemEnvironment();
-    setEnvironmentValue(&env, QString::fromLatin1("LD_LIBRARY_PATH"),
-            QString::fromLatin1("app/native:app/native/lib:/usr/lib/qt4/lib"));
+    setEnvironmentValue(&env, QString::fromLatin1("LD_LIBRARY_PATH"), backendLibraryPath());
     setEnvironmentValue(&env, QString::fromLatin1("OPENSSL_armcap"), QString::fromLatin1("0"));
     setEnvironmentValue(&env, QString::fromLatin1("TD_BACKEND_MODE"), QString::fromLatin1("direct"));
     setEnvironmentValue(&env, QString::fromLatin1("TD_RAISE_RLIMIT"), QString::fromLatin1("0"));

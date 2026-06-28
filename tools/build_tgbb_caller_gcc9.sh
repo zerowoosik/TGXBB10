@@ -8,9 +8,10 @@ BBNDK="${PERSIST}/bbndk"
 RUNTIME_DIR="/workspace/gcc9-runtime"
 TDLIB_INSTALL="/workspace/.bb10-build/tdlib-build/install-bb10"
 TDLIB_LIB_DIR="${RUNTIME_DIR}/tdlib-gcc9/lib"
+TDLIB_COMPAT_DIR="${RUNTIME_DIR}/tdlib-compat"
 LOG_DIR="/workspace/.bb10-build/tgbb-caller/logs"
 
-mkdir -p "${ROOT}" "${BBNDK}/gcc9" "${RUNTIME_DIR}" "${TDLIB_LIB_DIR}" "${LOG_DIR}"
+mkdir -p "${ROOT}" "${BBNDK}/gcc9" "${RUNTIME_DIR}" "${TDLIB_LIB_DIR}" "${TDLIB_COMPAT_DIR}" "${LOG_DIR}"
 
 if [ ! -x "${ROOT}/qnx800/bin/arm-blackberry-qnx8eabi-gcc" ]; then
   echo "== extract qnx800 toolchain =="
@@ -49,6 +50,7 @@ echo "== stage TDLib GCC9 runtime =="
 test -f "${TDLIB_INSTALL}/lib/libtdjson.so.1.8.65"
 cp -f "${TDLIB_INSTALL}/lib/libtdjson.so.1.8.65" "${TDLIB_LIB_DIR}/libtdjson.so.1.8.65"
 cp -f "${TDLIB_INSTALL}/lib/libtdjson.so.1.8.65" "${TDLIB_LIB_DIR}/libtdjson.so"
+cp -f "${TDLIB_INSTALL}/lib/libtdjson.so.1.8.65" "${TDLIB_COMPAT_DIR}/libtdjson.so.1.8.61"
 
 copy_first() {
   local dest="$1"

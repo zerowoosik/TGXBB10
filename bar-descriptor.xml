@@ -91,7 +91,8 @@
     <asset path="lib">lib</asset>
     <asset path="tdprobe">tdprobe</asset>
     <asset path="td_backend">td_backend</asset>
-    <asset path="libtdjson.so.1.8.61">libtdjson.so.1.8.61</asset>
+    <asset path="gcc9-runtime/tdlib-compat/libtdjson.so.1.8.61">libtdjson.so.1.8.61</asset>
+    <asset path="libtdjson.so.1.8.61">legacy-runtime/tbbx/libtdjson.so.1.8.61</asset>
     <asset path="libz.so.2">libz.so.2</asset>
     <asset path="gcc9-runtime">gcc9-runtime</asset>
 
@@ -106,6 +107,6 @@
     <permission>access_shared</permission>
     <permission>access_pimdomain_contacts</permission>
     <env var="CASCADES_THEME" value="dark"/>
-    <env var="LD_LIBRARY_PATH" value="app/native:app/native/lib:/usr/lib/qt4/lib"/>
+    <env var="LD_LIBRARY_PATH" value="app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:app/native/gcc9-runtime:app/native/lib:/usr/lib/qt4/lib"/>
 
 </qnx>
