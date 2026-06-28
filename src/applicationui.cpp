@@ -57,6 +57,10 @@ const char *kLastTelegramSyncTimeKey = "notifications/lastTelegramSyncTime";
 const char *kLastNotificationErrorKey = "notifications/lastNotificationError";
 const char *kNotificationDedupWindowDaysKey = "notifications/dedupWindowDays";
 const char *kNotificationDedupMaxEntriesKey = "notifications/dedupMaxEntries";
+const char *kPpsNotifyControlPath = "/pps/services/notify/control";
+const char *kPpsNotifyMessage = "msg::notify";
+const char *kPpsNotifyTarget = "com.tgxbb10.tdlibtest";
+const char *kPpsNotifyTargetAction = "bb.action.OPEN";
 const int kDefaultPrivatePushHeartbeatSeconds = 300;
 const int kDefaultDedupWindowDays = 14;
 const int kDefaultDedupMaxEntries = 2000;
@@ -375,6 +379,115 @@ void writeSetting(const char *key, const QVariant &value)
             QString::fromLatin1(kNotificationSettingsApp));
     settings.setValue(QString::fromLatin1(key), value);
     settings.sync();
+}
+
+QString jsonEscaped(QString value)
+{
+    value = value.left(180);
+    QString escaped;
+    escaped.reserve(value.length() + 16);
+    for (int i = 0; i < value.length(); ++i) {
+        const QChar ch = value.at(i);
+        if (ch == QLatin1Char('\\')) {
+            escaped += QString::fromLatin1("\\\\");
+        } else if (ch == QLatin1Char('"')) {
+            escaped += QString::fromLatin1("\\\"");
+        } else if (ch == QLatin1Char('\n')) {
+            escaped += QString::fromLatin1("\\n");
+        } else if (ch == QLatin1Char('\r')) {
+            escaped += QString::fromLatin1("\\r");
+        } else if (ch == QLatin1Char('\t')) {
+            escaped += QString::fromLatin1("\\t");
+        } else if (ch.unicode() < 0x20) {
+            escaped += QString::fromLatin1("\\u%1")
+                    .arg(ch.unicode(), 4, 16, QLatin1Char('0'));
+        } else {
+            escaped += ch;
+        }
+    }
+    return escaped;
+}
+
+QString jsonPair(const QString &name, const QString &value)
+{
+    return QString::fromLatin1("\"%1\":\"%2\"")
+            .arg(name, jsonEscaped(value));
+}
+
+QString localNotificationPayload()
+{
+    QStringList pairs;
+    pairs << jsonPair(QString::fromLatin1("source"), QString::fromLatin1("settings_test"));
+    pairs << jsonPair(QString::fromLatin1("action"), QString::fromLatin1("open"));
+    return QString::fromLatin1("{%1}").arg(pairs.join(QString::fromLatin1(",")));
+}
+
+QString ppsNotifyPayload(const QString &itemId,
+        const QString &title,
+        const QString &subtitle,
+        const QString &target,
+        const QString &targetAction,
+        const QString &payload)
+{
+    QStringList pairs;
+    pairs << jsonPair(QString::fromLatin1("itemid"), itemId);
+    pairs << jsonPair(QString::fromLatin1("title"), title);
+    pairs << jsonPair(QString::fromLatin1("subtitle"), subtitle);
+    pairs << jsonPair(QString::fromLatin1("target"), target);
+    pairs << jsonPair(QString::fromLatin1("targetAction"), targetAction);
+    pairs << jsonPair(QString::fromLatin1("payload"), payload);
+    pairs << jsonPair(QString::fromLatin1("payloadType"), QString::fromLatin1("application/json"));
+    pairs << jsonPair(QString::fromLatin1("payloadURI"), QString());
+    return QString::fromLatin1("{%1}").arg(pairs.join(QString::fromLatin1(",")));
+}
+
+bool writePpsNotification(const QString &controlPath,
+        const QString &itemId,
+        const QString &title,
+        const QString &subtitle,
+        const QString &target,
+        const QString &targetAction,
+        const QString &payload,
+        QString *error)
+{
+    if (controlPath != QString::fromLatin1(kPpsNotifyControlPath)) {
+        if (error) {
+            *error = QString::fromLatin1("Invalid PPS control path");
+        }
+        return false;
+    }
+    if (target.trimmed().isEmpty() || targetAction.trimmed().isEmpty()) {
+        if (error) {
+            *error = QString::fromLatin1("Invalid notification target");
+        }
+        return false;
+    }
+
+    QFile file(controlPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        if (error) {
+            *error = QString::fromLatin1("PPS notify open failed: %1")
+                    .arg(file.errorString().left(160));
+        }
+        return false;
+    }
+
+    QTextStream stream(&file);
+    stream << QString::fromLatin1(kPpsNotifyMessage) << "\n";
+    stream << QString::fromLatin1("dat:json:")
+            << ppsNotifyPayload(itemId, title, subtitle, target, targetAction, payload)
+            << "\n";
+    stream.flush();
+    file.flush();
+    if (file.error() != QFile::NoError) {
+        if (error) {
+            *error = QString::fromLatin1("PPS notify write failed: %1")
+                    .arg(file.errorString().left(160));
+        }
+        return false;
+    }
+
+    return true;
 }
 
 bool isSafeDeviceId(const QString &deviceId)
@@ -1458,6 +1571,58 @@ void ApplicationUI::setLastNotificationError(const QString &error) const
     writeSetting(kLastNotificationErrorKey,
             trimmed.isEmpty() ? QString::fromLatin1("none") : trimmed);
 }
+
+QString ApplicationUI::sendTestLocalNotification() const
+{
+    const QString timestamp = QDateTime::currentDateTimeUtc()
+            .toString(QString::fromLatin1("yyyyMMddhhmmss"));
+    const QString itemId = QString::fromLatin1("tgxbb10:settings-test:%1").arg(timestamp);
+    const QString payload = localNotificationPayload();
+    QString error;
+    const bool ok = writePpsNotification(QString::fromLatin1(kPpsNotifyControlPath),
+            itemId,
+            QString::fromLatin1("TGXBB10"),
+            QString::fromLatin1("Local BB10 notification test"),
+            QString::fromLatin1(kPpsNotifyTarget),
+            QString::fromLatin1(kPpsNotifyTargetAction),
+            payload,
+            &error);
+    if (!ok) {
+        setLastNotificationError(error);
+        appendLog(QString::fromLatin1("push.pps local_test result=fail error=%1")
+                .arg(error));
+        return error;
+    }
+
+    setLastNotificationError(QString::fromLatin1("none"));
+    appendLog(QString::fromLatin1("push.pps local_test result=ok itemid=%1 target=%2 action=%3")
+            .arg(itemId, QString::fromLatin1(kPpsNotifyTarget),
+                    QString::fromLatin1(kPpsNotifyTargetAction)));
+    return QString::fromLatin1("Local BB10 notification sent");
+}
+
+#ifndef QT_NO_DEBUG
+QString ApplicationUI::sendDebugInvalidLocalNotification() const
+{
+    QString error;
+    const bool ok = writePpsNotification(QString::fromLatin1(kPpsNotifyControlPath),
+            QString::fromLatin1("tgxbb10:debug-invalid"),
+            QString::fromLatin1("TGXBB10"),
+            QString::fromLatin1("Invalid notification target test"),
+            QString(),
+            QString(),
+            localNotificationPayload(),
+            &error);
+    if (ok) {
+        error = QString::fromLatin1("Invalid notification target unexpectedly accepted");
+    }
+    setLastNotificationError(error);
+    appendLog(QString::fromLatin1("push.pps debug_invalid result=%1 error=%2")
+            .arg(ok ? QString::fromLatin1("unexpected_ok") : QString::fromLatin1("fail"),
+                    error));
+    return error;
+}
+#endif
 
 int ApplicationUI::notificationDedupWindowDays() const
 {

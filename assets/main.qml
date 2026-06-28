@@ -91,6 +91,11 @@ Page {
         reloadNotificationSettings()
     }
 
+    function testLocalNotification() {
+        localStatus = app.sendTestLocalNotification()
+        reloadNotificationSettings()
+    }
+
     function saveNotificationSettings() {
         var result = app.setPrivatePushVpsUrl(notificationVpsUrlField.text)
         if (invalidResult(result)) {
@@ -2506,6 +2511,14 @@ Page {
                             onClicked: {
                                 reloadNotificationSettings()
                                 localStatus = "notification settings reloaded"
+                            }
+                        }
+
+                        Button {
+                            text: "Test local BB10 notification"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                testLocalNotification()
                             }
                         }
 

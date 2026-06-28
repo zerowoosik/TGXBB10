@@ -88,6 +88,10 @@ public:
     Q_INVOKABLE void setLastTelegramSyncTime(const QString &time) const;
     Q_INVOKABLE QString lastNotificationError() const;
     Q_INVOKABLE void setLastNotificationError(const QString &error) const;
+    Q_INVOKABLE QString sendTestLocalNotification() const;
+#ifndef QT_NO_DEBUG
+    Q_INVOKABLE QString sendDebugInvalidLocalNotification() const;
+#endif
     Q_INVOKABLE int notificationDedupWindowDays() const;
     Q_INVOKABLE QString setNotificationDedupWindowDays(int days) const;
     Q_INVOKABLE int notificationDedupMaxEntries() const;
