@@ -1,6 +1,8 @@
 APP_NAME := TGXBB10
 APP_ID := com.tgxbb10.tdlibtest
 BBNDK ?= C:/bbndk_api
+SHELL := C:/Windows/System32/cmd.exe
+.SHELLFLAGS := /C
 HOST_BIN := $(BBNDK)/host_10_3_1_12/win32/x86/usr/bin
 QMAKE := $(HOST_BIN)/qmake.exe
 MAKE := $(HOST_BIN)/make.exe
@@ -24,7 +26,7 @@ gcc9-runtime:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/build_tgbb_caller_gcc9.ps1
 
 check-runtime:
-	@if [ -f lib/libstdc++.so.6 ]; then powershell.exe -ExecutionPolicy Bypass -File tools/Check-TGXBB10-Runtime.ps1 -RuntimePath lib/libstdc++.so.6; else echo "WARNING: lib/libstdc++.so.6 is not bundled; device smoke test will probe system libstdc++.so.6."; fi
+	@if exist lib\libstdc++.so.6 (powershell.exe -ExecutionPolicy Bypass -File tools\Check-TGXBB10-Runtime.ps1 -RuntimePath lib\libstdc++.so.6) else (echo WARNING: lib\libstdc++.so.6 is not bundled; device smoke test will probe system libstdc++.so.6.)
 
 icon-dev:
 	@echo "using existing icon.png for debug package"
