@@ -78,7 +78,12 @@ public:
     Q_INVOKABLE QString setPrivatePushVpsUrl(const QString &url) const;
     Q_INVOKABLE QString privatePushDeviceId() const;
     Q_INVOKABLE QString setPrivatePushDeviceId(const QString &deviceId) const;
+    Q_INVOKABLE QString privatePushDeviceSecretMasked() const;
+    Q_INVOKABLE QString privatePushSimplePushEndpoint() const;
+    Q_INVOKABLE QString privatePushWakeWebSocketUrl() const;
     Q_INVOKABLE QString privatePushPairingStatus() const;
+    Q_INVOKABLE QString pairPrivatePushWithMockResponse(const QString &vpsUrl, const QString &pairingCode, const QString &mockResponse) const;
+    Q_INVOKABLE QString clearPrivatePushPairing() const;
     Q_INVOKABLE int privatePushHeartbeatSeconds() const;
     Q_INVOKABLE QString setPrivatePushHeartbeatSeconds(int seconds) const;
     Q_INVOKABLE QString simplePushRegistrationStatus() const;

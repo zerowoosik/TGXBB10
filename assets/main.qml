@@ -36,6 +36,9 @@ Page {
     property string notificationModeMirror: app.notificationMode()
     property string privatePushVpsUrlMirror: app.privatePushVpsUrl()
     property string privatePushDeviceIdMirror: app.privatePushDeviceId()
+    property string privatePushDeviceSecretMaskedMirror: app.privatePushDeviceSecretMasked()
+    property string privatePushSimplePushEndpointMirror: app.privatePushSimplePushEndpoint()
+    property string privatePushWakeWebSocketUrlMirror: app.privatePushWakeWebSocketUrl()
     property string privatePushPairingStatusMirror: app.privatePushPairingStatus()
     property int privatePushHeartbeatMirror: app.privatePushHeartbeatSeconds()
     property string simplePushRegistrationStatusMirror: app.simplePushRegistrationStatus()
@@ -64,6 +67,9 @@ Page {
         notificationModeMirror = app.notificationMode()
         privatePushVpsUrlMirror = app.privatePushVpsUrl()
         privatePushDeviceIdMirror = app.privatePushDeviceId()
+        privatePushDeviceSecretMaskedMirror = app.privatePushDeviceSecretMasked()
+        privatePushSimplePushEndpointMirror = app.privatePushSimplePushEndpoint()
+        privatePushWakeWebSocketUrlMirror = app.privatePushWakeWebSocketUrl()
         privatePushPairingStatusMirror = app.privatePushPairingStatus()
         privatePushHeartbeatMirror = app.privatePushHeartbeatSeconds()
         simplePushRegistrationStatusMirror = app.simplePushRegistrationStatus()
@@ -102,6 +108,19 @@ Page {
         var endpoint = baseUrl + "/simple-push/" + encodeURIComponent(deviceId)
         localStatus = app.registerSimplePushEndpoint(endpoint)
         reloadNotificationSettings()
+    }
+
+    function pairPrivatePushMock() {
+        localStatus = app.pairPrivatePushWithMockResponse(notificationVpsUrlField.text,
+                notificationPairingCodeField.text,
+                notificationMockPairingResponseField.text)
+        reloadNotificationSettings()
+    }
+
+    function clearPrivatePushPairing() {
+        localStatus = app.clearPrivatePushPairing()
+        reloadNotificationSettings()
+        notificationPairingCodeField.text = ""
     }
 
     function saveNotificationSettings() {
@@ -2472,6 +2491,74 @@ Page {
                             text: "Pairing: " + privatePushPairingStatusMirror
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Small
+                            multiline: true
+                        }
+
+                        Label {
+                            text: "Device secret: " + privatePushDeviceSecretMaskedMirror
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            text: "Simple Push endpoint: " + (privatePushSimplePushEndpointMirror.length > 0 ? privatePushSimplePushEndpointMirror : "not paired")
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                            multiline: true
+                        }
+
+                        Label {
+                            text: "Wake channel URL: " + (privatePushWakeWebSocketUrlMirror.length > 0 ? privatePushWakeWebSocketUrlMirror : "not paired")
+                            textStyle.color: Color.White
+                            textStyle.fontSize: FontSize.Small
+                            multiline: true
+                        }
+
+                        Label {
+                            text: "Pairing code"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        TextField {
+                            id: notificationPairingCodeField
+                            hintText: "one-time pairing code"
+                            textFormat: TextFormat.Plain
+                            clearButtonVisible: true
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Label {
+                            text: "Mock pairing response"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        TextArea {
+                            id: notificationMockPairingResponseField
+                            hintText: "Paste local mock JSON from the VPS handoff"
+                            textFormat: TextFormat.Plain
+                            preferredHeight: 124
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            autoSize {
+                                maxLineCount: 5
+                            }
+                        }
+
+                        Button {
+                            text: "Pair/Re-pair with mock response"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                pairPrivatePushMock()
+                            }
+                        }
+
+                        Button {
+                            text: "Clear Private VPS pairing"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                clearPrivatePushPairing()
+                            }
                         }
 
                         Label {

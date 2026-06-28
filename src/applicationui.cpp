@@ -50,6 +50,9 @@ const char *kNotificationSettingsApp = "TelegramXBB10";
 const char *kNotificationModeKey = "notifications/mode";
 const char *kPrivatePushVpsUrlKey = "notifications/privatePushVpsUrl";
 const char *kPrivatePushDeviceIdKey = "notifications/privatePushDeviceId";
+const char *kPrivatePushDeviceSecretKey = "notifications/privatePushDeviceSecret";
+const char *kPrivatePushSimplePushEndpointKey = "notifications/simplePushEndpoint";
+const char *kPrivatePushWakeWebSocketUrlKey = "notifications/wakeWebSocketUrl";
 const char *kPrivatePushHeartbeatSecondsKey = "notifications/privatePushHeartbeatSeconds";
 const char *kSimplePushRegistrationStatusKey = "notifications/simplePushRegistrationStatus";
 const char *kLastWakeTimeKey = "notifications/lastWakeTime";
@@ -381,6 +384,164 @@ void writeSetting(const char *key, const QVariant &value)
     settings.sync();
 }
 
+void removeSetting(const char *key)
+{
+    QSettings settings(QString::fromLatin1(kNotificationSettingsOrg),
+            QString::fromLatin1(kNotificationSettingsApp));
+    settings.remove(QString::fromLatin1(key));
+    settings.sync();
+}
+
+void clearPrivatePushCredentialSettings()
+{
+    removeSetting(kPrivatePushDeviceIdKey);
+    removeSetting(kPrivatePushDeviceSecretKey);
+    removeSetting(kPrivatePushSimplePushEndpointKey);
+    removeSetting(kPrivatePushWakeWebSocketUrlKey);
+    writeSetting(kSimplePushRegistrationStatusKey, QString::fromLatin1("not_registered"));
+}
+
+bool hasUnsafeControlOrSpace(const QString &value)
+{
+    for (int i = 0; i < value.length(); ++i) {
+        const QChar ch = value.at(i);
+        if (ch.isSpace() || ch.unicode() < 0x20) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isSafeSecretValue(const QString &secret)
+{
+    return secret.length() >= 16
+            && secret.length() <= 512
+            && !hasUnsafeControlOrSpace(secret);
+}
+
+bool isSafePairingCode(const QString &pairingCode)
+{
+    return !pairingCode.isEmpty()
+            && pairingCode.length() <= 128
+            && !hasUnsafeControlOrSpace(pairingCode);
+}
+
+bool isExpiredOrInvalidPairingCode(const QString &pairingCode)
+{
+    const QString value = pairingCode.trimmed().toLower();
+    return value == QString::fromLatin1("expired")
+            || value == QString::fromLatin1("invalid")
+            || value.startsWith(QString::fromLatin1("expired_"))
+            || value.startsWith(QString::fromLatin1("invalid_"));
+}
+
+bool extractJsonStringField(const QString &json,
+        const QString &key,
+        bool required,
+        QString *value,
+        QString *error)
+{
+    const QString token = QString::fromLatin1("\"") + key + QString::fromLatin1("\"");
+    int pos = json.indexOf(token);
+    if (pos < 0) {
+        if (required && error) {
+            *error = QString::fromLatin1("missing field: %1").arg(key);
+        }
+        return false;
+    }
+
+    pos += token.length();
+    int colon = json.indexOf(QLatin1Char(':'), pos);
+    if (colon < 0) {
+        if (error) {
+            *error = QString::fromLatin1("missing ':' after field: %1").arg(key);
+        }
+        return false;
+    }
+
+    ++colon;
+    while (colon < json.length() && json.at(colon).isSpace()) {
+        ++colon;
+    }
+    if (colon >= json.length() || json.at(colon) != QLatin1Char('"')) {
+        if (error) {
+            *error = QString::fromLatin1("field is not a string: %1").arg(key);
+        }
+        return false;
+    }
+
+    QString parsed;
+    bool escaped = false;
+    for (int i = colon + 1; i < json.length(); ++i) {
+        const QChar ch = json.at(i);
+        if (escaped) {
+            if (ch == QLatin1Char('n')) {
+                parsed += QLatin1Char('\n');
+            } else if (ch == QLatin1Char('r')) {
+                parsed += QLatin1Char('\r');
+            } else if (ch == QLatin1Char('t')) {
+                parsed += QLatin1Char('\t');
+            } else if (ch == QLatin1Char('"') || ch == QLatin1Char('\\') || ch == QLatin1Char('/')) {
+                parsed += ch;
+            } else {
+                if (error) {
+                    *error = QString::fromLatin1("unsupported escape in field: %1").arg(key);
+                }
+                return false;
+            }
+            escaped = false;
+            continue;
+        }
+        if (ch == QLatin1Char('\\')) {
+            escaped = true;
+            continue;
+        }
+        if (ch == QLatin1Char('"')) {
+            if (value) {
+                *value = parsed;
+            }
+            return true;
+        }
+        if (ch.unicode() < 0x20) {
+            if (error) {
+                *error = QString::fromLatin1("control character in field: %1").arg(key);
+            }
+            return false;
+        }
+        parsed += ch;
+    }
+
+    if (error) {
+        *error = QString::fromLatin1("unterminated string field: %1").arg(key);
+    }
+    return false;
+}
+
+QString maskedSecret(const QString &secret)
+{
+    if (secret.isEmpty()) {
+        return QString::fromLatin1("missing");
+    }
+    return QString::fromLatin1("<redacted len=%1>").arg(secret.length());
+}
+
+QString urlSummary(const QString &url)
+{
+    const QUrl parsed(url);
+    return QString::fromLatin1("scheme=%1 host=%2 path_len=%3")
+            .arg(parsed.scheme().toLower())
+            .arg(parsed.host().isEmpty() ? QString::fromLatin1("<invalid>") : parsed.host())
+            .arg(parsed.path().length());
+}
+
+QString privatePushPairingFailure(const QString &error)
+{
+    writeSetting(kLastNotificationErrorKey, error.left(256));
+    appendLog(QString::fromLatin1("push.settings mock_pair result=fail error=%1")
+            .arg(error.left(160)));
+    return error;
+}
+
 QString jsonEscaped(QString value)
 {
     value = value.left(180);
@@ -537,6 +698,22 @@ bool isValidSimplePushEndpoint(const QString &endpoint)
     const QString marker = QString::fromLatin1("/simple-push/");
     const int markerIndex = path.indexOf(marker);
     return isValidPushUrl(endpoint)
+            && markerIndex >= 0
+            && path.mid(markerIndex + marker.length()).length() > 0;
+}
+
+bool isValidWakeWebSocketUrl(const QString &url)
+{
+    if (url.isEmpty() || hasUnsafeControlOrSpace(url)) {
+        return false;
+    }
+    const QUrl parsed(url);
+    const QString path = parsed.path();
+    const QString marker = QString::fromLatin1("/device/");
+    const int markerIndex = path.indexOf(marker);
+    return parsed.isValid()
+            && parsed.scheme().toLower() == QString::fromLatin1("wss")
+            && !parsed.host().isEmpty()
             && markerIndex >= 0
             && path.mid(markerIndex + marker.length()).length() > 0;
 }
@@ -1573,14 +1750,145 @@ QString ApplicationUI::setPrivatePushDeviceId(const QString &deviceId) const
             : QString::fromLatin1("Device id saved");
 }
 
+QString ApplicationUI::privatePushDeviceSecretMasked() const
+{
+    return maskedSecret(storedString(kPrivatePushDeviceSecretKey));
+}
+
+QString ApplicationUI::privatePushSimplePushEndpoint() const
+{
+    return storedString(kPrivatePushSimplePushEndpointKey);
+}
+
+QString ApplicationUI::privatePushWakeWebSocketUrl() const
+{
+    return storedString(kPrivatePushWakeWebSocketUrlKey);
+}
+
 QString ApplicationUI::privatePushPairingStatus() const
 {
     const QString deviceId = privatePushDeviceId();
     const QString url = privatePushVpsUrl();
-    if (deviceId.isEmpty() || url.isEmpty()) {
+    const QString secret = storedString(kPrivatePushDeviceSecretKey);
+    const QString endpoint = privatePushSimplePushEndpoint();
+    const QString wakeUrl = privatePushWakeWebSocketUrl();
+    if (deviceId.isEmpty() && secret.isEmpty()
+            && endpoint.isEmpty() && wakeUrl.isEmpty()) {
         return QString::fromLatin1("unpaired");
     }
-    return maskedDeviceId(deviceId);
+    if (deviceId.isEmpty() || url.isEmpty() || secret.isEmpty()
+            || endpoint.isEmpty() || wakeUrl.isEmpty()) {
+        return QString::fromLatin1("incomplete pairing");
+    }
+    return QString::fromLatin1("%1 secret=%2 endpoint=set wake=set")
+            .arg(maskedDeviceId(deviceId), maskedSecret(secret));
+}
+
+QString ApplicationUI::pairPrivatePushWithMockResponse(const QString &vpsUrl,
+        const QString &pairingCode,
+        const QString &mockResponse) const
+{
+    ensureLogDir();
+    const QString trimmedUrl = vpsUrl.trimmed();
+    const QString trimmedCode = pairingCode.trimmed();
+    const QString response = mockResponse.trimmed();
+    appendLog(QString::fromLatin1("push.settings mock_pair requested vps=%1 code_len=%2 response_len=%3")
+            .arg(urlSummary(trimmedUrl))
+            .arg(trimmedCode.length())
+            .arg(response.length()));
+    clearPrivatePushCredentialSettings();
+
+    if (trimmedUrl.isEmpty() || !isValidPushUrl(trimmedUrl)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid VPS URL"));
+    }
+    if (!isSafePairingCode(trimmedCode)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid pairing code"));
+    }
+    if (isExpiredOrInvalidPairingCode(trimmedCode)) {
+        return privatePushPairingFailure(QString::fromLatin1("Pairing code expired or invalid"));
+    }
+    if (response.isEmpty()) {
+        return privatePushPairingFailure(QString::fromLatin1("Missing mock pairing response"));
+    }
+    if (!response.startsWith(QLatin1Char('{')) || !response.endsWith(QLatin1Char('}'))) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid pairing response JSON"));
+    }
+
+    QString parseError;
+    QString responseError;
+    if (extractJsonStringField(response, QString::fromLatin1("error"), false, &responseError, &parseError)
+            && !responseError.trimmed().isEmpty()) {
+        return privatePushPairingFailure(QString::fromLatin1("Pairing failed: %1")
+                .arg(responseError.trimmed().left(96)));
+    }
+    if (!parseError.isEmpty()) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid pairing response: %1")
+                .arg(parseError));
+    }
+
+    QString status;
+    if (extractJsonStringField(response, QString::fromLatin1("status"), false, &status, &parseError)
+            && (status.trimmed().toLower() == QString::fromLatin1("expired")
+                    || status.trimmed().toLower() == QString::fromLatin1("invalid"))) {
+        return privatePushPairingFailure(QString::fromLatin1("Pairing failed: %1")
+                .arg(status.trimmed().left(96)));
+    }
+    if (!parseError.isEmpty()) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid pairing response: %1")
+                .arg(parseError));
+    }
+
+    QString deviceId;
+    QString deviceSecret;
+    QString simplePushEndpoint;
+    QString wakeWebSocketUrl;
+    if (!extractJsonStringField(response, QString::fromLatin1("device_id"), true, &deviceId, &parseError)
+            || !extractJsonStringField(response, QString::fromLatin1("device_secret"), true, &deviceSecret, &parseError)
+            || !extractJsonStringField(response, QString::fromLatin1("simple_push_endpoint"), true, &simplePushEndpoint, &parseError)
+            || !extractJsonStringField(response, QString::fromLatin1("wake_websocket_url"), true, &wakeWebSocketUrl, &parseError)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid pairing response: %1")
+                .arg(parseError));
+    }
+
+    deviceId = deviceId.trimmed();
+    deviceSecret = deviceSecret.trimmed();
+    simplePushEndpoint = simplePushEndpoint.trimmed();
+    wakeWebSocketUrl = wakeWebSocketUrl.trimmed();
+    if (deviceId.isEmpty() || !isSafeDeviceId(deviceId)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid paired device id"));
+    }
+    if (!isSafeSecretValue(deviceSecret)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid paired device secret"));
+    }
+    if (!isValidSimplePushEndpoint(simplePushEndpoint)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid paired Simple Push endpoint"));
+    }
+    if (!isValidWakeWebSocketUrl(wakeWebSocketUrl)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid paired wake WebSocket URL"));
+    }
+
+    writeSetting(kNotificationModeKey, QString::fromLatin1("private_vps_push"));
+    writeSetting(kPrivatePushVpsUrlKey, trimmedUrl);
+    writeSetting(kPrivatePushDeviceIdKey, deviceId);
+    writeSetting(kPrivatePushDeviceSecretKey, deviceSecret);
+    writeSetting(kPrivatePushSimplePushEndpointKey, simplePushEndpoint);
+    writeSetting(kPrivatePushWakeWebSocketUrlKey, wakeWebSocketUrl);
+    writeSetting(kSimplePushRegistrationStatusKey, QString::fromLatin1("not_registered"));
+    writeSetting(kLastNotificationErrorKey, QString::fromLatin1("none"));
+    appendLog(QString::fromLatin1("push.settings mock_pair result=ok deviceId=%1 secret=%2 simplePush=%3 wake=%4")
+            .arg(maskedDeviceId(deviceId), maskedSecret(deviceSecret),
+                    endpointSummary(simplePushEndpoint), urlSummary(wakeWebSocketUrl)));
+    return QString::fromLatin1("Private VPS Push paired from mock response");
+}
+
+QString ApplicationUI::clearPrivatePushPairing() const
+{
+    const QString oldDeviceId = privatePushDeviceId();
+    clearPrivatePushCredentialSettings();
+    writeSetting(kLastNotificationErrorKey, QString::fromLatin1("none"));
+    appendLog(QString::fromLatin1("push.settings pairing cleared deviceId=%1")
+            .arg(maskedDeviceId(oldDeviceId)));
+    return QString::fromLatin1("Private VPS Push pairing cleared");
 }
 
 int ApplicationUI::privatePushHeartbeatSeconds() const
