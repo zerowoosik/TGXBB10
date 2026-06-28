@@ -93,6 +93,7 @@
     <asset path="td_backend">td_backend</asset>
     <asset path="libtdjson.so.1.8.61">libtdjson.so.1.8.61</asset>
     <asset path="libz.so.2">libz.so.2</asset>
+    <asset path="gcc9-runtime">gcc9-runtime</asset>
 
     <!-- Locale support -->
     <asset path="translations" dest="qm">

@@ -50,6 +50,7 @@ class ApplicationUI : public QObject
 public:
     ApplicationUI();
     virtual ~ApplicationUI();
+    Q_INVOKABLE QString runTgbbCaller() const;
     Q_INVOKABLE QString runTdlibSmokeTest() const;
     Q_INVOKABLE QString requestSmsCode(const QString &phoneNumber) const;
     Q_INVOKABLE QString requestSmsCodeWithApi(const QString &phoneNumber, const QString &apiId, const QString &apiHash) const;

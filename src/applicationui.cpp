@@ -33,6 +33,8 @@ const char *kLogDir = "/accounts/1000/shared/misc/TGXBB10";
 const char *kLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_smoke.log";
 const char *kExportLogDir = "/accounts/1000/shared/documents";
 const char *kExportLogPath = "/accounts/1000/shared/documents/tdlib_smoke.log";
+const char *kTgbbCallerLogPath = "/accounts/1000/shared/misc/TGXBB10/tgbb_caller.log";
+const char *kTgbbCallerExportLogPath = "/accounts/1000/shared/documents/tgbb_caller.log";
 const char *kBackendEventsPath = "/accounts/1000/shared/misc/TGXBB10/backend_events.jsonl";
 const char *kTdlibLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib.log";
 const char *kTdlibMirrorLogPath = "/accounts/1000/shared/documents/tgxbb10_tdlib.log";
@@ -118,6 +120,13 @@ void appendLog(const QString &line)
     appendLogPath(kExportLogPath, line);
 }
 
+void appendTgbbCallerLog(const QString &line)
+{
+    ensureLogDir();
+    appendLogPath(kTgbbCallerLogPath, line);
+    appendLogPath(kTgbbCallerExportLogPath, line);
+}
+
 void resetLogs()
 {
     ensureLogDir();
@@ -133,6 +142,23 @@ void resetLogs()
     }
 
     QFile exportLogFile(QString::fromLatin1(kExportLogPath));
+    if (exportLogFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        exportLogFile.close();
+    }
+}
+
+void resetTgbbCallerLogs()
+{
+    ensureLogDir();
+    QFile::remove(QString::fromLatin1(kTgbbCallerLogPath));
+    QFile::remove(QString::fromLatin1(kTgbbCallerExportLogPath));
+
+    QFile logFile(QString::fromLatin1(kTgbbCallerLogPath));
+    if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        logFile.close();
+    }
+
+    QFile exportLogFile(QString::fromLatin1(kTgbbCallerExportLogPath));
     if (exportLogFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         exportLogFile.close();
     }
@@ -1797,6 +1823,86 @@ void ApplicationUI::onBackendError(QProcess::ProcessError error)
     appendLog(message);
     setAuthStateKnown(true);
     setStatusText(message);
+}
+
+QString ApplicationUI::runTgbbCaller() const
+{
+    resetTgbbCallerLogs();
+
+    QStringList report;
+    report << "TGXBB10 tgbb_caller launcher";
+    report << QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__));
+    report << QString("cwd: %1").arg(QDir::currentPath());
+    report << QString("log: %1").arg(QString::fromLatin1(kTgbbCallerLogPath));
+    report << QString("export log: %1").arg(QString::fromLatin1(kTgbbCallerExportLogPath));
+
+    const QString callerPath = QString::fromLatin1("app/native/gcc9-runtime/tgbb_caller");
+    const QString tdlibDir = QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib");
+    const QString tdlibPath = tdlibDir + QString::fromLatin1("/libtdjson.so.1.8.65");
+    const QString tdlibShortPath = tdlibDir + QString::fromLatin1("/libtdjson.so");
+    report << QString("caller exists: %1").arg(QFile::exists(callerPath) ? "yes" : "no");
+    report << QString("tdlib 1.8.65 exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
+    report << QString("tdlib short exists: %1").arg(QFile::exists(tdlibShortPath) ? "yes" : "no");
+    appendTgbbCallerLog(report.join(QString::fromLatin1("\n")));
+
+    if (!QFile::exists(callerPath)) {
+        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER_MISSING"));
+        return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
+    }
+    if (!QFile::exists(tdlibPath)) {
+        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TDLIB_GCC9_MISSING"));
+        return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
+    }
+
+    QStringList env = QProcess::systemEnvironment();
+    const QString libraryPath = tdlibDir
+            + QString::fromLatin1(":app/native/gcc9-runtime:app/native:app/native/lib:/usr/lib/qt4/lib");
+    setEnvironmentValue(&env, QString::fromLatin1("LD_LIBRARY_PATH"), libraryPath);
+    setEnvironmentValue(&env, QString::fromLatin1("OPENSSL_armcap"), QString::fromLatin1("0"));
+    setEnvironmentValue(&env, QString::fromLatin1("TGBB_TDLIB_PATH"), tdlibPath);
+
+    appendTgbbCallerLog(QString("LD_LIBRARY_PATH: %1").arg(libraryPath));
+    appendTgbbCallerLog(QString::fromLatin1("tgbb_caller launch begin"));
+
+    QStringList args;
+    args << QString::fromLatin1(kTgbbCallerLogPath) << tdlibPath;
+
+    QProcess caller;
+    caller.setWorkingDirectory(QDir::currentPath());
+    caller.setEnvironment(env);
+    caller.setProcessChannelMode(QProcess::MergedChannels);
+    caller.start(callerPath, args, QIODevice::ReadWrite);
+    if (!caller.waitForStarted(5000)) {
+        appendTgbbCallerLog(QString("tgbb_caller start failed: %1").arg(caller.errorString()));
+        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER_START"));
+        return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
+    }
+
+    appendTgbbCallerLog(QString::fromLatin1("tgbb_caller started"));
+    if (!caller.waitForFinished(30000)) {
+        appendTgbbCallerLog(QString::fromLatin1("tgbb_caller timeout; kill"));
+        caller.kill();
+        caller.waitForFinished(3000);
+        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER_TIMEOUT"));
+    }
+
+    const QString output = QString::fromLocal8Bit(caller.readAll());
+    appendTgbbCallerLog(QString("tgbb_caller state=%1 exitCode=%2 exitStatus=%3 error=%4")
+            .arg(processStateName(caller.state()))
+            .arg(caller.exitCode())
+            .arg(exitStatusName(caller.exitStatus()))
+            .arg(caller.errorString()));
+    appendTgbbCallerLog(QString::fromLatin1("TGBB_CALLER_OUTPUT_BEGIN"));
+    appendTgbbCallerLog(output.isEmpty() ? QString::fromLatin1("(empty)") : output);
+    appendTgbbCallerLog(QString::fromLatin1("TGBB_CALLER_OUTPUT_END"));
+
+    if (caller.exitStatus() == QProcess::NormalExit && caller.exitCode() == 0) {
+        appendTgbbCallerLog(QString::fromLatin1("RESULT: PASS_TGBB_CALLER"));
+    } else if (!readTextFile(QString::fromLatin1(kTgbbCallerLogPath)).contains(QString::fromLatin1("RESULT:"))) {
+        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER"));
+    }
+
+    return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
 }
 
 QString ApplicationUI::runTdlibSmokeTest() const

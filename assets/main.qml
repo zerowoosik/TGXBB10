@@ -140,6 +140,10 @@ Page {
         app.requestSmsCodeAsync("+" + selectedCountryCode + digits)
     }
 
+    function runTgbbCallerTest() {
+        localStatus = app.runTgbbCaller()
+    }
+
     function handlePhoneCodeResult(result) {
         authBusy = false
         if (result.indexOf("ALREADY_AUTHORIZED") >= 0) {
@@ -643,6 +647,15 @@ Page {
                     onClicked: {
                         authScreen = "phone"
                         localStatus = ""
+                    }
+                }
+
+                Button {
+                    text: "tgbb_caller 테스트"
+                    topMargin: 18
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        runTgbbCallerTest()
                     }
                 }
             }
@@ -1551,6 +1564,14 @@ Page {
                     }
                 }
 
+                Button {
+                    text: "tgbb_caller 테스트"
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        runTgbbCallerTest()
+                    }
+                }
+
                 ListView {
                     id: chatList
                     property string focusedChatId: page.focusedChatId
@@ -2392,7 +2413,7 @@ Page {
         }
 
         Container {
-            visible: !authorized && page.localStatus.length > 0
+            visible: page.localStatus.length > 0
             background: Color.create("#061014")
             leftPadding: 16
             rightPadding: 16

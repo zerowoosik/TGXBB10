@@ -10,7 +10,7 @@ QMAKE_SPEC := $(BBNDK)/target_10_3_1_995/qnx6/usr/share/qt4/mkspecs/blackberry-a
 BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 
-.PHONY: all qmake compat check-runtime debug release clean icon-dev icon-release package-dev package-release list-bar list-manifest
+.PHONY: all qmake compat gcc9-runtime check-runtime debug release clean icon-dev icon-release package-dev package-release list-bar list-manifest
 
 all: debug
 
@@ -19,6 +19,9 @@ qmake:
 
 compat:
 	$(HOST_BIN)/qcc.exe -Vgcc_ntoarmv7le -Wl,-E -o tdprobe src/tdprobe.c -lstdc++
+
+gcc9-runtime:
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/build_tgbb_caller_gcc9.ps1
 
 check-runtime:
 	@if [ -f lib/libstdc++.so.6 ]; then powershell.exe -ExecutionPolicy Bypass -File tools/Check-TGXBB10-Runtime.ps1 -RuntimePath lib/libstdc++.so.6; else echo "WARNING: lib/libstdc++.so.6 is not bundled; device smoke test will probe system libstdc++.so.6."; fi
@@ -38,10 +41,10 @@ release: qmake
 clean:
 	-$(MAKE) -C arm clean
 
-package-dev: icon-dev compat debug check-runtime
+package-dev: icon-dev gcc9-runtime compat debug check-runtime
 	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
 
-package-release: icon-release compat release check-runtime
+package-release: icon-release gcc9-runtime compat release check-runtime
 	$(PACKAGER) -package $(BAR_RELEASE) -devMode -configuration Device-Release bar-descriptor.xml
 
 list-bar: package-dev
