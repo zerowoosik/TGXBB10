@@ -435,76 +435,83 @@ bool isExpiredOrInvalidPairingCode(const QString &pairingCode)
             || value.startsWith(QString::fromLatin1("invalid_"));
 }
 
-bool extractJsonStringField(const QString &json,
-        const QString &key,
-        bool required,
-        QString *value,
-        QString *error)
+bool skipJsonWhitespace(const QString &json, int *pos, QString *error)
 {
-    const QString token = QString::fromLatin1("\"") + key + QString::fromLatin1("\"");
-    int pos = json.indexOf(token);
-    if (pos < 0) {
-        if (required && error) {
-            *error = QString::fromLatin1("missing field: %1").arg(key);
+    while (*pos < json.length()) {
+        const QChar ch = json.at(*pos);
+        if (ch == QLatin1Char(' ')
+                || ch == QLatin1Char('\t')
+                || ch == QLatin1Char('\n')
+                || ch == QLatin1Char('\r')) {
+            ++(*pos);
+            continue;
         }
-        return false;
-    }
-
-    pos += token.length();
-    int colon = json.indexOf(QLatin1Char(':'), pos);
-    if (colon < 0) {
-        if (error) {
-            *error = QString::fromLatin1("missing ':' after field: %1").arg(key);
-        }
-        return false;
-    }
-
-    ++colon;
-    while (colon < json.length() && json.at(colon).isSpace()) {
-        ++colon;
-    }
-    if (colon >= json.length() || json.at(colon) != QLatin1Char('"')) {
-        if (error) {
-            *error = QString::fromLatin1("field is not a string: %1").arg(key);
-        }
-        return false;
-    }
-
-    QString parsed;
-    bool escaped = false;
-    for (int i = colon + 1; i < json.length(); ++i) {
-        const QChar ch = json.at(i);
-        if (escaped) {
-            if (ch == QLatin1Char('n')) {
-                parsed += QLatin1Char('\n');
-            } else if (ch == QLatin1Char('r')) {
-                parsed += QLatin1Char('\r');
-            } else if (ch == QLatin1Char('t')) {
-                parsed += QLatin1Char('\t');
-            } else if (ch == QLatin1Char('"') || ch == QLatin1Char('\\') || ch == QLatin1Char('/')) {
-                parsed += ch;
-            } else {
-                if (error) {
-                    *error = QString::fromLatin1("unsupported escape in field: %1").arg(key);
-                }
-                return false;
+        if (ch.unicode() < 0x20) {
+            if (error) {
+                *error = QString::fromLatin1("control character outside string");
             }
-            escaped = false;
-            continue;
+            return false;
         }
-        if (ch == QLatin1Char('\\')) {
-            escaped = true;
-            continue;
+        break;
+    }
+    return true;
+}
+
+bool parseJsonStringToken(const QString &json, int *pos, QString *value, QString *error)
+{
+    if (*pos >= json.length() || json.at(*pos) != QLatin1Char('"')) {
+        if (error) {
+            *error = QString::fromLatin1("expected string");
         }
+        return false;
+    }
+
+    ++(*pos);
+    QString parsed;
+    while (*pos < json.length()) {
+        const QChar ch = json.at(*pos);
+        ++(*pos);
+
         if (ch == QLatin1Char('"')) {
             if (value) {
                 *value = parsed;
             }
             return true;
         }
+        if (ch == QLatin1Char('\\')) {
+            if (*pos >= json.length()) {
+                if (error) {
+                    *error = QString::fromLatin1("unterminated escape");
+                }
+                return false;
+            }
+            const QChar escaped = json.at(*pos);
+            ++(*pos);
+            if (escaped == QLatin1Char('"')
+                    || escaped == QLatin1Char('\\')
+                    || escaped == QLatin1Char('/')) {
+                parsed += escaped;
+            } else if (escaped == QLatin1Char('b')) {
+                parsed += QLatin1Char('\b');
+            } else if (escaped == QLatin1Char('f')) {
+                parsed += QLatin1Char('\f');
+            } else if (escaped == QLatin1Char('n')) {
+                parsed += QLatin1Char('\n');
+            } else if (escaped == QLatin1Char('r')) {
+                parsed += QLatin1Char('\r');
+            } else if (escaped == QLatin1Char('t')) {
+                parsed += QLatin1Char('\t');
+            } else {
+                if (error) {
+                    *error = QString::fromLatin1("unsupported escape in string");
+                }
+                return false;
+            }
+            continue;
+        }
         if (ch.unicode() < 0x20) {
             if (error) {
-                *error = QString::fromLatin1("control character in field: %1").arg(key);
+                *error = QString::fromLatin1("control character in string");
             }
             return false;
         }
@@ -512,9 +519,139 @@ bool extractJsonStringField(const QString &json,
     }
 
     if (error) {
-        *error = QString::fromLatin1("unterminated string field: %1").arg(key);
+        *error = QString::fromLatin1("unterminated string");
     }
     return false;
+}
+
+bool parseStrictFlatJsonObject(const QString &json, QMap<QString, QString> *fields, QString *error)
+{
+    if (fields) {
+        fields->clear();
+    }
+
+    int pos = 0;
+    if (!skipJsonWhitespace(json, &pos, error)) {
+        return false;
+    }
+    if (pos >= json.length() || json.at(pos) != QLatin1Char('{')) {
+        if (error) {
+            *error = QString::fromLatin1("expected object");
+        }
+        return false;
+    }
+    ++pos;
+
+    if (!skipJsonWhitespace(json, &pos, error)) {
+        return false;
+    }
+    if (pos < json.length() && json.at(pos) == QLatin1Char('}')) {
+        ++pos;
+        if (!skipJsonWhitespace(json, &pos, error)) {
+            return false;
+        }
+        if (pos == json.length()) {
+            return true;
+        }
+        if (error) {
+            *error = QString::fromLatin1("trailing garbage after object");
+        }
+        return false;
+    }
+
+    while (pos < json.length()) {
+        QString key;
+        if (!parseJsonStringToken(json, &pos, &key, error)) {
+            return false;
+        }
+        if (!skipJsonWhitespace(json, &pos, error)) {
+            return false;
+        }
+        if (pos >= json.length() || json.at(pos) != QLatin1Char(':')) {
+            if (error) {
+                *error = QString::fromLatin1("missing ':' after field: %1").arg(key);
+            }
+            return false;
+        }
+        ++pos;
+        if (!skipJsonWhitespace(json, &pos, error)) {
+            return false;
+        }
+
+        QString value;
+        if (!parseJsonStringToken(json, &pos, &value, error)) {
+            if (error && !key.isEmpty()) {
+                *error = QString::fromLatin1("field is not a string: %1").arg(key);
+            }
+            return false;
+        }
+        if (fields) {
+            fields->insert(key, value);
+        }
+
+        if (!skipJsonWhitespace(json, &pos, error)) {
+            return false;
+        }
+        if (pos >= json.length()) {
+            if (error) {
+                *error = QString::fromLatin1("unterminated object");
+            }
+            return false;
+        }
+        if (json.at(pos) == QLatin1Char(',')) {
+            ++pos;
+            if (!skipJsonWhitespace(json, &pos, error)) {
+                return false;
+            }
+            if (pos < json.length() && json.at(pos) == QLatin1Char('}')) {
+                if (error) {
+                    *error = QString::fromLatin1("trailing comma after field: %1").arg(key);
+                }
+                return false;
+            }
+            continue;
+        }
+        if (json.at(pos) == QLatin1Char('}')) {
+            ++pos;
+            if (!skipJsonWhitespace(json, &pos, error)) {
+                return false;
+            }
+            if (pos == json.length()) {
+                return true;
+            }
+            if (error) {
+                *error = QString::fromLatin1("trailing garbage after object");
+            }
+            return false;
+        }
+        if (error) {
+            *error = QString::fromLatin1("expected ',' or '}' after field: %1").arg(key);
+        }
+        return false;
+    }
+
+    if (error) {
+        *error = QString::fromLatin1("unterminated object");
+    }
+    return false;
+}
+
+bool jsonStringField(const QMap<QString, QString> &fields,
+        const QString &key,
+        bool required,
+        QString *value,
+        QString *error)
+{
+    if (!fields.contains(key)) {
+        if (required && error) {
+            *error = QString::fromLatin1("missing field: %1").arg(key);
+        }
+        return false;
+    }
+    if (value) {
+        *value = fields.value(key);
+    }
+    return true;
 }
 
 QString maskedSecret(const QString &secret)
@@ -1810,13 +1947,15 @@ QString ApplicationUI::pairPrivatePushWithMockResponse(const QString &vpsUrl,
     if (response.isEmpty()) {
         return privatePushPairingFailure(QString::fromLatin1("Missing mock pairing response"));
     }
-    if (!response.startsWith(QLatin1Char('{')) || !response.endsWith(QLatin1Char('}'))) {
-        return privatePushPairingFailure(QString::fromLatin1("Invalid pairing response JSON"));
+    QString parseError;
+    QMap<QString, QString> parsedResponse;
+    if (!parseStrictFlatJsonObject(response, &parsedResponse, &parseError)) {
+        return privatePushPairingFailure(QString::fromLatin1("Invalid pairing response JSON: %1")
+                .arg(parseError));
     }
 
-    QString parseError;
     QString responseError;
-    if (extractJsonStringField(response, QString::fromLatin1("error"), false, &responseError, &parseError)
+    if (jsonStringField(parsedResponse, QString::fromLatin1("error"), false, &responseError, &parseError)
             && !responseError.trimmed().isEmpty()) {
         return privatePushPairingFailure(QString::fromLatin1("Pairing failed: %1")
                 .arg(responseError.trimmed().left(96)));
@@ -1827,7 +1966,7 @@ QString ApplicationUI::pairPrivatePushWithMockResponse(const QString &vpsUrl,
     }
 
     QString status;
-    if (extractJsonStringField(response, QString::fromLatin1("status"), false, &status, &parseError)
+    if (jsonStringField(parsedResponse, QString::fromLatin1("status"), false, &status, &parseError)
             && (status.trimmed().toLower() == QString::fromLatin1("expired")
                     || status.trimmed().toLower() == QString::fromLatin1("invalid"))) {
         return privatePushPairingFailure(QString::fromLatin1("Pairing failed: %1")
@@ -1842,10 +1981,10 @@ QString ApplicationUI::pairPrivatePushWithMockResponse(const QString &vpsUrl,
     QString deviceSecret;
     QString simplePushEndpoint;
     QString wakeWebSocketUrl;
-    if (!extractJsonStringField(response, QString::fromLatin1("device_id"), true, &deviceId, &parseError)
-            || !extractJsonStringField(response, QString::fromLatin1("device_secret"), true, &deviceSecret, &parseError)
-            || !extractJsonStringField(response, QString::fromLatin1("simple_push_endpoint"), true, &simplePushEndpoint, &parseError)
-            || !extractJsonStringField(response, QString::fromLatin1("wake_websocket_url"), true, &wakeWebSocketUrl, &parseError)) {
+    if (!jsonStringField(parsedResponse, QString::fromLatin1("device_id"), true, &deviceId, &parseError)
+            || !jsonStringField(parsedResponse, QString::fromLatin1("device_secret"), true, &deviceSecret, &parseError)
+            || !jsonStringField(parsedResponse, QString::fromLatin1("simple_push_endpoint"), true, &simplePushEndpoint, &parseError)
+            || !jsonStringField(parsedResponse, QString::fromLatin1("wake_websocket_url"), true, &wakeWebSocketUrl, &parseError)) {
         return privatePushPairingFailure(QString::fromLatin1("Invalid pairing response: %1")
                 .arg(parseError));
     }
