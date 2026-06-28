@@ -34,23 +34,8 @@ Page {
     property string smsCodeRequestResultMirror: app.smsCodeRequestResult
     property int messageCountMirror: app.messageCount
     property string notificationModeMirror: app.notificationMode()
-    property string privatePushVpsUrlMirror: app.privatePushVpsUrl()
-    property string privatePushDeviceIdMirror: app.privatePushDeviceId()
-    property string privatePushDeviceSecretMaskedMirror: app.privatePushDeviceSecretMasked()
-    property string privatePushSimplePushEndpointMirror: app.privatePushSimplePushEndpoint()
-    property string privatePushWakeWebSocketUrlMirror: app.privatePushWakeWebSocketUrl()
-    property string privatePushPairingStatusMirror: app.privatePushPairingStatus()
-    property int privatePushHeartbeatMirror: app.privatePushHeartbeatSeconds()
-    property string simplePushRegistrationStatusMirror: app.simplePushRegistrationStatus()
     property string wakeConnectionStateMirror: app.wakeConnectionState()
-    property string wakeLastAckMirror: app.wakeLastAck()
-    property string wakeLastErrorMirror: app.wakeLastError()
-    property int wakeReconnectBackoffMirror: app.wakeReconnectBackoffSeconds()
-    property string lastWakeTimeMirror: app.lastWakeTime()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
-    property string lastNotificationErrorMirror: app.lastNotificationError()
-    property int notificationDedupWindowDaysMirror: app.notificationDedupWindowDays()
-    property int notificationDedupMaxEntriesMirror: app.notificationDedupMaxEntries()
 
     function setScreen(nextScreen) {
         if (screen != nextScreen) {
@@ -69,114 +54,19 @@ Page {
 
     function reloadNotificationSettings() {
         notificationModeMirror = app.notificationMode()
-        privatePushVpsUrlMirror = app.privatePushVpsUrl()
-        privatePushDeviceIdMirror = app.privatePushDeviceId()
-        privatePushDeviceSecretMaskedMirror = app.privatePushDeviceSecretMasked()
-        privatePushSimplePushEndpointMirror = app.privatePushSimplePushEndpoint()
-        privatePushWakeWebSocketUrlMirror = app.privatePushWakeWebSocketUrl()
-        privatePushPairingStatusMirror = app.privatePushPairingStatus()
-        privatePushHeartbeatMirror = app.privatePushHeartbeatSeconds()
-        simplePushRegistrationStatusMirror = app.simplePushRegistrationStatus()
         wakeConnectionStateMirror = app.wakeConnectionState()
-        wakeLastAckMirror = app.wakeLastAck()
-        wakeLastErrorMirror = app.wakeLastError()
-        wakeReconnectBackoffMirror = app.wakeReconnectBackoffSeconds()
-        lastWakeTimeMirror = app.lastWakeTime()
         lastTelegramSyncTimeMirror = app.lastTelegramSyncTime()
-        lastNotificationErrorMirror = app.lastNotificationError()
-        notificationDedupWindowDaysMirror = app.notificationDedupWindowDays()
-        notificationDedupMaxEntriesMirror = app.notificationDedupMaxEntries()
     }
 
-    function invalidResult(value) {
-        return value.indexOf("Invalid") == 0
-    }
-
-    function parseSettingInteger(value, fallbackValue) {
-        var parsed = parseInt(value, 10)
-        if (isNaN(parsed)) {
-            return fallbackValue
+    function notificationModeLabel(mode) {
+        if (mode == "private_vps_push") {
+            return "Private VPS Push"
         }
-        return parsed
+        return "로컬 알림"
     }
 
     function selectNotificationMode(mode) {
         localStatus = app.setNotificationMode(mode)
-        reloadNotificationSettings()
-    }
-
-    function testLocalNotification() {
-        localStatus = app.sendTestLocalNotification()
-        reloadNotificationSettings()
-    }
-
-    function registerSimplePushEndpoint() {
-        var baseUrl = notificationVpsUrlField.text.replace(/\/+$/, "")
-        var deviceId = notificationDeviceIdField.text
-        var endpoint = baseUrl + "/simple-push/" + encodeURIComponent(deviceId)
-        localStatus = app.registerSimplePushEndpoint(endpoint)
-        reloadNotificationSettings()
-    }
-
-    function startWakeChannel() {
-        localStatus = app.startWakeChannel()
-        reloadNotificationSettings()
-    }
-
-    function stopWakeChannel() {
-        localStatus = app.stopWakeChannel()
-        reloadNotificationSettings()
-    }
-
-    function simulateTelegramWake() {
-        localStatus = app.simulateTelegramWake(notificationMockWakeField.text)
-        reloadNotificationSettings()
-    }
-
-    function pairPrivatePushMock() {
-        localStatus = app.pairPrivatePushWithMockResponse(notificationVpsUrlField.text,
-                notificationPairingCodeField.text,
-                notificationMockPairingResponseField.text)
-        reloadNotificationSettings()
-    }
-
-    function clearPrivatePushPairing() {
-        localStatus = app.clearPrivatePushPairing()
-        reloadNotificationSettings()
-        notificationPairingCodeField.text = ""
-    }
-
-    function saveNotificationSettings() {
-        var result = app.setPrivatePushVpsUrl(notificationVpsUrlField.text)
-        if (invalidResult(result)) {
-            localStatus = result
-            reloadNotificationSettings()
-            return
-        }
-
-        result = app.setPrivatePushDeviceId(notificationDeviceIdField.text)
-        if (invalidResult(result)) {
-            localStatus = result
-            reloadNotificationSettings()
-            return
-        }
-
-        result = app.setPrivatePushHeartbeatSeconds(parseSettingInteger(notificationHeartbeatField.text, privatePushHeartbeatMirror))
-        if (invalidResult(result)) {
-            localStatus = result
-            reloadNotificationSettings()
-            return
-        }
-
-        result = app.setNotificationDedupWindowDays(parseSettingInteger(notificationDedupDaysField.text, notificationDedupWindowDaysMirror))
-        if (invalidResult(result)) {
-            localStatus = result
-            reloadNotificationSettings()
-            return
-        }
-
-        result = app.setNotificationDedupMaxEntries(parseSettingInteger(notificationDedupMaxField.text, notificationDedupMaxEntriesMirror))
-        localStatus = result
         reloadNotificationSettings()
     }
 
@@ -274,15 +164,6 @@ Page {
         app.requestSmsCodeAsync("+" + selectedCountryCode + digits)
     }
 
-    function runTgbbCallerTest() {
-        localStatus = app.runTgbbCaller()
-    }
-
-    function runBackendVersionDiagnostic() {
-        localStatus = app.runBackendVersionDiagnostic()
-        reloadNotificationSettings()
-    }
-
     function handlePhoneCodeResult(result) {
         authBusy = false
         if (result.indexOf("ALREADY_AUTHORIZED") >= 0) {
@@ -360,21 +241,6 @@ Page {
     function scrollMessagesToBottom() {
         if (inChat) {
             messageList.scrollToPosition(ScrollPosition.End, ScrollAnimation.None)
-        }
-    }
-
-    function wrapMessageSelection(prefix, suffix) {
-        if (!inChat) {
-            return
-        }
-        var start = messageField.editor.selectionStart
-        var selected = messageField.editor.selectedText
-        if (selected && selected.length > 0) {
-            messageField.editor.insertPlainText(prefix + selected + suffix)
-            messageField.editor.setSelection(start + prefix.length, start + prefix.length + selected.length)
-        } else {
-            messageField.editor.insertPlainText(prefix + suffix)
-            messageField.editor.setSelection(start + prefix.length, start + prefix.length)
         }
     }
 
@@ -670,38 +536,59 @@ Page {
             }
 
             Container {
-                topMargin: 14
+                topMargin: 18
                 layout: StackLayout {
-                    orientation: LayoutOrientation.LeftToRight
                 }
 
                 Button {
-                    text: "Chats"
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
+                    text: "연락처"
+                    horizontalAlignment: HorizontalAlignment.Fill
                     onClicked: {
                         setScreen("main")
+                        activeTab = 0
                     }
                 }
 
                 Button {
-                    text: "Saved"
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
+                    text: "전화"
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        setScreen("main")
+                        activeTab = 1
                     }
+                }
+
+                Button {
+                    text: "저장한 메시지"
+                    horizontalAlignment: HorizontalAlignment.Fill
                     onClicked: {
                         setScreen("saved")
                     }
                 }
 
                 Button {
-                    text: "Settings"
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
+                    text: "설정"
+                    horizontalAlignment: HorizontalAlignment.Fill
                     onClicked: {
                         setScreen("settings")
+                    }
+                }
+
+                Button {
+                    text: "친구 초대"
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        showMenu = false
+                        localStatus = "친구 초대 기능은 준비 중입니다."
+                    }
+                }
+
+                Button {
+                    text: "도움말"
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        showMenu = false
+                        localStatus = "도움말은 아직 준비 중입니다."
                     }
                 }
             }
@@ -789,14 +676,6 @@ Page {
                     }
                 }
 
-                Button {
-                    text: "tgbb_caller 테스트"
-                    topMargin: 18
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        runTgbbCallerTest()
-                    }
-                }
             }
         }
 
@@ -1703,14 +1582,6 @@ Page {
                     }
                 }
 
-                Button {
-                    text: "tgbb_caller 테스트"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: {
-                        runTgbbCallerTest()
-                    }
-                }
-
                 ListView {
                     id: chatList
                     property string focusedChatId: page.focusedChatId
@@ -1921,6 +1792,25 @@ Page {
                             }
                         }
                     ]
+                }
+
+                Container {
+                    background: Color.create("#071014")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    topPadding: 6
+                    rightPadding: 22
+                    bottomPadding: 18
+
+                    ImageButton {
+                        preferredWidth: 68
+                        preferredHeight: 68
+                        horizontalAlignment: HorizontalAlignment.Right
+                        defaultImageSource: "asset:///icons/edit.png"
+                        pressedImageSource: "asset:///icons/edit.png"
+                        onClicked: {
+                            setScreen("newchat")
+                        }
+                    }
                 }
             }
 
@@ -2230,48 +2120,24 @@ Page {
                 }
 
                 Container {
-                    visible: messageField.focused
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    bottomMargin: 6
-                    layout: StackLayout {
-                        orientation: LayoutOrientation.LeftToRight
-                    }
-
-                    Button {
-                        text: "B"
-                        preferredWidth: 62
-                        onClicked: {
-                            page.wrapMessageSelection("**", "**")
-                        }
-                    }
-
-                    Button {
-                        text: "I"
-                        preferredWidth: 62
-                        onClicked: {
-                            page.wrapMessageSelection("_", "_")
-                        }
-                    }
-
-                    Button {
-                        text: "Code"
-                        layoutProperties: StackLayoutProperties {
-                            spaceQuota: 1
-                        }
-                        onClicked: {
-                            page.wrapMessageSelection("`", "`")
-                        }
-                    }
-                }
-
-                Container {
                     layout: StackLayout {
                         orientation: LayoutOrientation.LeftToRight
                     }
 
                     ImageButton {
-                        preferredWidth: 52
-                        preferredHeight: 52
+                        preferredWidth: 50
+                        preferredHeight: 50
+                        defaultImageSource: "asset:///icons/emoji.png"
+                        pressedImageSource: "asset:///icons/emoji.png"
+                        verticalAlignment: VerticalAlignment.Center
+                        onClicked: {
+                            localStatus = "이모지 선택은 준비 중입니다."
+                        }
+                    }
+
+                    ImageButton {
+                        preferredWidth: 50
+                        preferredHeight: 50
                         defaultImageSource: "asset:///icons/attach.png"
                         pressedImageSource: "asset:///icons/attach.png"
                         verticalAlignment: VerticalAlignment.Center
@@ -2315,6 +2181,17 @@ Page {
                             onSubmitted: {
                                 page.sendCurrentMessage()
                             }
+                        }
+                    }
+
+                    ImageButton {
+                        preferredWidth: 54
+                        preferredHeight: 54
+                        defaultImageSource: "asset:///icons/send.png"
+                        pressedImageSource: "asset:///icons/send.png"
+                        verticalAlignment: VerticalAlignment.Center
+                        onClicked: {
+                            page.sendCurrentMessage()
                         }
                     }
                 }
@@ -2437,35 +2314,92 @@ Page {
                         }
 
                         Label {
-                            text: "Settings"
+                            text: "설정"
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Large
                             textStyle.fontWeight: FontWeight.Bold
                         }
 
+                        Label {
+                            text: "계정"
+                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.fontSize: FontSize.Small
+                            topMargin: 18
+                        }
+
+                        Container {
+                            background: Color.create("#101d24")
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 14
+                            rightPadding: 14
+                            topPadding: 12
+                            bottomPadding: 12
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+
+                            Container {
+                                preferredWidth: 58
+                                preferredHeight: 58
+                                background: Color.create("#35a7df")
+                                verticalAlignment: VerticalAlignment.Center
+
+                                Label {
+                                    text: "T"
+                                    horizontalAlignment: HorizontalAlignment.Center
+                                    verticalAlignment: VerticalAlignment.Center
+                                    textStyle.color: Color.White
+                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.fontSize: FontSize.Medium
+                                }
+                            }
+
+                            Container {
+                                leftMargin: 14
+                                verticalAlignment: VerticalAlignment.Center
+                                layoutProperties: StackLayoutProperties {
+                                    spaceQuota: 1
+                                }
+
+                                Label {
+                                    text: "Telegram X BB10"
+                                    textStyle.color: Color.White
+                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.fontSize: FontSize.Small
+                                }
+
+                                Label {
+                                    text: app.statusText
+                                    textStyle.color: Color.create("#7fb6c6")
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: false
+                                }
+                            }
+                        }
+
                         Button {
-                            text: "Edit Profile"
+                            text: "프로필 편집"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
-                                setScreen("profile")
+                                localStatus = "프로필 편집은 준비 중입니다."
                             }
                         }
 
                         Label {
-                            text: "Notifications"
+                            text: "알림"
                             textStyle.color: Color.create("#7d8b96")
                             textStyle.fontSize: FontSize.Small
                             topMargin: 18
                         }
 
                         Label {
-                            text: "Mode: " + notificationModeMirror
+                            text: "현재 알림: " + notificationModeLabel(notificationModeMirror)
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Small
                         }
 
                         Button {
-                            text: (notificationModeMirror == "private_vps_push" ? "[x] " : "[ ] ") + "Private VPS Push"
+                            text: (notificationModeMirror == "private_vps_push" ? "✓ " : "") + "Private VPS Push"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 selectNotificationMode("private_vps_push")
@@ -2473,7 +2407,7 @@ Page {
                         }
 
                         Button {
-                            text: (notificationModeMirror == "tbbx_local" ? "[x] " : "[ ] ") + "TBBX Local Notifications"
+                            text: (notificationModeMirror == "tbbx_local" ? "✓ " : "") + "로컬 알림"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 selectNotificationMode("tbbx_local")
@@ -2481,312 +2415,56 @@ Page {
                         }
 
                         Label {
-                            text: "VPS URL"
-                            textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        TextField {
-                            id: notificationVpsUrlField
-                            text: privatePushVpsUrlMirror
-                            hintText: "https://push.example.com/tgxbb10"
-                            textFormat: TextFormat.Plain
-                            clearButtonVisible: true
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        Label {
-                            text: "Device ID"
-                            textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        TextField {
-                            id: notificationDeviceIdField
-                            text: privatePushDeviceIdMirror
-                            hintText: "unpaired"
-                            textFormat: TextFormat.Plain
-                            clearButtonVisible: true
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        Label {
-                            text: "Pairing: " + privatePushPairingStatusMirror
+                            visible: notificationModeMirror == "private_vps_push"
+                            text: "깨우기 채널: " + wakeConnectionStateMirror
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Small
                             multiline: true
                         }
 
                         Label {
-                            text: "Device secret: " + privatePushDeviceSecretMaskedMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        Label {
-                            text: "Simple Push endpoint: " + (privatePushSimplePushEndpointMirror.length > 0 ? privatePushSimplePushEndpointMirror : "not paired")
-                            textStyle.color: Color.White
+                            visible: notificationModeMirror == "private_vps_push" && lastTelegramSyncTimeMirror.length > 0
+                            text: "마지막 동기화: " + lastTelegramSyncTimeMirror
+                            textStyle.color: Color.create("#8aa2aa")
                             textStyle.fontSize: FontSize.Small
                             multiline: true
                         }
 
                         Label {
-                            text: "Wake channel URL: " + (privatePushWakeWebSocketUrlMirror.length > 0 ? privatePushWakeWebSocketUrlMirror : "not paired")
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                            multiline: true
-                        }
-
-                        Label {
-                            text: "Pairing code"
+                            text: "채팅"
                             textStyle.color: Color.create("#7d8b96")
                             textStyle.fontSize: FontSize.Small
-                        }
-
-                        TextField {
-                            id: notificationPairingCodeField
-                            hintText: "one-time pairing code"
-                            textFormat: TextFormat.Plain
-                            clearButtonVisible: true
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        Label {
-                            text: "Mock pairing response"
-                            textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        TextArea {
-                            id: notificationMockPairingResponseField
-                            hintText: "Paste local mock JSON from the VPS handoff"
-                            textFormat: TextFormat.Plain
-                            preferredHeight: 124
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            autoSize {
-                                maxLineCount: 5
-                            }
-                        }
-
-                        Button {
-                            text: "Pair/Re-pair with mock response"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                pairPrivatePushMock()
-                            }
-                        }
-
-                        Button {
-                            text: "Clear Private VPS pairing"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                clearPrivatePushPairing()
-                            }
-                        }
-
-                        Label {
-                            text: "Heartbeat interval"
-                            textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        TextField {
-                            id: notificationHeartbeatField
-                            text: privatePushHeartbeatMirror.toString()
-                            hintText: "300"
-                            textFormat: TextFormat.Plain
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        Label {
-                            text: "Dedup retention"
-                            textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        TextField {
-                            id: notificationDedupDaysField
-                            text: notificationDedupWindowDaysMirror.toString()
-                            hintText: "14"
-                            textFormat: TextFormat.Plain
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        TextField {
-                            id: notificationDedupMaxField
-                            text: notificationDedupMaxEntriesMirror.toString()
-                            hintText: "2000"
-                            textFormat: TextFormat.Plain
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        Button {
-                            text: "Save Notification Settings"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                saveNotificationSettings()
-                            }
-                        }
-
-                        Button {
-                            text: "Reload Saved Settings"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                reloadNotificationSettings()
-                                localStatus = "notification settings reloaded"
-                            }
-                        }
-
-                        Button {
-                            text: "Test local BB10 notification"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                testLocalNotification()
-                            }
-                        }
-
-                        Button {
-                            text: "Send Simple Push registration command"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                registerSimplePushEndpoint()
-                            }
-                        }
-
-                        Button {
-                            text: "Start VPS wake channel"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                startWakeChannel()
-                            }
-                        }
-
-                        Button {
-                            text: "Stop VPS wake channel"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                stopWakeChannel()
-                            }
-                        }
-
-                        Label {
-                            text: "Mock wake payload"
-                            textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        TextArea {
-                            id: notificationMockWakeField
-                            hintText: "{\"type\":\"telegram_wake\",\"id\":\"local-test\"}"
-                            textFormat: TextFormat.Plain
-                            preferredHeight: 92
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            autoSize {
-                                maxLineCount: 4
-                            }
-                        }
-
-                        Button {
-                            text: "Test VPS wake"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                simulateTelegramWake()
-                            }
-                        }
-
-                        Button {
-                            text: "Backend TDLib version diagnostic"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                runBackendVersionDiagnostic()
-                            }
-                        }
-
-                        Label {
-                            text: "Simple Push registration: " + simplePushRegistrationStatusMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        Label {
-                            text: "wake channel state: " + wakeConnectionStateMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        Label {
-                            text: "wake reconnect backoff: " + wakeReconnectBackoffMirror + "s"
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        Label {
-                            text: "wake last ack: " + wakeLastAckMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                            multiline: true
-                        }
-
-                        Label {
-                            text: "wake last error: " + wakeLastErrorMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                            multiline: true
-                        }
-
-                        Label {
-                            text: "last wake time: " + lastWakeTimeMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        Label {
-                            text: "last sync time (Telegram): " + lastTelegramSyncTimeMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        Label {
-                            text: "last notification error: " + lastNotificationErrorMirror
-                            textStyle.color: Color.White
-                            textStyle.fontSize: FontSize.Small
-                        }
-
-                        Button {
-                            text: "Privacy and Security"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        Button {
-                            text: "Data and Storage"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                        }
-
-                        Button {
-                            text: "Chat List Style"
-                            horizontalAlignment: HorizontalAlignment.Fill
+                            topMargin: 18
                         }
 
                         CheckBox {
-                            text: "Compact chat rows"
+                            text: "간결한 대화 목록"
                             checked: true
                         }
 
                         CheckBox {
-                            text: "Send by Enter"
+                            text: "Enter로 보내기"
                             checked: true
                         }
 
                         Button {
-                            text: "Log Out"
+                            text: "개인정보 및 보안"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
-                                logoutSession()
+                                localStatus = "개인정보 및 보안 설정은 준비 중입니다."
                             }
                         }
 
                         Button {
-                            text: "Reset Login Data"
+                            text: "데이터 및 저장공간"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                localStatus = "데이터 및 저장공간 설정은 준비 중입니다."
+                            }
+                        }
+
+                        Button {
+                            text: "로그아웃"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 logoutSession()
