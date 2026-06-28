@@ -52,6 +52,7 @@ public:
     virtual ~ApplicationUI();
     Q_INVOKABLE QString runTgbbCaller() const;
     Q_INVOKABLE QString runTdlibSmokeTest() const;
+    Q_INVOKABLE QString runBackendVersionDiagnostic();
     Q_INVOKABLE QString requestSmsCode(const QString &phoneNumber) const;
     Q_INVOKABLE QString requestSmsCodeWithApi(const QString &phoneNumber, const QString &apiId, const QString &apiHash) const;
     Q_INVOKABLE void requestSmsCodeAsync(const QString &phoneNumber);
@@ -120,6 +121,7 @@ private slots:
     void onResendAuthCodeThreadFinished();
 private:
     void startBackend();
+    void requestBackendVersionFromActiveProcess();
     void requestChatsFromBackend();
     void requestHistoryFromBackend(const QString &chatId, bool clear);
     void handleBackendText(const QString &text);
@@ -147,6 +149,7 @@ private:
     bool m_authorized;
     bool m_authStateKnown;
     bool m_backendReady;
+    bool m_backendVersionDiagnosticPending;
     bool m_chatsRequested;
     bool m_loadingChats;
     bool m_historyRequested;

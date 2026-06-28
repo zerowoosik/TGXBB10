@@ -1316,6 +1316,44 @@ int appendChatRowsFromText(ArrayDataModel *model, const QString &text)
     }
     return count;
 }
+
+QString backendVersionDiagnosticSummary(const QString &text)
+{
+    if (text.contains(QString::fromLatin1("ERR unknown_command"))) {
+        return QString::fromLatin1("LIMITATION_BACKEND_VERSION_COMMAND_UNSUPPORTED");
+    }
+
+    const QStringList prefixes = QStringList()
+            << QString::fromLatin1("tdlib_version=")
+            << QString::fromLatin1("TDLIB_VERSION ")
+            << QString::fromLatin1("td_json_client_execute getOption(version):");
+    for (int i = 0; i < prefixes.count(); ++i) {
+        const QString prefix = prefixes.at(i);
+        const int start = text.indexOf(prefix);
+        if (start >= 0) {
+            const int valueStart = start + prefix.length();
+            int valueEnd = text.indexOf(QLatin1Char('\n'), valueStart);
+            if (valueEnd < 0) {
+                valueEnd = text.length();
+            }
+            const QString value = text.mid(valueStart, valueEnd - valueStart).trimmed();
+            if (!value.isEmpty()) {
+                return QString("TDLIB_VERSION_OBSERVED %1").arg(value);
+            }
+        }
+    }
+
+    if (text.contains(QString::fromLatin1("\"library_versions\""))) {
+        return QString::fromLatin1("BACKEND_LIBRARY_VERSIONS_FIELD_OBSERVED_NO_TDLIB_VERSION_OPTION");
+    }
+
+    if (text.contains(QString::fromLatin1("BACKEND_READY"))
+            || text.contains(QString::fromLatin1("\"backend_ready\""))) {
+        return QString::fromLatin1("BACKEND_READY_NO_VERSION_OUTPUT");
+    }
+
+    return QString::fromLatin1("NO_BACKEND_VERSION_OUTPUT");
+}
 }
 
 ApplicationUI::ApplicationUI() :
@@ -1331,6 +1369,7 @@ ApplicationUI::ApplicationUI() :
         m_authorized(false),
         m_authStateKnown(false),
         m_backendReady(false),
+        m_backendVersionDiagnosticPending(false),
         m_chatsRequested(false),
         m_loadingChats(false),
         m_historyRequested(false),
@@ -1971,6 +2010,24 @@ void ApplicationUI::onBackendStarted()
     m_backend->write("params\n");
     m_backend->write("state\n");
     m_backend->waitForBytesWritten(100);
+    if (m_backendVersionDiagnosticPending) {
+        requestBackendVersionFromActiveProcess();
+    }
+}
+
+void ApplicationUI::requestBackendVersionFromActiveProcess()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        appendLog(QString::fromLatin1("backend version diagnostic: no active td_backend process"));
+        return;
+    }
+
+    m_backend->write("version\n");
+    if (!m_backend->waitForBytesWritten(100)) {
+        appendLog(QString("backend version diagnostic write warning: %1").arg(m_backend->errorString()));
+    } else {
+        appendLog(QString::fromLatin1("backend version diagnostic command sent: version"));
+    }
 }
 
 void ApplicationUI::requestChatsFromBackend()
@@ -2074,6 +2131,16 @@ void ApplicationUI::onBackendPoll()
 
 void ApplicationUI::handleBackendText(const QString &text)
 {
+    if (m_backendVersionDiagnosticPending) {
+        const QString summary = backendVersionDiagnosticSummary(text);
+        if (summary != QString::fromLatin1("NO_BACKEND_VERSION_OUTPUT")) {
+            appendLog(QString("backend version diagnostic result: %1").arg(summary));
+            if (summary != QString::fromLatin1("BACKEND_READY_NO_VERSION_OUTPUT")) {
+                m_backendVersionDiagnosticPending = false;
+            }
+        }
+    }
+
     if (text.contains(QString::fromLatin1("BACKEND_READY"))) {
         m_backendReady = true;
     }
@@ -2293,6 +2360,35 @@ void ApplicationUI::onBackendError(QProcess::ProcessError error)
     setStatusText(message);
 }
 
+QString ApplicationUI::runBackendVersionDiagnostic()
+{
+    ensureLogDir();
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(QString::fromLatin1("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+
+    QStringList packageReport;
+    if (!packageFilesReady(&packageReport)) {
+        appendLog(QString("backend version diagnostic requested at %1").arg(stamp));
+        appendLog(packageReport.join(QString::fromLatin1("\n")));
+        appendLog(QString::fromLatin1("backend version diagnostic result: FAIL_PACKAGE_INCOMPLETE"));
+        return readTextFile(QString::fromLatin1(kLogPath));
+    }
+
+    m_backendVersionDiagnosticPending = true;
+    if (m_backend && m_backend->state() != QProcess::NotRunning) {
+        appendLog(QString("backend version diagnostic requested at %1").arg(stamp));
+        appendLog(packageReport.join(QString::fromLatin1("\n")));
+        requestBackendVersionFromActiveProcess();
+        appendLog(QString::fromLatin1("backend version diagnostic path: active td_backend process"));
+        return readTextFile(QString::fromLatin1(kLogPath));
+    }
+
+    startBackend();
+    appendLog(QString("backend version diagnostic requested at %1").arg(stamp));
+    appendLog(packageReport.join(QString::fromLatin1("\n")));
+    appendLog(QString::fromLatin1("backend version diagnostic path: starting app td_backend process"));
+    return readTextFile(QString::fromLatin1(kLogPath));
+}
+
 QString ApplicationUI::runTgbbCaller() const
 {
     resetTgbbCallerLogs();
@@ -2355,11 +2451,15 @@ QString ApplicationUI::runTgbbCaller() const
     }
 
     const QString output = QString::fromLocal8Bit(caller.readAll());
+    QString callerError = caller.errorString();
+    if (caller.exitStatus() == QProcess::NormalExit && caller.exitCode() == 0) {
+        callerError = QString::fromLatin1("none");
+    }
     appendTgbbCallerLog(QString("tgbb_caller state=%1 exitCode=%2 exitStatus=%3 error=%4")
             .arg(processStateName(caller.state()))
             .arg(caller.exitCode())
             .arg(exitStatusName(caller.exitStatus()))
-            .arg(caller.errorString()));
+            .arg(callerError));
     appendTgbbCallerLog(QString::fromLatin1("TGBB_CALLER_OUTPUT_BEGIN"));
     appendTgbbCallerLog(output.isEmpty() ? QString::fromLatin1("(empty)") : output);
     appendTgbbCallerLog(QString::fromLatin1("TGBB_CALLER_OUTPUT_END"));
@@ -2448,8 +2548,11 @@ QString ApplicationUI::runTdlibSmokeTest() const
     backend.write("state\n");
     backend.write("params\n");
     backend.write("state\n");
+    backend.write("version\n");
     if (!backend.waitForBytesWritten(3000)) {
         appendLog(QString("td_backend write warning: %1").arg(backend.errorString()));
+    } else {
+        appendLog(QString::fromLatin1("backend version diagnostic command sent: version"));
     }
 
     QByteArray output;
@@ -2541,6 +2644,7 @@ QString ApplicationUI::runTdlibSmokeTest() const
     appendLog("BACKEND_EVENTS_END");
 
     const QString combined = backendText + QString::fromLatin1("\n") + eventsText;
+    appendLog(QString("backend version diagnostic result: %1").arg(backendVersionDiagnosticSummary(combined)));
     QString result = QString::fromLatin1("FAIL_BACKEND_NO_READY");
     if (combined.contains(QString::fromLatin1("BACKEND_READY"))
             || combined.contains(QString::fromLatin1("\"backend_ready\""))) {

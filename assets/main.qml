@@ -228,6 +228,11 @@ Page {
         localStatus = app.runTgbbCaller()
     }
 
+    function runBackendVersionDiagnostic() {
+        localStatus = app.runBackendVersionDiagnostic()
+        reloadNotificationSettings()
+    }
+
     function handlePhoneCodeResult(result) {
         authBusy = false
         if (result.indexOf("ALREADY_AUTHORIZED") >= 0) {
@@ -2519,6 +2524,14 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
                                 testLocalNotification()
+                            }
+                        }
+
+                        Button {
+                            text: "Backend TDLib version diagnostic"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                runBackendVersionDiagnostic()
                             }
                         }
 
