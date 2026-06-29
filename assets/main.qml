@@ -1546,15 +1546,19 @@ Page {
                     }
 
                     Container {
+                        id: chatsTab
+                        property bool tabFocused: false
                         horizontalAlignment: HorizontalAlignment.Right
                         verticalAlignment: VerticalAlignment.Fill
                         preferredWidth: 150
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: Color.Transparent
+                        background: tabFocused ? Color.create("#007da8")
+                                : (activeTab == 2 ? Color.create("#243442") : Color.Transparent)
                         layout: DockLayout {
                         }
                         onFocusedChanged: {
+                            tabFocused = focused
                             if (focused) {
                                 focusedTopTab = 2
                                 page.clearChatFocus()
@@ -1583,6 +1587,7 @@ Page {
                             focusPolicy: FocusPolicy.KeyAndTouch
                             navigation.focusPolicy: NavigationFocusPolicy.Focusable
                             onFocusedChanged: {
+                                chatsTab.tabFocused = focused
                                 if (focused) {
                                     focusedTopTab = 2
                                     page.clearChatFocus()
@@ -1612,15 +1617,19 @@ Page {
                     }
 
                     Container {
+                        id: callsTab
+                        property bool tabFocused: false
                         horizontalAlignment: HorizontalAlignment.Left
                         verticalAlignment: VerticalAlignment.Fill
                         preferredWidth: 150
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: Color.Transparent
+                        background: tabFocused ? Color.create("#007da8")
+                                : (activeTab == 1 ? Color.create("#243442") : Color.Transparent)
                         layout: DockLayout {
                         }
                         onFocusedChanged: {
+                            tabFocused = focused
                             if (focused) {
                                 focusedTopTab = 1
                                 page.clearChatFocus()
@@ -1649,6 +1658,7 @@ Page {
                             focusPolicy: FocusPolicy.KeyAndTouch
                             navigation.focusPolicy: NavigationFocusPolicy.Focusable
                             onFocusedChanged: {
+                                callsTab.tabFocused = focused
                                 if (focused) {
                                     focusedTopTab = 1
                                     page.clearChatFocus()
@@ -2091,8 +2101,7 @@ Page {
                 Container {
                     horizontalAlignment: HorizontalAlignment.Fill
                     verticalAlignment: VerticalAlignment.Fill
-                    background: Color.create("#000000")
-                    opacity: 0.35
+                    background: Color.Transparent
                     onTouch: {
                         if (event.touchType == TouchType.Up) {
                             page.closeMainMenu(false)
@@ -2102,53 +2111,17 @@ Page {
 
                 Container {
                     id: mainMenuPanel
-                    background: Color.create("#111111")
+                    background: Color.create("#050505")
                     horizontalAlignment: HorizontalAlignment.Left
-                    verticalAlignment: VerticalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Top
                     preferredWidth: 360
+                    preferredHeight: 456
+                    topMargin: 70
                     leftPadding: 0
                     rightPadding: 0
-                    topPadding: 16
-                    bottomPadding: 16
-                    layout: StackLayout {
-                    }
-
-                    Container {
-                        leftPadding: 22
-                        rightPadding: 18
-                        bottomPadding: 16
-                        horizontalAlignment: HorizontalAlignment.Fill
-                        layout: StackLayout {
-                            orientation: LayoutOrientation.LeftToRight
-                        }
-
-                        ImageView {
-                            preferredWidth: 50
-                            preferredHeight: 50
-                            imageSource: "asset:///icons/user.png"
-                            verticalAlignment: VerticalAlignment.Center
-                        }
-
-                        Container {
-                            leftMargin: 14
-                            verticalAlignment: VerticalAlignment.Center
-                            layoutProperties: StackLayoutProperties {
-                                spaceQuota: 1
-                            }
-
-                            Label {
-                                text: "텔레그램 X BB10"
-                                textStyle.color: Color.White
-                                textStyle.fontWeight: FontWeight.Bold
-                                textStyle.fontSize: FontSize.Small
-                            }
-
-                            Label {
-                                text: "TDLib 세션"
-                                textStyle.color: Color.create("#9a9a9a")
-                                textStyle.fontSize: FontSize.XXSmall
-                            }
-                        }
+                    topPadding: 0
+                    bottomPadding: 0
+                    layout: DockLayout {
                     }
 
                     ListView {
@@ -2189,19 +2162,19 @@ Page {
                                     }
 
                                     Container {
-                                        background: rowFocused ? Color.create("#007da8") : Color.create("#111111")
-                                        leftPadding: 18
+                                        background: rowFocused ? Color.create("#007da8") : Color.create("#050505")
+                                        leftPadding: 22
                                         rightPadding: 18
-                                        topPadding: 8
-                                        bottomPadding: 8
+                                        topPadding: 10
+                                        bottomPadding: 10
                                         horizontalAlignment: HorizontalAlignment.Fill
                                         layout: StackLayout {
                                             orientation: LayoutOrientation.LeftToRight
                                         }
 
                                         ImageView {
-                                            preferredWidth: 40
-                                            preferredHeight: 40
+                                            preferredWidth: 44
+                                            preferredHeight: 44
                                             imageSource: ListItemData.icon
                                             verticalAlignment: VerticalAlignment.Center
                                         }
@@ -2211,8 +2184,8 @@ Page {
                                             leftMargin: 18
                                             verticalAlignment: VerticalAlignment.Center
                                             textStyle.color: Color.White
-                                            textStyle.fontWeight: FontWeight.Bold
-                                            textStyle.fontSize: FontSize.Small
+                                            textStyle.fontWeight: FontWeight.Normal
+                                            textStyle.fontSize: FontSize.Medium
                                             multiline: false
                                             layoutProperties: StackLayoutProperties {
                                                 spaceQuota: 1
