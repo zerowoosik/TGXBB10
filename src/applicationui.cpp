@@ -80,17 +80,6 @@ const int kDefaultDedupWindowDays = 14;
 const int kDefaultDedupMaxEntries = 2000;
 const int kWakeBackoffSeconds[] = { 5, 30, 120, 300 };
 
-void appendMenuItem(ArrayDataModel *model, const char *title, const char *subtitle,
-        const char *icon, const char *action)
-{
-    QVariantMap row;
-    row.insert(QString::fromLatin1("title"), QString::fromUtf8(title));
-    row.insert(QString::fromLatin1("subtitle"), QString::fromUtf8(subtitle));
-    row.insert(QString::fromLatin1("icon"), QString::fromLatin1(icon));
-    row.insert(QString::fromLatin1("action"), QString::fromLatin1(action));
-    model->append(row);
-}
-
 QString backendLibraryPath()
 {
     return QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:app/native/gcc9-runtime:app/native/lib:/usr/lib/qt4/lib");
@@ -1806,7 +1795,6 @@ ApplicationUI::ApplicationUI() :
         QObject(),
         m_chatModel(new ArrayDataModel(this)),
         m_messageModel(new ArrayDataModel(this)),
-        m_mainMenuModel(new ArrayDataModel(this)),
         m_backend(0),
         m_wakeNetwork(new QNetworkAccessManager(this)),
         m_wakePollReply(0),
@@ -1855,19 +1843,10 @@ ApplicationUI::ApplicationUI() :
     m_wakeReconnectTimer->setSingleShot(true);
     connect(m_wakeReconnectTimer, SIGNAL(timeout()), this, SLOT(onWakeReconnect()));
 
-    appendMenuItem(m_mainMenuModel, "연락처", "텔레그램 연락처", "asset:///icons/contacts.png", "contacts");
-    appendMenuItem(m_mainMenuModel, "전화", "통화 목록", "asset:///icons/calls.png", "calls");
-    appendMenuItem(m_mainMenuModel, "새 메시지", "새 대화 만들기", "asset:///icons/compose.png", "newchat");
-    appendMenuItem(m_mainMenuModel, "저장한 메시지", "나에게 보내기", "asset:///icons/bookmark.png", "saved");
-    appendMenuItem(m_mainMenuModel, "설정", "알림 및 계정", "asset:///icons/settings.png", "settings");
-    appendMenuItem(m_mainMenuModel, "친구 초대", "초대 링크 보내기", "asset:///icons/user.png", "invite");
-    appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
-
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
     qml->setContextProperty("app", this);
     qml->setContextProperty("chatModel", m_chatModel);
     qml->setContextProperty("messageModel", m_messageModel);
-    qml->setContextProperty("mainMenuModel", m_mainMenuModel);
 
     AbstractPane *root = qml->createRootObject<AbstractPane>();
     Application::instance()->setScene(root);
