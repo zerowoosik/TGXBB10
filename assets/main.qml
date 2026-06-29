@@ -18,7 +18,6 @@ Page {
     property int activeTab: 2
     property int chatFolder: 0
     property bool showMenu: false
-    property bool chatActionMenuOpen: false
     property string currentChatId: ""
     property string currentChatTitle: ""
     property string focusedChatId: ""
@@ -38,12 +37,62 @@ Page {
     property string wakeConnectionStateMirror: app.wakeConnectionState()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
 
+    actionBarVisibility: ChromeVisibility.Hidden
+    actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
+
+    actions: [
+        ActionItem {
+            title: page.nativeActionTitle(0)
+            imageSource: page.nativeActionIcon(0)
+            enabled: page.hasNativeActionSlot(0)
+            ActionBar.placement: ActionBarPlacement.Signature
+            onTriggered: {
+                page.activateNativeAction(0)
+            }
+        },
+        ActionItem {
+            title: page.nativeActionTitle(1)
+            imageSource: page.nativeActionIcon(1)
+            enabled: page.hasNativeActionSlot(1)
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: {
+                page.activateNativeAction(1)
+            }
+        },
+        ActionItem {
+            title: page.nativeActionTitle(2)
+            imageSource: page.nativeActionIcon(2)
+            enabled: page.hasNativeActionSlot(2)
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: {
+                page.activateNativeAction(2)
+            }
+        },
+        ActionItem {
+            title: page.nativeActionTitle(3)
+            imageSource: page.nativeActionIcon(3)
+            enabled: page.hasNativeActionSlot(3)
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: {
+                page.activateNativeAction(3)
+            }
+        },
+        ActionItem {
+            title: page.nativeActionTitle(4)
+            imageSource: page.nativeActionIcon(4)
+            enabled: page.hasNativeActionSlot(4)
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: {
+                page.activateNativeAction(4)
+            }
+        }
+    ]
+
     function setScreen(nextScreen) {
         if (screen != nextScreen) {
             previousScreen = screen
         }
         showMenu = false
-        chatActionMenuOpen = false
         screen = nextScreen
         if (screen == "main") {
             activeTab = 2
@@ -89,7 +138,6 @@ Page {
 
     function closeChat() {
         if (inChat) {
-            chatActionMenuOpen = false
             app.closeCurrentChat()
             currentChatId = ""
             currentChatTitle = ""
@@ -111,13 +159,10 @@ Page {
             localStatus = ""
         } else if (showMenu) {
             closeMenus(true)
-        } else if (chatActionMenuOpen) {
-            closeMenus(true)
         } else if (inChat) {
             closeChat()
         } else if (screen != "main") {
             showMenu = false
-            chatActionMenuOpen = false
             if (previousScreen == "chat" && currentChatId.length > 0) {
                 screen = "chat"
             } else {
@@ -255,7 +300,6 @@ Page {
         manualAuthorized = false
         authScreen = "welcome"
         showMenu = false
-        chatActionMenuOpen = false
         currentChatId = ""
         currentChatTitle = ""
         focusedChatId = ""
@@ -290,7 +334,6 @@ Page {
             currentChatId = row.chatId
             currentChatTitle = row.title
             showMenu = false
-            chatActionMenuOpen = false
             screen = "chat"
             localStatus = ""
             app.openChat(row.chatId, row.title)
@@ -299,13 +342,9 @@ Page {
 
     function closeMenus(restoreFocus) {
         var restoreToMain = showMenu
-        var restoreToChat = chatActionMenuOpen
         showMenu = false
-        chatActionMenuOpen = false
         if (restoreFocus && restoreToMain && screen == "main" && activeTab == 2) {
             chatList.requestFocus()
-        } else if (restoreFocus && restoreToChat && inChat) {
-            messageList.requestFocus()
         }
     }
 
@@ -313,7 +352,6 @@ Page {
         if (!authorized || inChat) {
             return
         }
-        chatActionMenuOpen = false
         showMenu = true
         mainMenuList.clearSelection()
         mainMenuList.select([ 0 ], true)
@@ -325,10 +363,15 @@ Page {
             return
         }
         showMenu = false
-        chatActionMenuOpen = true
-        chatActionMenuList.clearSelection()
-        chatActionMenuList.select([ 0 ], true)
-        chatActionMenuList.requestFocus()
+        openActionMenu()
+    }
+
+    function openComposeMenu() {
+        if (!authorized || screen != "main" || activeTab != 2) {
+            return
+        }
+        showMenu = false
+        openActionMenu()
     }
 
     function activateMainMenu(row) {
@@ -360,17 +403,87 @@ Page {
             return
         }
         closeMenus(false)
-        if (row.action == "search") {
+        activateChatActionByName(row.action)
+    }
+
+    function activateChatActionByName(action) {
+        if (action == "search") {
             setScreen("search")
-        } else if (row.action == "mute") {
+        } else if (action == "mute") {
             localStatus = app.runCurrentChatAction("mute")
-        } else if (row.action == "report") {
+        } else if (action == "report") {
             localStatus = "신고 기능은 준비 중입니다."
-        } else if (row.action == "leave") {
+        } else if (action == "leave") {
             localStatus = app.runCurrentChatAction("leave")
             closeChat()
-        } else if (row.action == "pinned") {
+        } else if (action == "pinned") {
             localStatus = "고정된 메시지는 준비 중입니다."
+        }
+    }
+
+    function hasNativeActionSlot(slot) {
+        return authorized && !showMenu
+                && ((screen == "main" && activeTab == 2) || inChat)
+                && slot >= 0 && slot < 5
+    }
+
+    function nativeActionTitle(slot) {
+        if (inChat) {
+            var chatTitles = [ "검색", "알림 끄기", "고정된 메시지", "신고", "그룹 나가기" ]
+            return chatTitles[slot]
+        }
+        if (screen == "main" && activeTab == 2) {
+            var composeTitles = [ "새 대화", "새 그룹", "새 비밀 대화", "새 채널", "연락처" ]
+            return composeTitles[slot]
+        }
+        return ""
+    }
+
+    function nativeActionIcon(slot) {
+        if (inChat) {
+            var chatIcons = [
+                "asset:///icons/search.png",
+                "asset:///icons/mute.png",
+                "asset:///icons/bookmark.png",
+                "asset:///icons/info.png",
+                "asset:///icons/close.png"
+            ]
+            return chatIcons[slot]
+        }
+        if (screen == "main" && activeTab == 2) {
+            var composeIcons = [
+                "asset:///icons/compose.png",
+                "asset:///icons/user.png",
+                "asset:///icons/lock.png",
+                "asset:///icons/add.png",
+                "asset:///icons/contacts.png"
+            ]
+            return composeIcons[slot]
+        }
+        return "asset:///icons/info.png"
+    }
+
+    function activateNativeAction(slot) {
+        if (!hasNativeActionSlot(slot)) {
+            return
+        }
+        closeMenus(false)
+        if (inChat) {
+            var chatActions = [ "search", "mute", "pinned", "report", "leave" ]
+            activateChatActionByName(chatActions[slot])
+            return
+        }
+
+        if (slot == 0) {
+            setScreen("newchat")
+        } else if (slot == 1) {
+            localStatus = "새 그룹 기능은 준비 중입니다."
+        } else if (slot == 2) {
+            localStatus = "새 비밀 대화 기능은 준비 중입니다."
+        } else if (slot == 3) {
+            localStatus = "새 채널 기능은 준비 중입니다."
+        } else if (slot == 4) {
+            activeTab = 0
         }
     }
 
@@ -1360,6 +1473,7 @@ Page {
 
             Container {
                 id: mainContent
+                enabled: !showMenu
                 horizontalAlignment: HorizontalAlignment.Fill
                 verticalAlignment: VerticalAlignment.Fill
                 layout: StackLayout {
@@ -1370,10 +1484,10 @@ Page {
                 background: Color.create("#1c2a37")
                 leftPadding: 18
                 rightPadding: 18
-                topPadding: 10
+                topPadding: 0
                 bottomPadding: 0
                 horizontalAlignment: HorizontalAlignment.Fill
-                preferredHeight: 102
+                preferredHeight: 78
                 layout: DockLayout {
                 }
 
@@ -1404,7 +1518,7 @@ Page {
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
                         background: Color.Transparent
-                        layout: StackLayout {
+                        layout: DockLayout {
                         }
                         onFocusedChanged: {
                             if (focused) {
@@ -1421,7 +1535,7 @@ Page {
                         Label {
                             text: "대화"
                             horizontalAlignment: HorizontalAlignment.Center
-                            topMargin: 24
+                            verticalAlignment: VerticalAlignment.Center
                             textStyle.color: (activeTab == 2 || focusedTopTab == 2) ? Color.White : Color.create("#a8b2bb")
                             textStyle.fontWeight: FontWeight.Bold
                             textStyle.fontSize: FontSize.Medium
@@ -1446,7 +1560,7 @@ Page {
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
                         background: Color.Transparent
-                        layout: StackLayout {
+                        layout: DockLayout {
                         }
                         onFocusedChanged: {
                             if (focused) {
@@ -1463,7 +1577,7 @@ Page {
                         Label {
                             text: "전화"
                             horizontalAlignment: HorizontalAlignment.Center
-                            topMargin: 24
+                            verticalAlignment: VerticalAlignment.Center
                             textStyle.color: (activeTab == 1 || focusedTopTab == 1) ? Color.White : Color.create("#a8b2bb")
                             textStyle.fontWeight: FontWeight.Bold
                             textStyle.fontSize: FontSize.Medium
@@ -1567,7 +1681,7 @@ Page {
                         page.focusChatInList(indexPath, chatList, dataModel)
                     }
                     dataModel: chatModel
-                    focusPolicy: FocusPolicy.KeyAndTouch
+                    focusPolicy: showMenu ? FocusPolicy.None : FocusPolicy.KeyAndTouch
                     horizontalAlignment: HorizontalAlignment.Fill
                     verticalAlignment: VerticalAlignment.Fill
                     layoutProperties: StackLayoutProperties {
@@ -1864,7 +1978,7 @@ Page {
                     defaultImageSource: "asset:///icons/compose.png"
                     pressedImageSource: "asset:///icons/compose.png"
                     onClicked: {
-                        setScreen("newchat")
+                        openComposeMenu()
                     }
                 }
             }
@@ -2338,106 +2452,6 @@ Page {
 
             }
 
-            Container {
-                id: chatActionMenuPanel
-                visible: chatActionMenuOpen
-                background: Color.create("#1c2a37")
-                horizontalAlignment: HorizontalAlignment.Right
-                verticalAlignment: VerticalAlignment.Top
-                preferredWidth: 326
-                preferredHeight: 430
-                topPadding: 8
-                bottomPadding: 8
-                layout: StackLayout {
-                }
-
-                onVisibleChanged: {
-                    if (visible) {
-                        chatActionMenuList.clearSelection()
-                        chatActionMenuList.select([ 0 ], true)
-                        chatActionMenuList.requestFocus()
-                    }
-                }
-
-                ListView {
-                    id: chatActionMenuList
-                    dataModel: chatActionMenuModel
-                    focusPolicy: FocusPolicy.KeyAndTouch
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    verticalAlignment: VerticalAlignment.Fill
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
-
-                    onTriggered: {
-                        page.activateChatAction(dataModel.data(indexPath))
-                    }
-
-                    listItemComponents: [
-                        ListItemComponent {
-                            type: ""
-
-                            CustomListItem {
-                                id: chatActionItem
-                                dividerVisible: false
-                                highlightAppearance: HighlightAppearance.None
-                                preferredHeight: 82
-                                focusPolicy: FocusPolicy.KeyAndTouch
-                                navigation.focusPolicy: NavigationFocusPolicy.Focusable
-
-                                property bool rowFocused: chatActionItem.focused
-                                        || chatActionItem.ListItem.active
-                                        || chatActionItem.ListItem.selected
-
-                                onFocusedChanged: {
-                                    if (focused) {
-                                        chatActionItem.ListItem.view.clearSelection()
-                                        chatActionItem.ListItem.view.select(chatActionItem.ListItem.indexPath, true)
-                                    }
-                                }
-
-                                Container {
-                                    background: rowFocused ? Color.create("#263847") : Color.create("#1c2a37")
-                                    leftPadding: 0
-                                    rightPadding: 18
-                                    topPadding: 12
-                                    bottomPadding: 12
-                                    horizontalAlignment: HorizontalAlignment.Fill
-                                    layout: StackLayout {
-                                        orientation: LayoutOrientation.LeftToRight
-                                    }
-
-                                    Container {
-                                        preferredWidth: rowFocused ? 7 : 0
-                                        background: rowFocused ? Color.create("#6ec6e6") : Color.Transparent
-                                        verticalAlignment: VerticalAlignment.Fill
-                                    }
-
-                                    ImageView {
-                                        preferredWidth: 40
-                                        preferredHeight: 40
-                                        leftMargin: 16
-                                        imageSource: ListItemData.icon
-                                        verticalAlignment: VerticalAlignment.Center
-                                    }
-
-                                    Label {
-                                        text: ListItemData.title
-                                        leftMargin: 18
-                                        verticalAlignment: VerticalAlignment.Center
-                                        textStyle.color: Color.White
-                                        textStyle.fontSize: FontSize.Small
-                                        multiline: false
-                                        layoutProperties: StackLayoutProperties {
-                                            spaceQuota: 1
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    ]
-                }
-            }
         }
 
         Container {

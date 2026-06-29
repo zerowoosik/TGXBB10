@@ -1807,7 +1807,6 @@ ApplicationUI::ApplicationUI() :
         m_chatModel(new ArrayDataModel(this)),
         m_messageModel(new ArrayDataModel(this)),
         m_mainMenuModel(new ArrayDataModel(this)),
-        m_chatActionMenuModel(new ArrayDataModel(this)),
         m_backend(0),
         m_wakeNetwork(new QNetworkAccessManager(this)),
         m_wakePollReply(0),
@@ -1864,18 +1863,11 @@ ApplicationUI::ApplicationUI() :
     appendMenuItem(m_mainMenuModel, "친구 초대", "초대 링크 보내기", "asset:///icons/user.png", "invite");
     appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
 
-    appendMenuItem(m_chatActionMenuModel, "검색", "", "asset:///icons/search.png", "search");
-    appendMenuItem(m_chatActionMenuModel, "알림 끄기", "", "asset:///icons/mute.png", "mute");
-    appendMenuItem(m_chatActionMenuModel, "신고", "", "asset:///icons/info.png", "report");
-    appendMenuItem(m_chatActionMenuModel, "그룹 나가기", "", "asset:///icons/close.png", "leave");
-    appendMenuItem(m_chatActionMenuModel, "고정된 메시지", "", "asset:///icons/bookmark.png", "pinned");
-
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
     qml->setContextProperty("app", this);
     qml->setContextProperty("chatModel", m_chatModel);
     qml->setContextProperty("messageModel", m_messageModel);
     qml->setContextProperty("mainMenuModel", m_mainMenuModel);
-    qml->setContextProperty("chatActionMenuModel", m_chatActionMenuModel);
 
     AbstractPane *root = qml->createRootObject<AbstractPane>();
     Application::instance()->setScene(root);
