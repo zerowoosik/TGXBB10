@@ -1553,8 +1553,7 @@ Page {
                         preferredWidth: 150
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: tabFocused ? Color.create("#007da8")
-                                : (activeTab == 2 ? Color.create("#243442") : Color.Transparent)
+                        background: tabFocused ? Color.create("#007da8") : Color.Transparent
                         layout: DockLayout {
                         }
                         onFocusedChanged: {
@@ -1624,8 +1623,7 @@ Page {
                         preferredWidth: 150
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: tabFocused ? Color.create("#007da8")
-                                : (activeTab == 1 ? Color.create("#243442") : Color.Transparent)
+                        background: tabFocused ? Color.create("#007da8") : Color.Transparent
                         layout: DockLayout {
                         }
                         onFocusedChanged: {
@@ -2101,7 +2099,8 @@ Page {
                 Container {
                     horizontalAlignment: HorizontalAlignment.Fill
                     verticalAlignment: VerticalAlignment.Fill
-                    background: Color.Transparent
+                    background: Color.create("#000000")
+                    opacity: 0.35
                     onTouch: {
                         if (event.touchType == TouchType.Up) {
                             page.closeMainMenu(false)
@@ -2113,15 +2112,51 @@ Page {
                     id: mainMenuPanel
                     background: Color.create("#050505")
                     horizontalAlignment: HorizontalAlignment.Left
-                    verticalAlignment: VerticalAlignment.Top
+                    verticalAlignment: VerticalAlignment.Fill
                     preferredWidth: 360
-                    preferredHeight: 456
-                    topMargin: 70
                     leftPadding: 0
                     rightPadding: 0
-                    topPadding: 0
-                    bottomPadding: 0
-                    layout: DockLayout {
+                    topPadding: 16
+                    bottomPadding: 16
+                    layout: StackLayout {
+                    }
+
+                    Container {
+                        leftPadding: 22
+                        rightPadding: 18
+                        bottomPadding: 16
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        layout: StackLayout {
+                            orientation: LayoutOrientation.LeftToRight
+                        }
+
+                        ImageView {
+                            preferredWidth: 50
+                            preferredHeight: 50
+                            imageSource: "asset:///icons/user.png"
+                            verticalAlignment: VerticalAlignment.Center
+                        }
+
+                        Container {
+                            leftMargin: 14
+                            verticalAlignment: VerticalAlignment.Center
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+
+                            Label {
+                                text: "텔레그램 X BB10"
+                                textStyle.color: Color.White
+                                textStyle.fontWeight: FontWeight.Bold
+                                textStyle.fontSize: FontSize.Small
+                            }
+
+                            Label {
+                                text: "TDLib 세션"
+                                textStyle.color: Color.create("#9a9a9a")
+                                textStyle.fontSize: FontSize.XXSmall
+                            }
+                        }
                     }
 
                     ListView {
@@ -2162,33 +2197,51 @@ Page {
                                     }
 
                                     Container {
-                                        background: rowFocused ? Color.create("#007da8") : Color.create("#050505")
-                                        leftPadding: 22
+                                        background: rowFocused ? Color.create("#0b95c4") : Color.create("#050505")
+                                        leftPadding: 0
                                         rightPadding: 18
-                                        topPadding: 10
-                                        bottomPadding: 10
+                                        topPadding: 8
+                                        bottomPadding: 8
                                         horizontalAlignment: HorizontalAlignment.Fill
                                         layout: StackLayout {
                                             orientation: LayoutOrientation.LeftToRight
                                         }
 
+                                        Container {
+                                            preferredWidth: rowFocused ? 7 : 3
+                                            background: rowFocused ? Color.create("#6ec6e6") : Color.Transparent
+                                            verticalAlignment: VerticalAlignment.Fill
+                                        }
+
                                         ImageView {
-                                            preferredWidth: 44
-                                            preferredHeight: 44
+                                            preferredWidth: 42
+                                            preferredHeight: 42
+                                            leftMargin: 18
                                             imageSource: ListItemData.icon
                                             verticalAlignment: VerticalAlignment.Center
                                         }
 
-                                        Label {
-                                            text: ListItemData.title
-                                            leftMargin: 18
+                                        Container {
+                                            leftMargin: 16
                                             verticalAlignment: VerticalAlignment.Center
-                                            textStyle.color: Color.White
-                                            textStyle.fontWeight: FontWeight.Normal
-                                            textStyle.fontSize: FontSize.Medium
-                                            multiline: false
                                             layoutProperties: StackLayoutProperties {
                                                 spaceQuota: 1
+                                            }
+
+                                            Label {
+                                                text: ListItemData.title
+                                                textStyle.color: Color.White
+                                                textStyle.fontWeight: FontWeight.Bold
+                                                textStyle.fontSize: FontSize.Small
+                                                multiline: false
+                                            }
+
+                                            Label {
+                                                visible: ListItemData.subtitle && ListItemData.subtitle.length > 0
+                                                text: ListItemData.subtitle
+                                                textStyle.color: Color.create("#9a9a9a")
+                                                textStyle.fontSize: FontSize.XXSmall
+                                                multiline: false
                                             }
                                         }
                                     }
