@@ -10,7 +10,6 @@ import bb.system 1.2
 Page {
     id: page
 
-    property string uiFontFamily: appFontFamily
     property bool manualAuthorized: false
     property bool authorized: app.authorized || manualAuthorized
     property string screen: "main"
@@ -607,6 +606,16 @@ Page {
     ]
 
     attachedObjects: [
+        TextStyleDefinition {
+            id: pretendardTextStyle
+            rules: [
+                FontFaceRule {
+                    source: "fonts/Pretendard-Regular.ttf"
+                    fontFamily: "Pretendard"
+                }
+            ]
+            fontFamily: "Pretendard, sans-serif"
+        },
         SystemDialog {
             id: contactSyncDialog
             title: "연락처를 찾습니다"
@@ -670,7 +679,7 @@ Page {
                 Label {
                     text: headerTitle()
                     textStyle.color: Color.White
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontWeight: FontWeight.Normal
                     textStyle.fontSize: FontSize.Medium
                     multiline: false
@@ -680,7 +689,7 @@ Page {
                     text: headerSubtitle()
                     visible: !inChat
                     textStyle.color: Color.create("#7fb6c6")
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.XXSmall
                     multiline: false
                 }
@@ -795,7 +804,7 @@ Page {
                     topMargin: 28
                     horizontalAlignment: HorizontalAlignment.Center
                     textStyle.color: Color.White
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Normal
                 }
@@ -843,7 +852,7 @@ Page {
                         spaceQuota: 1
                     }
                     textStyle.color: Color.White
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Normal
                 }
@@ -860,7 +869,7 @@ Page {
                 Label {
                     text: "국가"
                     textStyle.color: Color.create("#7d8b96")
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
 
@@ -898,7 +907,7 @@ Page {
                         Label {
                             text: "+  " + selectedCountryCode
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -941,7 +950,7 @@ Page {
                     topMargin: 32
                     multiline: true
                     textStyle.color: Color.create("#7d8b96")
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
 
@@ -996,7 +1005,7 @@ Page {
                         spaceQuota: 1
                     }
                     textStyle.color: Color.White
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Normal
                 }
@@ -1022,7 +1031,7 @@ Page {
                     Label {
                         text: "국가"
                         textStyle.color: Color.create("#7d8b96")
-                        textStyle.fontFamily: page.uiFontFamily
+                        textStyle.base: pretendardTextStyle.style
                         textStyle.fontSize: FontSize.Small
                     }
 
@@ -1132,7 +1141,7 @@ Page {
                                 spaceQuota: 1
                             }
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1140,7 +1149,7 @@ Page {
                             text: "+93"
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: Color.create("#8c9aa5")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
                     }
@@ -1183,7 +1192,7 @@ Page {
                                 spaceQuota: 1
                             }
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1191,7 +1200,7 @@ Page {
                             text: "+355"
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: Color.create("#8c9aa5")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
                     }
@@ -1234,7 +1243,7 @@ Page {
                                 spaceQuota: 1
                             }
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1242,7 +1251,7 @@ Page {
                             text: "+21"
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: Color.create("#8c9aa5")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
                     }
@@ -1285,7 +1294,7 @@ Page {
                                 spaceQuota: 1
                             }
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1293,7 +1302,7 @@ Page {
                             text: "+213"
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: Color.create("#8c9aa5")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
                     }
@@ -1336,7 +1345,7 @@ Page {
                                 spaceQuota: 1
                             }
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1344,7 +1353,7 @@ Page {
                             text: "+1684"
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: Color.create("#8c9aa5")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
                     }
@@ -1387,7 +1396,7 @@ Page {
                                 spaceQuota: 1
                             }
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1395,7 +1404,7 @@ Page {
                             text: "+82"
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: Color.create("#8c9aa5")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
                     }
@@ -1433,7 +1442,7 @@ Page {
                         spaceQuota: 1
                     }
                     textStyle.color: Color.White
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Normal
                 }
@@ -1450,7 +1459,7 @@ Page {
                 Label {
                     text: "코드"
                     textStyle.color: Color.create("#9aa7b1")
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
 
@@ -1475,7 +1484,7 @@ Page {
                     topMargin: 28
                     multiline: true
                     textStyle.color: Color.create("#8b98a2")
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
 
@@ -1599,7 +1608,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: (activeTab == 2 || focusedTopTab == 2) ? Color.White : Color.create("#a8b2bb")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1670,7 +1679,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: (activeTab == 1 || focusedTopTab == 1) ? Color.White : Color.create("#a8b2bb")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1908,7 +1917,7 @@ Page {
                                                 verticalAlignment: VerticalAlignment.Center
                                                 text: ListItemData.avatarInitials ? ListItemData.avatarInitials : "T"
                                                 textStyle.color: Color.White
-                                                textStyle.fontFamily: page.uiFontFamily
+                                                textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontWeight: FontWeight.Normal
                                                 textStyle.fontSize: FontSize.Large
                                             }
@@ -1932,7 +1941,7 @@ Page {
                                                 Label {
                                                     text: ListItemData.title
                                                     textStyle.color: Color.White
-                                                    textStyle.fontFamily: page.uiFontFamily
+                                                    textStyle.base: pretendardTextStyle.style
                                                     textStyle.fontWeight: FontWeight.Normal
                                                     textStyle.fontSize: FontSize.Medium
                                                     multiline: false
@@ -1953,7 +1962,7 @@ Page {
                                             Label {
                                                 text: ListItemData.lastText
                                                 textStyle.color: Color.create("#9aa7b1")
-                                                textStyle.fontFamily: page.uiFontFamily
+                                                textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontSize: FontSize.Small
                                                 multiline: false
                                             }
@@ -1968,7 +1977,7 @@ Page {
                                                 text: ListItemData.dateText
                                                 horizontalAlignment: HorizontalAlignment.Right
                                                 textStyle.color: Color.create("#91a4af")
-                                                textStyle.fontFamily: page.uiFontFamily
+                                                textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontSize: FontSize.XSmall
                                             }
 
@@ -1978,7 +1987,7 @@ Page {
                                                 horizontalAlignment: HorizontalAlignment.Right
                                                 topMargin: 8
                                                 textStyle.color: Color.create("#62b7e8")
-                                                textStyle.fontFamily: page.uiFontFamily
+                                                textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontSize: FontSize.Small
                                             }
 
@@ -1995,7 +2004,7 @@ Page {
                                                     horizontalAlignment: HorizontalAlignment.Center
                                                     verticalAlignment: VerticalAlignment.Center
                                                     textStyle.color: Color.White
-                                                    textStyle.fontFamily: page.uiFontFamily
+                                                    textStyle.base: pretendardTextStyle.style
                                                     textStyle.fontSize: FontSize.XXSmall
                                                     textStyle.fontWeight: FontWeight.Normal
                                                 }
@@ -2035,7 +2044,7 @@ Page {
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Normal
                     textStyle.color: Color.White
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                 }
 
                 Button {
@@ -2053,7 +2062,7 @@ Page {
                     multiline: true
                     textStyle.fontSize: FontSize.XSmall
                     textStyle.color: Color.create("#86a6ae")
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                 }
             }
 
@@ -2075,7 +2084,7 @@ Page {
                     textStyle.fontSize: FontSize.Large
                     textStyle.fontWeight: FontWeight.Normal
                     textStyle.color: Color.White
-                    textStyle.fontFamily: page.uiFontFamily
+                    textStyle.base: pretendardTextStyle.style
                 }
 
                 Button {
@@ -2183,7 +2192,7 @@ Page {
                             Label {
                                 text: "텔레그램 X BB10"
                                 textStyle.color: Color.White
-                                textStyle.fontFamily: page.uiFontFamily
+                                textStyle.base: pretendardTextStyle.style
                                 textStyle.fontWeight: FontWeight.Normal
                                 textStyle.fontSize: FontSize.Small
                             }
@@ -2191,7 +2200,7 @@ Page {
                             Label {
                                 text: "TDLib 세션"
                                 textStyle.color: Color.create("#9a9a9a")
-                                textStyle.fontFamily: page.uiFontFamily
+                                textStyle.base: pretendardTextStyle.style
                                 textStyle.fontSize: FontSize.XXSmall
                             }
                         }
@@ -2269,7 +2278,7 @@ Page {
                                             Label {
                                                 text: ListItemData.title
                                                 textStyle.color: Color.White
-                                                textStyle.fontFamily: page.uiFontFamily
+                                                textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontWeight: FontWeight.Normal
                                                 textStyle.fontSize: FontSize.Small
                                                 multiline: false
@@ -2279,7 +2288,7 @@ Page {
                                                 visible: ListItemData.subtitle && ListItemData.subtitle.length > 0
                                                 text: ListItemData.subtitle
                                                 textStyle.color: Color.create("#9a9a9a")
-                                                textStyle.fontFamily: page.uiFontFamily
+                                                textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontSize: FontSize.XXSmall
                                                 multiline: false
                                             }
@@ -2414,7 +2423,7 @@ Page {
                                     Label {
                                         text: ListItemData.title
                                         textStyle.color: Color.White
-                                        textStyle.fontFamily: page.uiFontFamily
+                                        textStyle.base: pretendardTextStyle.style
                                         textStyle.fontWeight: FontWeight.Normal
                                         textStyle.fontSize: FontSize.Small
                                         multiline: false
@@ -2423,7 +2432,7 @@ Page {
                                     Label {
                                         text: ListItemData.lastText
                                         textStyle.color: Color.create("#8aa2aa")
-                                        textStyle.fontFamily: page.uiFontFamily
+                                        textStyle.base: pretendardTextStyle.style
                                         textStyle.fontSize: FontSize.XSmall
                                         multiline: false
                                     }
@@ -2496,7 +2505,7 @@ Page {
                                         visible: !ListItemData.outgoing
                                         text: ListItemData.sender
                                         textStyle.color: Color.create("#8ec7d8")
-                                        textStyle.fontFamily: page.uiFontFamily
+                                        textStyle.base: pretendardTextStyle.style
                                         textStyle.fontSize: FontSize.XXSmall
                                         textStyle.fontWeight: FontWeight.Normal
                                         multiline: false
@@ -2506,7 +2515,7 @@ Page {
                                         text: ListItemData.text
                                         multiline: true
                                         textStyle.color: Color.White
-                                        textStyle.fontFamily: page.uiFontFamily
+                                        textStyle.base: pretendardTextStyle.style
                                         textStyle.fontSize: FontSize.Small
                                     }
 
@@ -2514,7 +2523,7 @@ Page {
                                         text: ListItemData.dateText
                                         horizontalAlignment: HorizontalAlignment.Right
                                         textStyle.color: Color.create("#8aa2aa")
-                                        textStyle.fontFamily: page.uiFontFamily
+                                        textStyle.base: pretendardTextStyle.style
                                         textStyle.fontSize: FontSize.XXSmall
                                     }
                                 }
@@ -2659,7 +2668,7 @@ Page {
                                 horizontalAlignment: HorizontalAlignment.Center
                                 verticalAlignment: VerticalAlignment.Center
                                 textStyle.color: Color.White
-                                textStyle.fontFamily: page.uiFontFamily
+                                textStyle.base: pretendardTextStyle.style
                                 textStyle.fontSize: FontSize.XLarge
                                 textStyle.fontWeight: FontWeight.Normal
                             }
@@ -2670,7 +2679,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             topMargin: 12
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Large
                         }
@@ -2736,7 +2745,7 @@ Page {
                         Label {
                             text: "설정"
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Large
                             textStyle.fontWeight: FontWeight.Normal
                         }
@@ -2744,7 +2753,7 @@ Page {
                         Label {
                             text: "계정"
                             textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             topMargin: 18
                         }
@@ -2771,7 +2780,7 @@ Page {
                                     horizontalAlignment: HorizontalAlignment.Center
                                     verticalAlignment: VerticalAlignment.Center
                                     textStyle.color: Color.White
-                                    textStyle.fontFamily: page.uiFontFamily
+                                    textStyle.base: pretendardTextStyle.style
                                     textStyle.fontWeight: FontWeight.Normal
                                     textStyle.fontSize: FontSize.Medium
                                 }
@@ -2787,7 +2796,7 @@ Page {
                                 Label {
                                     text: "텔레그램 X BB10"
                                     textStyle.color: Color.White
-                                    textStyle.fontFamily: page.uiFontFamily
+                                    textStyle.base: pretendardTextStyle.style
                                     textStyle.fontWeight: FontWeight.Normal
                                     textStyle.fontSize: FontSize.Small
                                 }
@@ -2795,7 +2804,7 @@ Page {
                                 Label {
                                     text: app.statusText
                                     textStyle.color: Color.create("#7fb6c6")
-                                    textStyle.fontFamily: page.uiFontFamily
+                                    textStyle.base: pretendardTextStyle.style
                                     textStyle.fontSize: FontSize.XXSmall
                                     multiline: false
                                 }
@@ -2813,7 +2822,7 @@ Page {
                         Label {
                             text: "알림"
                             textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             topMargin: 18
                         }
@@ -2821,7 +2830,7 @@ Page {
                         Label {
                             text: "현재 알림: " + notificationModeLabel(notificationModeMirror)
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                         }
 
@@ -2845,7 +2854,7 @@ Page {
                             visible: notificationModeMirror == "private_vps_push"
                             text: "깨우기 채널: " + wakeConnectionStateMirror
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             multiline: true
                         }
@@ -2854,7 +2863,7 @@ Page {
                             visible: notificationModeMirror == "private_vps_push" && lastTelegramSyncTimeMirror.length > 0
                             text: "마지막 동기화: " + lastTelegramSyncTimeMirror
                             textStyle.color: Color.create("#8aa2aa")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             multiline: true
                         }
@@ -2862,7 +2871,7 @@ Page {
                         Label {
                             text: "채팅"
                             textStyle.color: Color.create("#7d8b96")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             topMargin: 18
                         }
@@ -2911,7 +2920,7 @@ Page {
                         Label {
                             text: "저장한 메시지"
                             textStyle.color: Color.White
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Large
                             textStyle.fontWeight: FontWeight.Normal
                         }
@@ -2920,7 +2929,7 @@ Page {
                             text: "저장한 메시지가 없습니다."
                             multiline: true
                             textStyle.color: Color.create("#86a6ae")
-                            textStyle.fontFamily: page.uiFontFamily
+                            textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                         }
                     }
@@ -2942,7 +2951,7 @@ Page {
                 multiline: true
                 text: page.localStatus.length > 0 ? page.localStatus : app.statusText
                 textStyle.color: Color.create("#7fb6c6")
-                textStyle.fontFamily: page.uiFontFamily
+                textStyle.base: pretendardTextStyle.style
                 textStyle.fontSize: FontSize.XXSmall
             }
         }

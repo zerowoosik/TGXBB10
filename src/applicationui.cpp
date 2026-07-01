@@ -16,7 +16,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -95,25 +94,6 @@ void appendMenuItem(ArrayDataModel *model, const char *title, const char *subtit
 QString backendLibraryPath()
 {
     return QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:app/native/gcc9-runtime:app/native/lib:/usr/lib/qt4/lib");
-}
-
-QString registerApplicationFontFamily()
-{
-    const QString fontPath = QString::fromLatin1("app/native/assets/fonts/Pretendard-Regular.ttf");
-    if (!QFile::exists(fontPath)) {
-        return QString();
-    }
-
-    const int fontId = QFontDatabase::addApplicationFont(fontPath);
-    if (fontId < 0) {
-        return QString();
-    }
-
-    const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
-    if (families.isEmpty()) {
-        return QString();
-    }
-    return families.first();
 }
 
 class SmsCodeRequestThread : public QThread
@@ -1882,11 +1862,8 @@ ApplicationUI::ApplicationUI() :
     appendMenuItem(m_mainMenuModel, "친구 초대", "초대 링크 보내기", "asset:///icons/user.png", "invite");
     appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
 
-    const QString appFontFamily = registerApplicationFontFamily();
-
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
     qml->setContextProperty("app", this);
-    qml->setContextProperty("appFontFamily", appFontFamily);
     qml->setContextProperty("chatModel", m_chatModel);
     qml->setContextProperty("messageModel", m_messageModel);
     qml->setContextProperty("mainMenuModel", m_mainMenuModel);
