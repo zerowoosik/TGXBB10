@@ -11,8 +11,9 @@ QMAKE_SPEC := $(BBNDK)/target_10_3_1_995/qnx6/usr/share/qt4/mkspecs/blackberry-a
 
 BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
+BAR_DEBUG_DESCRIPTOR := bar-descriptor-debug.xml
 
-.PHONY: all qmake compat gcc9-runtime rebuild-gcc9-runtime check-runtime debug release clean icon-dev icon-release package-debug package-debug-full package-dev package-release package-release-full list-bar list-manifest
+.PHONY: all qmake compat gcc9-runtime rebuild-gcc9-runtime check-runtime debug release clean icon-dev icon-release debug-descriptor package-debug package-debug-full package-dev package-release package-release-full list-bar list-manifest
 
 all: debug
 
@@ -37,6 +38,9 @@ icon-dev:
 icon-release:
 	@if exist icon-release.png (copy /Y icon-release.png icon.png >NUL && echo using icon-release.png for release package) else (echo WARNING: icon-release.png missing; using existing icon.png for release package)
 
+debug-descriptor:
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = Get-Content -Raw bar-descriptor.xml; $$d = $$d -replace '<id>com\.tgxbb10\.tdlibtest</id>', '<id>com.tgxbb10.tdlibtest.debug</id>'; $$d = $$d -replace '<name>Telegram X BB10</name>', '<name>Telegram X BB10 D</name>'; Set-Content -Encoding UTF8 $(BAR_DEBUG_DESCRIPTOR) $$d"
+
 debug: qmake
 	$(MAKE) -C arm debug
 
@@ -46,8 +50,8 @@ release: qmake
 clean:
 	-$(MAKE) -C arm clean
 
-package-dev: icon-dev gcc9-runtime compat debug check-runtime
-	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug bar-descriptor.xml
+package-dev: icon-dev debug-descriptor gcc9-runtime compat debug check-runtime
+	$(PACKAGER) -package $(BAR_DEBUG) -devMode -configuration Device-Debug $(BAR_DEBUG_DESCRIPTOR)
 
 package-debug: package-dev
 

@@ -6,6 +6,7 @@ PICS/
 .omo/
 .bb10-build/
 *.bar
+bar-descriptor-debug.xml
 *.log
 .device.env
 .device_private.pem
