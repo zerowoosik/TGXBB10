@@ -17,13 +17,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QCryptographicHash>
-#include <QImage>
 #include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QPainter>
-#include <QPainterPath>
 #include <QProcess>
 #include <QRect>
 #include <QSettings>
@@ -38,6 +35,10 @@
 
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
+
+#include <QtGui/QImage>
+#include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
 
 using namespace bb::cascades;
 
