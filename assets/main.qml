@@ -40,6 +40,10 @@ Page {
     property string wakeConnectionStateMirror: app.wakeConnectionState()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
     property int messageInputLines: 1
+    property int groupIncomingBubbleInset: 64
+    property int groupIncomingBubbleMaxWidth: 544
+    property int directIncomingBubbleMaxWidth: 608
+    property int outgoingBubbleMaxWidth: 560
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
@@ -317,6 +321,13 @@ Page {
 
     function messageInputPreferredHeight() {
         return 58 + ((messageInputLines - 1) * 32)
+    }
+
+    function messageBubbleMaxWidth(outgoing) {
+        if (outgoing) {
+            return outgoingBubbleMaxWidth
+        }
+        return currentChatGroup ? groupIncomingBubbleMaxWidth : directIncomingBubbleMaxWidth
     }
 
     function scrollMessagesToBottom() {
@@ -2534,17 +2545,18 @@ Page {
                                 }
 
                                 Container {
-                                    horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
+                                    horizontalAlignment: HorizontalAlignment.Fill
                                     verticalAlignment: VerticalAlignment.Center
-                                    layout: StackLayout {
-                                        orientation: LayoutOrientation.LeftToRight
+                                    layout: DockLayout {
                                     }
 
                                     Container {
                                         visible: !ListItemData.outgoing && page.currentChatGroup
                                         preferredWidth: 56
+                                        minWidth: 56
+                                        maxWidth: 56
                                         preferredHeight: 50
-                                        rightMargin: 8
+                                        horizontalAlignment: HorizontalAlignment.Left
                                         verticalAlignment: VerticalAlignment.Bottom
                                         layout: DockLayout {
                                         }
@@ -2553,6 +2565,8 @@ Page {
                                             visible: true
                                             opacity: ListItemData.showSenderAvatar ? 1.0 : 0.0
                                             preferredWidth: 46
+                                            minWidth: 46
+                                            maxWidth: 46
                                             preferredHeight: 46
                                             horizontalAlignment: HorizontalAlignment.Center
                                             verticalAlignment: VerticalAlignment.Bottom
@@ -2586,6 +2600,8 @@ Page {
                                         topPadding: 10
                                         bottomPadding: 9
                                         horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
+                                        leftMargin: !ListItemData.outgoing && page.currentChatGroup ? page.groupIncomingBubbleInset : 0
+                                        maxWidth: page.messageBubbleMaxWidth(ListItemData.outgoing)
 
                                         Label {
                                             visible: ListItemData.showSenderName && page.currentChatGroup
