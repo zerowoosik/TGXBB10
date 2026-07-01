@@ -16,11 +16,16 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QCryptographicHash>
+#include <QImage>
 #include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
+#include <QRect>
 #include <QSettings>
 #include <QStringList>
 #include <QTextStream>
@@ -79,6 +84,7 @@ const int kDefaultPrivatePushHeartbeatSeconds = 300;
 const int kDefaultDedupWindowDays = 14;
 const int kDefaultDedupMaxEntries = 2000;
 const int kWakeBackoffSeconds[] = { 5, 30, 120, 300 };
+const int kAvatarSize = 86;
 
 void appendMenuItem(ArrayDataModel *model, const char *title, const char *subtitle,
         const char *icon, const char *action)
@@ -1400,17 +1406,18 @@ QString formatChatDate(qint64 timestamp)
     return when.toString(QString::fromLatin1("yyyy-MM"));
 }
 
-QString avatarColorForText(const QString &text)
+int avatarBucketForText(const QString &text)
 {
-    static const char *kColors[] = {
-        "#35a7df", "#d96fa8", "#8e5ad7", "#ff9650",
-        "#44b28f", "#607d8b", "#bd6b73", "#7e8bd6"
-    };
     uint hash = 0;
     for (int i = 0; i < text.length(); ++i) {
         hash = hash * 33u + text.at(i).unicode();
     }
-    return QString::fromLatin1(kColors[hash % (sizeof(kColors) / sizeof(kColors[0]))]);
+    return static_cast<int>(hash % 8u);
+}
+
+QString avatarCircleSourceForText(const QString &text)
+{
+    return QString::fromLatin1("asset:///avatars/avatar%1.png").arg(avatarBucketForText(text));
 }
 
 QString avatarInitials(const QString &title)
@@ -1501,6 +1508,9 @@ bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
         for (int i = 0; i < model->size(); ++i) {
             const QVariantMap existing = model->value(i).toMap();
             if (existing.value(QString::fromLatin1("chatId")).toString() == chatId) {
+                if (existing == row) {
+                    return false;
+                }
                 model->removeAt(i);
                 inserted = false;
                 break;
@@ -1513,10 +1523,43 @@ bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
     return inserted;
 }
 
-QString imageSourceForLocalPath(const QString &path)
+QString roundedAvatarSourceForLocalPath(const QString &path)
 {
     if (path.isEmpty() || !QFileInfo(path).exists()) {
         return QString();
+    }
+
+    const QFileInfo sourceInfo(path);
+    const QByteArray digest = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Md5).toHex();
+    const QString cacheDirPath = QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars");
+    QDir().mkpath(cacheDirPath);
+    const QString avatarPath = cacheDirPath + QLatin1Char('/') + QString::fromLatin1(digest.constData()) + QString::fromLatin1(".png");
+    const QFileInfo avatarInfo(avatarPath);
+    if (avatarInfo.exists() && avatarInfo.lastModified() >= sourceInfo.lastModified()) {
+        return QString::fromLatin1("file://") + avatarPath;
+    }
+
+    const QImage source(path);
+    if (source.isNull()) {
+        return QString::fromLatin1("file://") + path;
+    }
+
+    QImage avatar(kAvatarSize, kAvatarSize, QImage::Format_ARGB32_Premultiplied);
+    avatar.fill(Qt::transparent);
+
+    QPainter painter(&avatar);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath clip;
+    clip.addEllipse(0, 0, kAvatarSize, kAvatarSize);
+    painter.setClipPath(clip);
+
+    const int crop = qMin(source.width(), source.height());
+    const QRect sourceRect((source.width() - crop) / 2, (source.height() - crop) / 2, crop, crop);
+    painter.drawImage(QRect(0, 0, kAvatarSize, kAvatarSize), source, sourceRect);
+    painter.end();
+
+    if (avatar.save(avatarPath, "PNG")) {
+        return QString::fromLatin1("file://") + avatarPath;
     }
     return QString::fromLatin1("file://") + path;
 }
@@ -1662,7 +1705,7 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringLi
     row.insert(QString::fromLatin1("photoSmallId"), photoSmallIdText);
     row.insert(QString::fromLatin1("avatarSource"), avatarSource);
     row.insert(QString::fromLatin1("avatarInitials"), avatarInitials(title));
-    row.insert(QString::fromLatin1("avatarColor"), title == QString::fromLatin1("Telegram") ? QString::fromLatin1("#35a7df") : avatarColorForText(title));
+    row.insert(QString::fromLatin1("avatarCircleSource"), avatarCircleSourceForText(title));
     row.insert(QString::fromLatin1("muted"), muted);
     row.insert(QString::fromLatin1("lastOutgoing"), lastOutgoing);
 
@@ -1823,6 +1866,7 @@ ApplicationUI::ApplicationUI() :
         m_backendVersionDiagnosticPending(false),
         m_simplePushRegistrationPending(false),
         m_chatsRequested(false),
+        m_silentChatRefresh(false),
         m_loadingChats(false),
         m_historyRequested(false),
         m_loadingHistory(false),
@@ -1845,7 +1889,7 @@ ApplicationUI::ApplicationUI() :
     m_backendPollTimer->setInterval(300);
     connect(m_backendPollTimer, SIGNAL(timeout()), this, SLOT(onBackendPoll()));
 
-    m_autoRefreshTimer->setInterval(20000);
+    m_autoRefreshTimer->setInterval(60000);
     connect(m_autoRefreshTimer, SIGNAL(timeout()), this, SLOT(onAutoRefresh()));
     m_autoRefreshTimer->start();
 
@@ -2867,6 +2911,7 @@ void ApplicationUI::startBackend()
     m_backendEventsOffset = 0;
     m_backendReady = false;
     m_chatsRequested = false;
+    m_silentChatRefresh = false;
     m_loadingChats = false;
     m_historyRequested = false;
     m_loadingHistory = false;
@@ -2951,7 +2996,7 @@ void ApplicationUI::requestBackendVersionFromActiveProcess()
     }
 }
 
-void ApplicationUI::requestChatsFromBackend()
+void ApplicationUI::requestChatsFromBackend(bool showStatus)
 {
     if (!m_backend || m_backend->state() == QProcess::NotRunning) {
         startBackend();
@@ -2959,7 +3004,9 @@ void ApplicationUI::requestChatsFromBackend()
     }
 
     if (!m_authorized) {
-        setStatusText(QString::fromLatin1("Login is required."));
+        if (showStatus) {
+            setStatusText(QString::fromLatin1("Login is required."));
+        }
         m_backend->write("state\n");
         m_backend->write("params\n");
         m_backend->write("state\n");
@@ -2968,13 +3015,18 @@ void ApplicationUI::requestChatsFromBackend()
     }
 
     if (m_chatsRequested) {
-        setStatusText(QString::fromLatin1("Loading chats..."));
+        if (showStatus) {
+            setStatusText(QString::fromLatin1("Loading chats..."));
+        }
         return;
     }
 
     m_chatsRequested = true;
+    m_silentChatRefresh = !showStatus;
     m_loadingChats = true;
-    setStatusText(QString::fromLatin1("Loading chats..."));
+    if (showStatus) {
+        setStatusText(QString::fromLatin1("Loading chats..."));
+    }
     m_backend->write("chats\n");
     if (!m_backend->waitForBytesWritten(100)) {
         appendLog(QString("async chats write warning: %1").arg(m_backend->errorString()));
@@ -3167,7 +3219,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 m_chatCount = m_chatModel->size();
             }
             m_loadingChats = true;
-            setStatusText(QString::fromLatin1("Loading chats..."));
+            if (!m_silentChatRefresh) {
+                setStatusText(QString::fromLatin1("Loading chats..."));
+            }
             continue;
         }
 
@@ -3175,7 +3229,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             bool fileIdOk = false;
             const qint64 fileId = jsonIntegerValue(line, QString::fromLatin1("id"), &fileIdOk);
             const QString path = jsonStringValue(line, QString::fromLatin1("path"));
-            const QString source = imageSourceForLocalPath(path);
+            const QString source = roundedAvatarSourceForLocalPath(path);
             if (fileIdOk && !source.isEmpty()) {
                 const QString fileIdText = QString::number(fileId);
                 m_photoFileSources.insert(fileIdText, source);
@@ -3244,11 +3298,14 @@ void ApplicationUI::handleBackendEvents(const QString &text)
         if (line.contains(QString::fromLatin1("\"type\":\"chats_end\""))) {
             m_loadingChats = false;
             m_chatsRequested = false;
-            if (m_chatCount > 0) {
-                setStatusText(QString("Loaded %1 chats.").arg(m_chatCount));
-            } else {
-                setStatusText(QString::fromLatin1("No chats received yet."));
+            if (!m_silentChatRefresh) {
+                if (m_chatCount > 0) {
+                    setStatusText(QString("Loaded %1 chats.").arg(m_chatCount));
+                } else {
+                    setStatusText(QString::fromLatin1("No chats received yet."));
+                }
             }
+            m_silentChatRefresh = false;
         }
     }
 }
@@ -3265,7 +3322,7 @@ void ApplicationUI::onAutoRefresh()
         return;
     }
 
-    requestChatsFromBackend();
+    requestChatsFromBackend(false);
 }
 
 void ApplicationUI::onWakePollFinished()
@@ -3370,6 +3427,7 @@ void ApplicationUI::onBackendFinished(int exitCode, QProcess::ExitStatus exitSta
             .arg(exitStatusName(exitStatus)));
     m_backendReady = false;
     m_chatsRequested = false;
+    m_silentChatRefresh = false;
     m_loadingChats = false;
     m_historyRequested = false;
     m_loadingHistory = false;

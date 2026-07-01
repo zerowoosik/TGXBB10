@@ -635,7 +635,7 @@ Page {
     ]
 
     Container {
-        background: Color.create("#071014")
+        background: Color.create("#050505")
         horizontalAlignment: HorizontalAlignment.Fill
         verticalAlignment: VerticalAlignment.Fill
         layout: StackLayout {
@@ -644,7 +644,7 @@ Page {
         Container {
             id: header
             visible: authorized && screen != "main"
-            background: Color.create("#0a1a20")
+            background: Color.create("#101010")
             horizontalAlignment: HorizontalAlignment.Fill
             leftPadding: 10
             rightPadding: 10
@@ -688,7 +688,7 @@ Page {
                 Label {
                     text: headerSubtitle()
                     visible: !inChat
-                    textStyle.color: Color.create("#7fb6c6")
+                    textStyle.color: Color.create("#9a9a9a")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.XXSmall
                     multiline: false
@@ -739,7 +739,7 @@ Page {
         Container {
             id: authCheckingPane
             visible: !authorized && !app.authStateKnown
-            background: Color.create("#182632")
+            background: Color.create("#111111")
             leftPadding: 30
             rightPadding: 30
             topPadding: 42
@@ -772,7 +772,7 @@ Page {
         Container {
             id: welcomePane
             visible: !authorized && app.authStateKnown && authScreen == "welcome"
-            background: Color.create("#182632")
+            background: Color.create("#111111")
             leftPadding: 30
             rightPadding: 30
             topPadding: 38
@@ -825,7 +825,7 @@ Page {
         Container {
             id: phonePane
             visible: !authorized && app.authStateKnown && authScreen == "phone"
-            background: Color.create("#182632")
+            background: Color.create("#111111")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
             layoutProperties: StackLayoutProperties {
@@ -835,7 +835,7 @@ Page {
             }
 
             Container {
-                background: Color.create("#202f3b")
+                background: Color.create("#1b1b1b")
                 horizontalAlignment: HorizontalAlignment.Fill
                 leftPadding: 30
                 rightPadding: 10
@@ -868,7 +868,7 @@ Page {
 
                 Label {
                     text: "국가"
-                    textStyle.color: Color.create("#7d8b96")
+                    textStyle.color: Color.create("#868686")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
@@ -888,7 +888,7 @@ Page {
                     preferredHeight: 2
                     horizontalAlignment: HorizontalAlignment.Fill
                     topMargin: 16
-                    background: Color.create("#0f2029")
+                    background: Color.create("#151515")
                 }
 
                 Container {
@@ -915,7 +915,7 @@ Page {
                             preferredHeight: 2
                             horizontalAlignment: HorizontalAlignment.Fill
                             topMargin: 16
-                            background: Color.create("#0f2029")
+                            background: Color.create("#151515")
                         }
                     }
 
@@ -940,7 +940,7 @@ Page {
                         Container {
                             preferredHeight: 4
                             horizontalAlignment: HorizontalAlignment.Fill
-                            background: Color.create("#63c8f2")
+                            background: Color.create("#2e2e2e")
                         }
                     }
                 }
@@ -949,7 +949,7 @@ Page {
                     text: "회원님의 새 번호로 인증 코드가 담긴 SMS를 보내드립니다."
                     topMargin: 32
                     multiline: true
-                    textStyle.color: Color.create("#7d8b96")
+                    textStyle.color: Color.create("#868686")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
@@ -978,7 +978,7 @@ Page {
         Container {
             id: countryPane
             visible: !authorized && app.authStateKnown && authScreen == "country"
-            background: Color.create("#182632")
+            background: Color.create("#111111")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
             layoutProperties: StackLayoutProperties {
@@ -988,7 +988,7 @@ Page {
             }
 
             Container {
-                background: Color.create("#202f3b")
+                background: Color.create("#1b1b1b")
                 horizontalAlignment: HorizontalAlignment.Fill
                 leftPadding: 30
                 rightPadding: 10
@@ -1030,7 +1030,7 @@ Page {
 
                     Label {
                         text: "국가"
-                        textStyle.color: Color.create("#7d8b96")
+                        textStyle.color: Color.create("#868686")
                         textStyle.base: pretendardTextStyle.style
                         textStyle.fontSize: FontSize.Small
                     }
@@ -1050,7 +1050,7 @@ Page {
                     Container {
                         preferredHeight: 4
                         horizontalAlignment: HorizontalAlignment.Fill
-                        background: Color.create("#63c8f2")
+                        background: Color.create("#2e2e2e")
                     }
 
                     Button {
@@ -1113,7 +1113,7 @@ Page {
                         preferredHeight: 96
                         horizontalAlignment: HorizontalAlignment.Fill
                         focusPolicy: FocusPolicy.KeyAndTouch
-                        background: focused ? Color.create("#263b48") : Color.create("#182632")
+                        background: focused ? Color.create("#262626") : Color.create("#111111")
                         topMargin: 18
                         gestureHandlers: [
                             TapHandler {
@@ -1148,7 +1148,7 @@ Page {
                         Label {
                             text: "+93"
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: Color.create("#8c9aa5")
+                            textStyle.color: Color.create("#8f8f8f")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1157,7 +1157,7 @@ Page {
                     Container {
                         preferredHeight: 1
                         horizontalAlignment: HorizontalAlignment.Fill
-                        background: Color.create("#0f2029")
+                        background: Color.create("#151515")
                     }
 
                     Container {
@@ -1165,7 +1165,7 @@ Page {
                         preferredHeight: 96
                         horizontalAlignment: HorizontalAlignment.Fill
                         focusPolicy: FocusPolicy.KeyAndTouch
-                        background: focused ? Color.create("#263b48") : Color.create("#182632")
+                        background: focused ? Color.create("#262626") : Color.create("#111111")
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
@@ -1199,7 +1199,7 @@ Page {
                         Label {
                             text: "+355"
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: Color.create("#8c9aa5")
+                            textStyle.color: Color.create("#8f8f8f")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1208,7 +1208,7 @@ Page {
                     Container {
                         preferredHeight: 1
                         horizontalAlignment: HorizontalAlignment.Fill
-                        background: Color.create("#0f2029")
+                        background: Color.create("#151515")
                     }
 
                     Container {
@@ -1216,7 +1216,7 @@ Page {
                         preferredHeight: 96
                         horizontalAlignment: HorizontalAlignment.Fill
                         focusPolicy: FocusPolicy.KeyAndTouch
-                        background: focused ? Color.create("#263b48") : Color.create("#182632")
+                        background: focused ? Color.create("#262626") : Color.create("#111111")
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
@@ -1250,7 +1250,7 @@ Page {
                         Label {
                             text: "+21"
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: Color.create("#8c9aa5")
+                            textStyle.color: Color.create("#8f8f8f")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1259,7 +1259,7 @@ Page {
                     Container {
                         preferredHeight: 1
                         horizontalAlignment: HorizontalAlignment.Fill
-                        background: Color.create("#0f2029")
+                        background: Color.create("#151515")
                     }
 
                     Container {
@@ -1267,7 +1267,7 @@ Page {
                         preferredHeight: 96
                         horizontalAlignment: HorizontalAlignment.Fill
                         focusPolicy: FocusPolicy.KeyAndTouch
-                        background: focused ? Color.create("#263b48") : Color.create("#182632")
+                        background: focused ? Color.create("#262626") : Color.create("#111111")
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
@@ -1301,7 +1301,7 @@ Page {
                         Label {
                             text: "+213"
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: Color.create("#8c9aa5")
+                            textStyle.color: Color.create("#8f8f8f")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1310,7 +1310,7 @@ Page {
                     Container {
                         preferredHeight: 1
                         horizontalAlignment: HorizontalAlignment.Fill
-                        background: Color.create("#0f2029")
+                        background: Color.create("#151515")
                     }
 
                     Container {
@@ -1318,7 +1318,7 @@ Page {
                         preferredHeight: 96
                         horizontalAlignment: HorizontalAlignment.Fill
                         focusPolicy: FocusPolicy.KeyAndTouch
-                        background: focused ? Color.create("#263b48") : Color.create("#182632")
+                        background: focused ? Color.create("#262626") : Color.create("#111111")
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
@@ -1352,7 +1352,7 @@ Page {
                         Label {
                             text: "+1684"
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: Color.create("#8c9aa5")
+                            textStyle.color: Color.create("#8f8f8f")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1361,7 +1361,7 @@ Page {
                     Container {
                         preferredHeight: 1
                         horizontalAlignment: HorizontalAlignment.Fill
-                        background: Color.create("#0f2029")
+                        background: Color.create("#151515")
                     }
 
                     Container {
@@ -1369,7 +1369,7 @@ Page {
                         preferredHeight: 96
                         horizontalAlignment: HorizontalAlignment.Fill
                         focusPolicy: FocusPolicy.KeyAndTouch
-                        background: focused ? Color.create("#263b48") : Color.create("#182632")
+                        background: focused ? Color.create("#262626") : Color.create("#111111")
                         gestureHandlers: [
                             TapHandler {
                                 onTapped: {
@@ -1403,7 +1403,7 @@ Page {
                         Label {
                             text: "+82"
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: Color.create("#8c9aa5")
+                            textStyle.color: Color.create("#8f8f8f")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Medium
                         }
@@ -1415,7 +1415,7 @@ Page {
         Container {
             id: codePane
             visible: !authorized && app.authStateKnown && authScreen == "code"
-            background: Color.create("#182632")
+            background: Color.create("#111111")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
             layoutProperties: StackLayoutProperties {
@@ -1425,7 +1425,7 @@ Page {
             }
 
             Container {
-                background: Color.create("#202f3b")
+                background: Color.create("#1b1b1b")
                 horizontalAlignment: HorizontalAlignment.Fill
                 leftPadding: 30
                 rightPadding: 10
@@ -1458,7 +1458,7 @@ Page {
 
                 Label {
                     text: "코드"
-                    textStyle.color: Color.create("#9aa7b1")
+                    textStyle.color: Color.create("#9a9a9a")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
@@ -1476,14 +1476,14 @@ Page {
                 Container {
                     preferredHeight: 4
                     horizontalAlignment: HorizontalAlignment.Fill
-                    background: Color.create("#63c8f2")
+                    background: Color.create("#2e2e2e")
                 }
 
                 Label {
                     text: codeDeliveryText
                     topMargin: 28
                     multiline: true
-                    textStyle.color: Color.create("#8b98a2")
+                    textStyle.color: Color.create("#8a8a8a")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.Small
                 }
@@ -1542,7 +1542,7 @@ Page {
 
             Container {
                 id: mainTopBar
-                background: Color.create("#1c2a37")
+                background: Color.create("#101010")
                 leftPadding: 18
                 rightPadding: 18
                 topPadding: 0
@@ -1574,7 +1574,7 @@ Page {
                 Container {
                     verticalAlignment: VerticalAlignment.Fill
                     horizontalAlignment: HorizontalAlignment.Center
-                    preferredWidth: 300
+                    preferredWidth: 150
                     layout: StackLayout {
                         orientation: LayoutOrientation.LeftToRight
                     }
@@ -1582,12 +1582,12 @@ Page {
                     Container {
                         id: chatsTab
                         property bool tabFocused: false
-                        horizontalAlignment: HorizontalAlignment.Right
+                        horizontalAlignment: HorizontalAlignment.Center
                         verticalAlignment: VerticalAlignment.Fill
                         preferredWidth: 150
                         focusPolicy: FocusPolicy.KeyAndTouch
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: tabFocused ? Color.create("#007da8") : Color.Transparent
+                        background: tabFocused ? Color.create("#2c2c2c") : Color.Transparent
                         layout: DockLayout {
                         }
                         onFocusedChanged: {
@@ -1607,7 +1607,7 @@ Page {
                             text: "대화"
                             horizontalAlignment: HorizontalAlignment.Center
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: (activeTab == 2 || focusedTopTab == 2) ? Color.White : Color.create("#a8b2bb")
+                            textStyle.color: (activeTab == 2 || focusedTopTab == 2) ? Color.White : Color.create("#9b9b9b")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Medium
@@ -1652,13 +1652,15 @@ Page {
 
                     Container {
                         id: callsTab
+                        visible: false
+                        enabled: false
                         property bool tabFocused: false
                         horizontalAlignment: HorizontalAlignment.Left
                         verticalAlignment: VerticalAlignment.Fill
-                        preferredWidth: 150
-                        focusPolicy: FocusPolicy.KeyAndTouch
+                        preferredWidth: 0
+                        focusPolicy: FocusPolicy.None
                         navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: tabFocused ? Color.create("#007da8") : Color.Transparent
+                        background: tabFocused ? Color.create("#2c2c2c") : Color.Transparent
                         layout: DockLayout {
                         }
                         onFocusedChanged: {
@@ -1678,7 +1680,7 @@ Page {
                             text: "전화"
                             horizontalAlignment: HorizontalAlignment.Center
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: (activeTab == 1 || focusedTopTab == 1) ? Color.White : Color.create("#a8b2bb")
+                            textStyle.color: (activeTab == 1 || focusedTopTab == 1) ? Color.White : Color.create("#9b9b9b")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Medium
@@ -1744,7 +1746,7 @@ Page {
 
             Container {
                 visible: activeTab == 2
-                background: Color.create("#071014")
+                background: Color.create("#050505")
                 horizontalAlignment: HorizontalAlignment.Fill
                 verticalAlignment: VerticalAlignment.Fill
                 layoutProperties: StackLayoutProperties {
@@ -1755,7 +1757,7 @@ Page {
 
                 Container {
                     visible: false
-                    background: Color.create("#0b1d24")
+                    background: Color.create("#101010")
                     leftPadding: 12
                     rightPadding: 12
                     topPadding: 8
@@ -1864,7 +1866,7 @@ Page {
                                 }
 
                                 Container {
-                                    background: itemRoot.rowFocused ? Color.create("#20303a") : Color.create("#17242f")
+                                    background: itemRoot.rowFocused ? Color.create("#1d1d1d") : Color.create("#090909")
                                     horizontalAlignment: HorizontalAlignment.Fill
                                     topPadding: 0
                                     bottomPadding: 0
@@ -1874,7 +1876,7 @@ Page {
                                     Container {
                                         visible: itemRoot.rowFocused
                                         preferredHeight: 2
-                                        background: Color.create("#6ec6e6")
+                                        background: Color.create("#5a5a5a")
                                         horizontalAlignment: HorizontalAlignment.Fill
                                     }
 
@@ -1890,7 +1892,7 @@ Page {
 
                                         Container {
                                             preferredWidth: itemRoot.rowFocused ? 8 : 0
-                                            background: itemRoot.rowFocused ? Color.create("#6ec6e6") : Color.Transparent
+                                            background: itemRoot.rowFocused ? Color.create("#5a5a5a") : Color.Transparent
                                             verticalAlignment: VerticalAlignment.Fill
                                         }
 
@@ -1898,14 +1900,17 @@ Page {
                                             preferredWidth: 86
                                             preferredHeight: 86
                                             leftMargin: 12
-                                            background: Color.create(ListItemData.avatarColor ? ListItemData.avatarColor : "#35a7df")
                                             verticalAlignment: VerticalAlignment.Center
+                                            clipContentToBounds: true
+                                            layout: DockLayout {
+                                            }
 
                                             ImageView {
-                                                visible: ListItemData.avatarSource && ListItemData.avatarSource.length > 0
                                                 preferredWidth: 86
                                                 preferredHeight: 86
-                                                imageSource: ListItemData.avatarSource
+                                                imageSource: (ListItemData.avatarSource && ListItemData.avatarSource.length > 0)
+                                                        ? ListItemData.avatarSource
+                                                        : ListItemData.avatarCircleSource
                                                 horizontalAlignment: HorizontalAlignment.Center
                                                 verticalAlignment: VerticalAlignment.Center
                                                 scalingMethod: ScalingMethod.AspectFill
@@ -1961,7 +1966,7 @@ Page {
 
                                             Label {
                                                 text: ListItemData.lastText
-                                                textStyle.color: Color.create("#9aa7b1")
+                                                textStyle.color: Color.create("#9a9a9a")
                                                 textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontSize: FontSize.Small
                                                 multiline: false
@@ -1976,7 +1981,7 @@ Page {
                                             Label {
                                                 text: ListItemData.dateText
                                                 horizontalAlignment: HorizontalAlignment.Right
-                                                textStyle.color: Color.create("#91a4af")
+                                                textStyle.color: Color.create("#8f8f8f")
                                                 textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontSize: FontSize.XSmall
                                             }
@@ -1986,14 +1991,14 @@ Page {
                                                 text: "✓✓"
                                                 horizontalAlignment: HorizontalAlignment.Right
                                                 topMargin: 8
-                                                textStyle.color: Color.create("#62b7e8")
+                                                textStyle.color: Color.create("#a6a6a6")
                                                 textStyle.base: pretendardTextStyle.style
                                                 textStyle.fontSize: FontSize.Small
                                             }
 
                                             Container {
                                                 visible: ListItemData.unreadText && ListItemData.unreadText.length > 0
-                                                background: Color.create("#1fa7dc")
+                                                background: Color.create("#3a3a3a")
                                                 preferredWidth: 40
                                                 preferredHeight: 28
                                                 horizontalAlignment: HorizontalAlignment.Right
@@ -2015,7 +2020,7 @@ Page {
                                     Container {
                                         visible: itemRoot.rowFocused
                                         preferredHeight: 2
-                                        background: Color.create("#6ec6e6")
+                                        background: Color.create("#5a5a5a")
                                         horizontalAlignment: HorizontalAlignment.Fill
                                     }
                                 }
@@ -2061,7 +2066,7 @@ Page {
                     text: "연락처가 없습니다."
                     multiline: true
                     textStyle.fontSize: FontSize.XSmall
-                    textStyle.color: Color.create("#86a6ae")
+                    textStyle.color: Color.create("#898989")
                     textStyle.base: pretendardTextStyle.style
                 }
             }
@@ -2244,7 +2249,7 @@ Page {
                                     }
 
                                     Container {
-                                        background: rowFocused ? Color.create("#0b95c4") : Color.create("#050505")
+                                        background: rowFocused ? Color.create("#2c2c2c") : Color.create("#050505")
                                         leftPadding: 0
                                         rightPadding: 18
                                         topPadding: 8
@@ -2256,7 +2261,7 @@ Page {
 
                                         Container {
                                             preferredWidth: rowFocused ? 7 : 3
-                                            background: rowFocused ? Color.create("#6ec6e6") : Color.Transparent
+                                            background: rowFocused ? Color.create("#5a5a5a") : Color.Transparent
                                             verticalAlignment: VerticalAlignment.Fill
                                         }
 
@@ -2318,7 +2323,7 @@ Page {
                 rightPadding: 16
                 topPadding: 12
                 bottomPadding: 12
-                background: Color.create("#081319")
+                background: Color.create("#050505")
                 horizontalAlignment: HorizontalAlignment.Fill
 
                 TextField {
@@ -2389,7 +2394,7 @@ Page {
                             }
 
                             Container {
-                                background: rowFocused ? Color.create("#20303a") : Color.create("#071014")
+                                background: rowFocused ? Color.create("#1d1d1d") : Color.create("#050505")
                                 leftPadding: 0
                                 rightPadding: 16
                                 topPadding: 10
@@ -2401,7 +2406,7 @@ Page {
 
                                 Container {
                                     preferredWidth: rowFocused ? 9 : 3
-                                    background: rowFocused ? Color.create("#6ec6e6") : Color.create("#102027")
+                                    background: rowFocused ? Color.create("#5a5a5a") : Color.create("#101010")
                                     verticalAlignment: VerticalAlignment.Fill
                                 }
 
@@ -2431,7 +2436,7 @@ Page {
 
                                     Label {
                                         text: ListItemData.lastText
-                                        textStyle.color: Color.create("#8aa2aa")
+                                        textStyle.color: Color.create("#8f8f8f")
                                         textStyle.base: pretendardTextStyle.style
                                         textStyle.fontSize: FontSize.XSmall
                                         multiline: false
@@ -2486,7 +2491,7 @@ Page {
                             highlightAppearance: HighlightAppearance.None
 
                             Container {
-                                background: Color.create("#071014")
+                                background: Color.create("#050505")
                                 leftPadding: 14
                                 rightPadding: 14
                                 topPadding: 6
@@ -2494,7 +2499,7 @@ Page {
                                 horizontalAlignment: HorizontalAlignment.Fill
 
                                 Container {
-                                    background: ListItemData.outgoing ? Color.create("#16323a") : Color.create("#111d22")
+                                    background: ListItemData.outgoing ? Color.create("#181818") : Color.create("#101010")
                                     leftPadding: 12
                                     rightPadding: 12
                                     topPadding: 8
@@ -2504,7 +2509,7 @@ Page {
                                     Label {
                                         visible: !ListItemData.outgoing
                                         text: ListItemData.sender
-                                        textStyle.color: Color.create("#8ec7d8")
+                                        textStyle.color: Color.create("#b0b0b0")
                                         textStyle.base: pretendardTextStyle.style
                                         textStyle.fontSize: FontSize.XXSmall
                                         textStyle.fontWeight: FontWeight.Normal
@@ -2522,7 +2527,7 @@ Page {
                                     Label {
                                         text: ListItemData.dateText
                                         horizontalAlignment: HorizontalAlignment.Right
-                                        textStyle.color: Color.create("#8aa2aa")
+                                        textStyle.color: Color.create("#8f8f8f")
                                         textStyle.base: pretendardTextStyle.style
                                         textStyle.fontSize: FontSize.XXSmall
                                     }
@@ -2534,7 +2539,7 @@ Page {
             }
 
             Container {
-                background: Color.create("#0a171c")
+                background: Color.create("#080808")
                 leftPadding: 8
                 rightPadding: 8
                 topPadding: 8
@@ -2661,7 +2666,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             preferredWidth: 96
                             preferredHeight: 96
-                            background: Color.create("#0088cc")
+                            background: Color.create("#2a2a2a")
 
                             Label {
                                 text: currentChatTitle.length > 0 ? currentChatTitle.charAt(0).toUpperCase() : "T"
@@ -2752,14 +2757,14 @@ Page {
 
                         Label {
                             text: "계정"
-                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.color: Color.create("#868686")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             topMargin: 18
                         }
 
                         Container {
-                            background: Color.create("#101d24")
+                            background: Color.create("#141414")
                             horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: 14
                             rightPadding: 14
@@ -2772,7 +2777,7 @@ Page {
                             Container {
                                 preferredWidth: 58
                                 preferredHeight: 58
-                                background: Color.create("#35a7df")
+                                background: Color.create("#3a3a3a")
                                 verticalAlignment: VerticalAlignment.Center
 
                                 Label {
@@ -2803,7 +2808,7 @@ Page {
 
                                 Label {
                                     text: app.statusText
-                                    textStyle.color: Color.create("#7fb6c6")
+                                    textStyle.color: Color.create("#9a9a9a")
                                     textStyle.base: pretendardTextStyle.style
                                     textStyle.fontSize: FontSize.XXSmall
                                     multiline: false
@@ -2821,7 +2826,7 @@ Page {
 
                         Label {
                             text: "알림"
-                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.color: Color.create("#868686")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             topMargin: 18
@@ -2862,7 +2867,7 @@ Page {
                         Label {
                             visible: notificationModeMirror == "private_vps_push" && lastTelegramSyncTimeMirror.length > 0
                             text: "마지막 동기화: " + lastTelegramSyncTimeMirror
-                            textStyle.color: Color.create("#8aa2aa")
+                            textStyle.color: Color.create("#8f8f8f")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             multiline: true
@@ -2870,7 +2875,7 @@ Page {
 
                         Label {
                             text: "채팅"
-                            textStyle.color: Color.create("#7d8b96")
+                            textStyle.color: Color.create("#868686")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                             topMargin: 18
@@ -2928,7 +2933,7 @@ Page {
                         Label {
                             text: "저장한 메시지가 없습니다."
                             multiline: true
-                            textStyle.color: Color.create("#86a6ae")
+                            textStyle.color: Color.create("#898989")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
                         }
@@ -2939,7 +2944,7 @@ Page {
 
         Container {
             visible: page.localStatus.length > 0
-            background: Color.create("#061014")
+            background: Color.create("#050505")
             leftPadding: 16
             rightPadding: 16
             topPadding: 8
@@ -2950,7 +2955,7 @@ Page {
                 id: statusLabel
                 multiline: true
                 text: page.localStatus.length > 0 ? page.localStatus : app.statusText
-                textStyle.color: Color.create("#7fb6c6")
+                textStyle.color: Color.create("#9a9a9a")
                 textStyle.base: pretendardTextStyle.style
                 textStyle.fontSize: FontSize.XXSmall
             }

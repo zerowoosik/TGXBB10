@@ -141,7 +141,7 @@ private slots:
 private:
     void startBackend();
     void requestBackendVersionFromActiveProcess();
-    void requestChatsFromBackend();
+    void requestChatsFromBackend(bool showStatus = true);
     void requestHistoryFromBackend(const QString &chatId, bool clear);
     void handleBackendText(const QString &text);
     void handleBackendEvents(const QString &text);
@@ -183,6 +183,7 @@ private:
     bool m_backendVersionDiagnosticPending;
     bool m_simplePushRegistrationPending;
     bool m_chatsRequested;
+    bool m_silentChatRefresh;
     bool m_loadingChats;
     bool m_historyRequested;
     bool m_loadingHistory;

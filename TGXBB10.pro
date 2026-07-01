@@ -1,7 +1,7 @@
 APP_NAME = TGXBB10
 
 CONFIG += qt warn_on cascades10
-QT += network
+QT += network gui
 LIBS += -lcrypto
 
 include(config.pri)
