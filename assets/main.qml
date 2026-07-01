@@ -669,7 +669,7 @@ Page {
                 Label {
                     text: headerTitle()
                     textStyle.color: Color.White
-                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.fontWeight: FontWeight.Normal
                     textStyle.fontSize: FontSize.Medium
                     multiline: false
                 }
@@ -793,7 +793,7 @@ Page {
                     horizontalAlignment: HorizontalAlignment.Center
                     textStyle.color: Color.White
                     textStyle.fontSize: FontSize.Large
-                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.fontWeight: FontWeight.Normal
                 }
 
                 Button {
@@ -840,7 +840,7 @@ Page {
                     }
                     textStyle.color: Color.White
                     textStyle.fontSize: FontSize.Large
-                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.fontWeight: FontWeight.Normal
                 }
             }
 
@@ -989,7 +989,7 @@ Page {
                     }
                     textStyle.color: Color.White
                     textStyle.fontSize: FontSize.Large
-                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.fontWeight: FontWeight.Normal
                 }
             }
 
@@ -1412,7 +1412,7 @@ Page {
                     }
                     textStyle.color: Color.White
                     textStyle.fontSize: FontSize.Large
-                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.fontWeight: FontWeight.Normal
                 }
             }
 
@@ -1574,7 +1574,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: (activeTab == 2 || focusedTopTab == 2) ? Color.White : Color.create("#a8b2bb")
-                            textStyle.fontWeight: FontWeight.Bold
+                            textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1644,7 +1644,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             verticalAlignment: VerticalAlignment.Center
                             textStyle.color: (activeTab == 1 || focusedTopTab == 1) ? Color.White : Color.create("#a8b2bb")
-                            textStyle.fontWeight: FontWeight.Bold
+                            textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Medium
                         }
 
@@ -1881,7 +1881,7 @@ Page {
                                                 verticalAlignment: VerticalAlignment.Center
                                                 text: ListItemData.avatarInitials ? ListItemData.avatarInitials : "T"
                                                 textStyle.color: Color.White
-                                                textStyle.fontWeight: FontWeight.Bold
+                                                textStyle.fontWeight: FontWeight.Normal
                                                 textStyle.fontSize: FontSize.Large
                                             }
                                         }
@@ -1904,7 +1904,7 @@ Page {
                                                 Label {
                                                     text: ListItemData.title
                                                     textStyle.color: Color.White
-                                                    textStyle.fontWeight: FontWeight.Bold
+                                                    textStyle.fontWeight: FontWeight.Normal
                                                     textStyle.fontSize: FontSize.Medium
                                                     multiline: false
                                                     layoutProperties: StackLayoutProperties {
@@ -1964,7 +1964,7 @@ Page {
                                                     verticalAlignment: VerticalAlignment.Center
                                                     textStyle.color: Color.White
                                                     textStyle.fontSize: FontSize.XXSmall
-                                                    textStyle.fontWeight: FontWeight.Bold
+                                                    textStyle.fontWeight: FontWeight.Normal
                                                 }
                                             }
                                         }
@@ -2000,7 +2000,7 @@ Page {
                 Label {
                     text: "연락처"
                     textStyle.fontSize: FontSize.Large
-                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.fontWeight: FontWeight.Normal
                     textStyle.color: Color.White
                 }
 
@@ -2038,7 +2038,7 @@ Page {
                 Label {
                     text: "전화"
                     textStyle.fontSize: FontSize.Large
-                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.fontWeight: FontWeight.Normal
                     textStyle.color: Color.White
                 }
 
@@ -2147,7 +2147,7 @@ Page {
                             Label {
                                 text: "텔레그램 X BB10"
                                 textStyle.color: Color.White
-                                textStyle.fontWeight: FontWeight.Bold
+                                textStyle.fontWeight: FontWeight.Normal
                                 textStyle.fontSize: FontSize.Small
                             }
 
@@ -2231,7 +2231,7 @@ Page {
                                             Label {
                                                 text: ListItemData.title
                                                 textStyle.color: Color.White
-                                                textStyle.fontWeight: FontWeight.Bold
+                                                textStyle.fontWeight: FontWeight.Normal
                                                 textStyle.fontSize: FontSize.Small
                                                 multiline: false
                                             }
@@ -2374,7 +2374,7 @@ Page {
                                     Label {
                                         text: ListItemData.title
                                         textStyle.color: Color.White
-                                        textStyle.fontWeight: FontWeight.Bold
+                                        textStyle.fontWeight: FontWeight.Normal
                                         textStyle.fontSize: FontSize.Small
                                         multiline: false
                                     }
@@ -2455,7 +2455,7 @@ Page {
                                         text: ListItemData.sender
                                         textStyle.color: Color.create("#8ec7d8")
                                         textStyle.fontSize: FontSize.XXSmall
-                                        textStyle.fontWeight: FontWeight.Bold
+                                        textStyle.fontWeight: FontWeight.Normal
                                         multiline: false
                                     }
 
@@ -2615,7 +2615,7 @@ Page {
                                 verticalAlignment: VerticalAlignment.Center
                                 textStyle.color: Color.White
                                 textStyle.fontSize: FontSize.XLarge
-                                textStyle.fontWeight: FontWeight.Bold
+                                textStyle.fontWeight: FontWeight.Normal
                             }
                         }
 
@@ -2624,7 +2624,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             topMargin: 12
                             textStyle.color: Color.White
-                            textStyle.fontWeight: FontWeight.Bold
+                            textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Large
                         }
 
@@ -2690,7 +2690,7 @@ Page {
                             text: "설정"
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Large
-                            textStyle.fontWeight: FontWeight.Bold
+                            textStyle.fontWeight: FontWeight.Normal
                         }
 
                         Label {
@@ -2722,7 +2722,7 @@ Page {
                                     horizontalAlignment: HorizontalAlignment.Center
                                     verticalAlignment: VerticalAlignment.Center
                                     textStyle.color: Color.White
-                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.fontWeight: FontWeight.Normal
                                     textStyle.fontSize: FontSize.Medium
                                 }
                             }
@@ -2737,7 +2737,7 @@ Page {
                                 Label {
                                     text: "텔레그램 X BB10"
                                     textStyle.color: Color.White
-                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.fontWeight: FontWeight.Normal
                                     textStyle.fontSize: FontSize.Small
                                 }
 
@@ -2855,7 +2855,7 @@ Page {
                             text: "저장한 메시지"
                             textStyle.color: Color.White
                             textStyle.fontSize: FontSize.Large
-                            textStyle.fontWeight: FontWeight.Bold
+                            textStyle.fontWeight: FontWeight.Normal
                         }
 
                         Label {
