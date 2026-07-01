@@ -2554,16 +2554,17 @@ Page {
 
                                 Container {
                                     visible: !ListItemData.outgoing
-                                    preferredWidth: page.groupIncomingBubbleInset
-                                    minWidth: page.groupIncomingBubbleInset
-                                    maxWidth: page.groupIncomingBubbleInset
+                                    preferredWidth: 64
+                                    minWidth: 64
+                                    maxWidth: 64
                                     preferredHeight: 50
                                     verticalAlignment: VerticalAlignment.Bottom
                                     layout: DockLayout {
                                     }
 
                                     Container {
-                                        visible: ListItemData.showSenderAvatar
+                                        visible: true
+                                        opacity: ListItemData.showSenderAvatar ? 1.0 : 0.01
                                         preferredWidth: 46
                                         minWidth: 46
                                         maxWidth: 46
