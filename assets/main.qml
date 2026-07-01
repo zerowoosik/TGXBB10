@@ -2541,66 +2541,67 @@ Page {
                                 topPadding: 6
                                 bottomPadding: 6
                                 horizontalAlignment: HorizontalAlignment.Fill
-                                layout: DockLayout {
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
                                 }
 
                                 Container {
-                                    horizontalAlignment: HorizontalAlignment.Fill
-                                    verticalAlignment: VerticalAlignment.Center
+                                    visible: ListItemData.outgoing
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
+                                    }
+                                }
+
+                                Container {
+                                    visible: !ListItemData.outgoing
+                                    preferredWidth: page.groupIncomingBubbleInset
+                                    minWidth: page.groupIncomingBubbleInset
+                                    maxWidth: page.groupIncomingBubbleInset
+                                    preferredHeight: 50
+                                    verticalAlignment: VerticalAlignment.Bottom
                                     layout: DockLayout {
                                     }
 
                                     Container {
-                                        visible: !ListItemData.outgoing
-                                        preferredWidth: 56
-                                        minWidth: 56
-                                        maxWidth: 56
-                                        preferredHeight: 50
-                                        horizontalAlignment: HorizontalAlignment.Left
+                                        visible: ListItemData.showSenderAvatar
+                                        preferredWidth: 46
+                                        minWidth: 46
+                                        maxWidth: 46
+                                        preferredHeight: 46
+                                        horizontalAlignment: HorizontalAlignment.Center
                                         verticalAlignment: VerticalAlignment.Bottom
                                         layout: DockLayout {
                                         }
 
-                                        Container {
-                                            visible: ListItemData.showSenderAvatar
+                                        ImageView {
+                                            imageSource: ListItemData.senderAvatarSource && ListItemData.senderAvatarSource.length > 0 ? ListItemData.senderAvatarSource : ListItemData.senderAvatarCircleSource
                                             preferredWidth: 46
-                                            minWidth: 46
-                                            maxWidth: 46
                                             preferredHeight: 46
+                                            scalingMethod: ScalingMethod.AspectFill
+                                        }
+
+                                        Label {
+                                            visible: !(ListItemData.senderAvatarSource && ListItemData.senderAvatarSource.length > 0)
+                                            text: ListItemData.senderInitials ? ListItemData.senderInitials : "T"
                                             horizontalAlignment: HorizontalAlignment.Center
-                                            verticalAlignment: VerticalAlignment.Bottom
-                                            layout: DockLayout {
-                                            }
-
-                                            ImageView {
-                                                imageSource: ListItemData.senderAvatarSource && ListItemData.senderAvatarSource.length > 0 ? ListItemData.senderAvatarSource : ListItemData.senderAvatarCircleSource
-                                                preferredWidth: 46
-                                                preferredHeight: 46
-                                                scalingMethod: ScalingMethod.AspectFill
-                                            }
-
-                                            Label {
-                                                visible: !(ListItemData.senderAvatarSource && ListItemData.senderAvatarSource.length > 0)
-                                                text: ListItemData.senderInitials ? ListItemData.senderInitials : "T"
-                                                horizontalAlignment: HorizontalAlignment.Center
-                                                verticalAlignment: VerticalAlignment.Center
-                                                textStyle.color: Color.White
-                                                textStyle.base: pretendardTextStyle.style
-                                                textStyle.fontWeight: FontWeight.Normal
-                                                textStyle.fontSize: FontSize.Small
-                                            }
+                                            verticalAlignment: VerticalAlignment.Center
+                                            textStyle.color: Color.White
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontWeight: FontWeight.Normal
+                                            textStyle.fontSize: FontSize.Small
                                         }
                                     }
+                                }
 
-                                    Container {
-                                        background: ListItemData.outgoing ? Color.create("#2f6dff") : Color.create("#101010")
-                                        leftPadding: 16
-                                        rightPadding: 16
-                                        topPadding: 10
-                                        bottomPadding: 9
-                                        horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
-                                        leftMargin: !ListItemData.outgoing ? page.groupIncomingBubbleInset : 0
-                                        maxWidth: page.messageBubbleMaxWidth(ListItemData.outgoing)
+                                Container {
+                                    background: ListItemData.outgoing ? Color.create("#2f6dff") : Color.create("#101010")
+                                    leftPadding: 16
+                                    rightPadding: 16
+                                    topPadding: 10
+                                    bottomPadding: 9
+                                    horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
+                                    verticalAlignment: VerticalAlignment.Center
+                                    maxWidth: page.messageBubbleMaxWidth(ListItemData.outgoing)
 
                                         Label {
                                             visible: ListItemData.showSenderName && ListItemData.sender && ListItemData.sender.length > 0
@@ -2672,6 +2673,12 @@ Page {
                                             textStyle.base: pretendardTextStyle.style
                                             textStyle.fontSize: FontSize.XXSmall
                                         }
+                                }
+
+                                Container {
+                                    visible: !ListItemData.outgoing
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
                                     }
                                 }
                             }
