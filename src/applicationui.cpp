@@ -1421,6 +1421,21 @@ QString avatarCircleSourceForText(const QString &text)
     return QString::fromLatin1("asset:///avatars/avatar%1.png").arg(avatarBucketForText(text));
 }
 
+QString senderColorForText(const QString &text)
+{
+    static const char *kColors[] = {
+        "#d96ba8",
+        "#b985ff",
+        "#64a8ff",
+        "#5fd0a5",
+        "#ffb454",
+        "#ef767a",
+        "#76d7ea",
+        "#a3d977"
+    };
+    return QString::fromLatin1(kColors[avatarBucketForText(text)]);
+}
+
 QString avatarInitials(const QString &title)
 {
     const QString trimmed = title.trimmed();
@@ -1441,6 +1456,32 @@ QString avatarInitials(const QString &title)
         result = trimmed.at(0).toUpper();
     }
     return result;
+}
+
+void updateMessageGroupMarkers(ArrayDataModel *model)
+{
+    if (!model) {
+        return;
+    }
+
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        const bool outgoing = row.value(QString::fromLatin1("outgoing")).toBool();
+        bool showAvatar = !outgoing;
+        if (showAvatar && i + 1 < model->size()) {
+            const QVariantMap next = model->value(i + 1).toMap();
+            const bool nextOutgoing = next.value(QString::fromLatin1("outgoing")).toBool();
+            const QString sender = row.value(QString::fromLatin1("sender")).toString();
+            const QString nextSender = next.value(QString::fromLatin1("sender")).toString();
+            showAvatar = nextOutgoing || nextSender != sender;
+        }
+
+        if (row.value(QString::fromLatin1("showSenderAvatar")).toBool() == showAvatar) {
+            continue;
+        }
+        row.insert(QString::fromLatin1("showSenderAvatar"), showAvatar);
+        model->replace(i, QVariant(row));
+    }
 }
 
 bool isChatEventLine(const QString &line)
@@ -1584,6 +1625,25 @@ void updateChatAvatarSource(ArrayDataModel *model, const QString &photoSmallId, 
     }
 }
 
+void updateMessageAvatarSource(ArrayDataModel *model, const QString &photoSmallId, const QString &avatarSource)
+{
+    if (!model || photoSmallId.isEmpty() || avatarSource.isEmpty()) {
+        return;
+    }
+
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("senderPhotoSmallId")).toString() != photoSmallId) {
+            continue;
+        }
+        if (row.value(QString::fromLatin1("senderAvatarSource")).toString() == avatarSource) {
+            continue;
+        }
+        row.insert(QString::fromLatin1("senderAvatarSource"), avatarSource);
+        model->replace(i, QVariant(row));
+    }
+}
+
 bool replacePendingOutgoingDuplicate(ArrayDataModel *model, const QVariantMap &row)
 {
     if (!model || !row.value(QString::fromLatin1("outgoing")).toBool()) {
@@ -1718,7 +1778,7 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringLi
 }
 
 bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
-        QStringList *seenIds, bool chronological)
+        QStringList *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources = 0)
 {
     if (!model || currentChatId.isEmpty() || !isMessageEventLine(line)) {
         return false;
@@ -1759,22 +1819,49 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     const bool outgoing = jsonBoolValue(line, QString::fromLatin1("outgoing"),
             jsonBoolValue(line, QString::fromLatin1("is_outgoing")));
     const QString sendingState = jsonStringValue(line, QString::fromLatin1("sending_state"));
+    bool senderPhotoOk = false;
+    const qint64 senderPhotoSmallId = jsonIntegerValue(line, QString::fromLatin1("sender_photo_small_id"), &senderPhotoOk);
+    const QString senderPhotoSmallIdText = senderPhotoOk && senderPhotoSmallId > 0 ? QString::number(senderPhotoSmallId) : QString();
+    QString senderAvatarSource;
+    if (photoFileSources && !senderPhotoSmallIdText.isEmpty()) {
+        senderAvatarSource = photoFileSources->value(senderPhotoSmallIdText);
+    }
 
     QVariantMap row;
     row.insert(QString::fromLatin1("messageId"), messageIdText);
     row.insert(QString::fromLatin1("chatId"), chatIdText);
     row.insert(QString::fromLatin1("sender"), sender);
+    row.insert(QString::fromLatin1("senderColor"), senderColorForText(sender));
+    row.insert(QString::fromLatin1("senderInitials"), avatarInitials(sender));
+    row.insert(QString::fromLatin1("senderPhotoSmallId"), senderPhotoSmallIdText);
+    row.insert(QString::fromLatin1("senderAvatarSource"), senderAvatarSource);
+    row.insert(QString::fromLatin1("senderAvatarCircleSource"), avatarCircleSourceForText(sender));
     row.insert(QString::fromLatin1("text"), text);
     row.insert(QString::fromLatin1("contentType"), contentType);
     row.insert(QString::fromLatin1("dateText"), dateOk ? formatChatDate(date) : QString());
     row.insert(QString::fromLatin1("dateValue"), dateOk ? date : 0);
     row.insert(QString::fromLatin1("outgoing"), outgoing);
     row.insert(QString::fromLatin1("sendingState"), sendingState);
+    QString replyText = jsonStringValue(line, QString::fromLatin1("reply_text"));
+    if (replyText.isEmpty()) {
+        replyText = jsonStringValue(line, QString::fromLatin1("reply_to_text"));
+    }
+    if (replyText.isEmpty()) {
+        replyText = jsonStringValue(line, QString::fromLatin1("reply_preview"));
+    }
+    QString replySender = jsonStringValue(line, QString::fromLatin1("reply_sender"));
+    if (replySender.isEmpty()) {
+        replySender = jsonStringValue(line, QString::fromLatin1("reply_to_sender"));
+    }
+    row.insert(QString::fromLatin1("replyText"), replyText);
+    row.insert(QString::fromLatin1("replySender"), replySender);
+    row.insert(QString::fromLatin1("showSenderAvatar"), !outgoing);
 
     if (replacePendingOutgoingDuplicate(model, row)) {
         if (seenIds && !messageIdText.isEmpty()) {
             seenIds->append(messageIdText);
         }
+        updateMessageGroupMarkers(model);
         return false;
     }
 
@@ -1786,6 +1873,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     if (seenIds && !messageIdText.isEmpty()) {
         seenIds->append(messageIdText);
     }
+    updateMessageGroupMarkers(model);
     return true;
 }
 
@@ -3235,6 +3323,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 const QString fileIdText = QString::number(fileId);
                 m_photoFileSources.insert(fileIdText, source);
                 updateChatAvatarSource(m_chatModel, fileIdText, source);
+                updateMessageAvatarSource(m_messageModel, fileIdText, source);
                 appendLog(QString("profile photo ready: id=%1 source=%2").arg(fileIdText).arg(source));
             }
             continue;
@@ -3275,9 +3364,21 @@ void ApplicationUI::handleBackendEvents(const QString &text)
 
         const bool liveNewMessage = line.contains(QString::fromLatin1("\"type\":\"message_new\""))
                 || line.contains(QString::fromLatin1("\"type\": \"message_new\""));
-        if (appendMessageRowFromLine(m_messageModel, line, m_currentChatId, &m_seenMessageIds, !liveNewMessage)) {
+        if (appendMessageRowFromLine(m_messageModel, line, m_currentChatId, &m_seenMessageIds,
+                    !liveNewMessage, &m_photoFileSources)) {
             ++m_messageCount;
             emit messageCountChanged();
+            bool senderPhotoOk = false;
+            const qint64 senderPhotoSmallId = jsonIntegerValue(line, QString::fromLatin1("sender_photo_small_id"), &senderPhotoOk);
+            const QString senderPhotoIdText = senderPhotoOk && senderPhotoSmallId > 0 ? QString::number(senderPhotoSmallId) : QString();
+            if (!senderPhotoIdText.isEmpty() && !m_requestedPhotoFileIds.contains(senderPhotoIdText)
+                    && m_backend && m_backend->state() != QProcess::NotRunning) {
+                const QString command = QString("downloadp %1\n").arg(senderPhotoIdText);
+                m_backend->write(command.toLocal8Bit());
+                m_backend->waitForBytesWritten(50);
+                m_requestedPhotoFileIds.append(senderPhotoIdText);
+                appendLog(QString("async send command: downloadp %1 (sender photo)").arg(senderPhotoIdText));
+            }
             continue;
         }
 

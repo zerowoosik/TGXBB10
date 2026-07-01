@@ -21,6 +21,8 @@ Page {
     property string nativeActionMode: ""
     property string currentChatId: ""
     property string currentChatTitle: ""
+    property string currentChatType: ""
+    property bool currentChatGroup: false
     property string focusedChatId: ""
     property string localStatus: ""
     property string searchQuery: ""
@@ -37,6 +39,7 @@ Page {
     property string notificationModeMirror: app.notificationMode()
     property string wakeConnectionStateMirror: app.wakeConnectionState()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
+    property int messageInputLines: 1
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
@@ -143,7 +146,10 @@ Page {
             app.closeCurrentChat()
             currentChatId = ""
             currentChatTitle = ""
+            currentChatType = ""
+            currentChatGroup = false
             messageField.text = ""
+            updateMessageInputLines()
             setScreen("main")
             app.refreshChats()
         }
@@ -288,8 +294,29 @@ Page {
         localStatus = app.sendCurrentChatMessage(text)
         if (localStatus.indexOf("Sending") >= 0 || localStatus.indexOf("전송") >= 0) {
             messageField.text = ""
+            updateMessageInputLines()
             scrollMessagesToBottom()
         }
+    }
+
+    function updateMessageInputLinesForText(value) {
+        var text = value ? value : ""
+        var lines = text.length == 0 ? 1 : text.split("\n").length
+        if (lines < 1) {
+            lines = 1
+        }
+        if (lines > 3) {
+            lines = 3
+        }
+        messageInputLines = lines
+    }
+
+    function updateMessageInputLines() {
+        updateMessageInputLinesForText(messageField ? messageField.text : "")
+    }
+
+    function messageInputPreferredHeight() {
+        return 58 + ((messageInputLines - 1) * 32)
     }
 
     function scrollMessagesToBottom() {
@@ -306,6 +333,8 @@ Page {
         showMainMenu = false
         currentChatId = ""
         currentChatTitle = ""
+        currentChatType = ""
+        currentChatGroup = false
         focusedChatId = ""
         searchQuery = ""
         activeTab = 2
@@ -355,6 +384,8 @@ Page {
             focusedChatId = row.chatId
             currentChatId = row.chatId
             currentChatTitle = row.title
+            currentChatType = row.chatType ? row.chatType : ""
+            currentChatGroup = currentChatType.indexOf("group") >= 0 || currentChatType.indexOf("channel") >= 0
             nativeActionMode = ""
             showMainMenu = false
             screen = "chat"
@@ -708,7 +739,7 @@ Page {
             }
 
             ImageButton {
-                visible: authorized && inChat
+                visible: false
                 preferredWidth: 52
                 preferredHeight: 52
                 defaultImageSource: "asset:///icons/phone.png"
@@ -1958,9 +1989,10 @@ Page {
                                                 ImageView {
                                                     visible: ListItemData.muted
                                                     imageSource: "asset:///icons/mute.png"
-                                                    preferredWidth: 24
-                                                    preferredHeight: 24
+                                                    preferredWidth: 42
+                                                    preferredHeight: 42
                                                     verticalAlignment: VerticalAlignment.Center
+                                                    scalingMethod: ScalingMethod.AspectFit
                                                 }
                                             }
 
@@ -1989,8 +2021,8 @@ Page {
                                             ImageView {
                                                 visible: ListItemData.lastOutgoing
                                                 imageSource: "asset:///icons/check_double.png"
-                                                preferredWidth: 42
-                                                preferredHeight: 24
+                                                preferredWidth: 58
+                                                preferredHeight: 34
                                                 horizontalAlignment: HorizontalAlignment.Right
                                                 verticalAlignment: VerticalAlignment.Center
                                                 topMargin: 8
@@ -2493,44 +2525,137 @@ Page {
 
                             Container {
                                 background: Color.create("#050505")
-                                leftPadding: 14
-                                rightPadding: 14
+                                leftPadding: ListItemData.outgoing ? 98 : 14
+                                rightPadding: ListItemData.outgoing ? 14 : 98
                                 topPadding: 6
                                 bottomPadding: 6
                                 horizontalAlignment: HorizontalAlignment.Fill
+                                layout: DockLayout {
+                                }
 
                                 Container {
-                                    background: ListItemData.outgoing ? Color.create("#181818") : Color.create("#101010")
-                                    leftPadding: 12
-                                    rightPadding: 12
-                                    topPadding: 8
-                                    bottomPadding: 8
                                     horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
-
-                                    Label {
-                                        visible: !ListItemData.outgoing
-                                        text: ListItemData.sender
-                                        textStyle.color: Color.create("#b0b0b0")
-                                        textStyle.base: pretendardTextStyle.style
-                                        textStyle.fontSize: FontSize.XXSmall
-                                        textStyle.fontWeight: FontWeight.Normal
-                                        multiline: false
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
                                     }
 
-                                    Label {
-                                        text: ListItemData.text
-                                        multiline: true
-                                        textStyle.color: Color.White
-                                        textStyle.base: pretendardTextStyle.style
-                                        textStyle.fontSize: FontSize.Small
+                                    Container {
+                                        visible: !ListItemData.outgoing && page.currentChatGroup
+                                        preferredWidth: 56
+                                        preferredHeight: 50
+                                        rightMargin: 8
+                                        verticalAlignment: VerticalAlignment.Bottom
+                                        layout: DockLayout {
+                                        }
+
+                                        Container {
+                                            visible: ListItemData.showSenderAvatar
+                                            preferredWidth: 46
+                                            preferredHeight: 46
+                                            horizontalAlignment: HorizontalAlignment.Center
+                                            verticalAlignment: VerticalAlignment.Bottom
+                                            layout: DockLayout {
+                                            }
+
+                                            ImageView {
+                                                imageSource: ListItemData.senderAvatarSource && ListItemData.senderAvatarSource.length > 0 ? ListItemData.senderAvatarSource : ListItemData.senderAvatarCircleSource
+                                                preferredWidth: 46
+                                                preferredHeight: 46
+                                                scalingMethod: ScalingMethod.AspectFill
+                                            }
+
+                                            Label {
+                                                visible: !(ListItemData.senderAvatarSource && ListItemData.senderAvatarSource.length > 0)
+                                                text: ListItemData.senderInitials ? ListItemData.senderInitials : "T"
+                                                horizontalAlignment: HorizontalAlignment.Center
+                                                verticalAlignment: VerticalAlignment.Center
+                                                textStyle.color: Color.White
+                                                textStyle.base: pretendardTextStyle.style
+                                                textStyle.fontWeight: FontWeight.Normal
+                                                textStyle.fontSize: FontSize.Small
+                                            }
+                                        }
                                     }
 
-                                    Label {
-                                        text: ListItemData.dateText
-                                        horizontalAlignment: HorizontalAlignment.Right
-                                        textStyle.color: Color.create("#8f8f8f")
-                                        textStyle.base: pretendardTextStyle.style
-                                        textStyle.fontSize: FontSize.XXSmall
+                                    Container {
+                                        background: ListItemData.outgoing ? Color.create("#2f6dff") : Color.create("#101010")
+                                        leftPadding: 16
+                                        rightPadding: 16
+                                        topPadding: 10
+                                        bottomPadding: 9
+                                        horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
+
+                                        Label {
+                                            visible: !ListItemData.outgoing && page.currentChatGroup
+                                            text: ListItemData.sender
+                                            textStyle.color: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#b0b0b0")
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontSize: FontSize.XXSmall
+                                            textStyle.fontWeight: FontWeight.Normal
+                                            multiline: false
+                                        }
+
+                                        Container {
+                                            visible: ListItemData.replyText && ListItemData.replyText.length > 0
+                                            topMargin: 2
+                                            bottomMargin: 7
+                                            leftPadding: 9
+                                            rightPadding: 9
+                                            topPadding: 6
+                                            bottomPadding: 6
+                                            background: ListItemData.outgoing ? Color.create("#2459d6") : Color.create("#241a22")
+                                            horizontalAlignment: HorizontalAlignment.Fill
+                                            layout: StackLayout {
+                                                orientation: LayoutOrientation.LeftToRight
+                                            }
+
+                                            Container {
+                                                background: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#d96ba8")
+                                                preferredWidth: 4
+                                                verticalAlignment: VerticalAlignment.Fill
+                                            }
+
+                                            Container {
+                                                leftMargin: 8
+                                                layoutProperties: StackLayoutProperties {
+                                                    spaceQuota: 1
+                                                }
+
+                                                Label {
+                                                    visible: ListItemData.replySender && ListItemData.replySender.length > 0
+                                                    text: ListItemData.replySender
+                                                    textStyle.color: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#d96ba8")
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.XXSmall
+                                                    multiline: false
+                                                }
+
+                                                Label {
+                                                    text: ListItemData.replyText
+                                                    textStyle.color: Color.create("#d7d7d7")
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.XXSmall
+                                                    multiline: false
+                                                }
+                                            }
+                                        }
+
+                                        Label {
+                                            text: ListItemData.text
+                                            multiline: true
+                                            textStyle.color: Color.White
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontSize: FontSize.Small
+                                        }
+
+                                        Label {
+                                            text: ListItemData.dateText
+                                            horizontalAlignment: HorizontalAlignment.Right
+                                            textStyle.color: ListItemData.outgoing ? Color.create("#d9e6ff") : Color.create("#8f8f8f")
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontSize: FontSize.XXSmall
+                                        }
                                     }
                                 }
                             }
@@ -2581,7 +2706,7 @@ Page {
                         hintText: "메시지"
                         inputMode: TextAreaInputMode.Chat
                         textFormat: TextFormat.Auto
-                        preferredHeight: 92
+                        preferredHeight: page.messageInputPreferredHeight()
                         focusHighlightEnabled: true
                         verticalAlignment: VerticalAlignment.Center
                         horizontalAlignment: HorizontalAlignment.Fill
@@ -2589,7 +2714,13 @@ Page {
                             spaceQuota: 1
                         }
                         autoSize {
-                            maxLineCount: 4
+                            maxLineCount: 3
+                        }
+                        onTextChanging: {
+                            page.updateMessageInputLinesForText(text)
+                        }
+                        onCreationCompleted: {
+                            page.updateMessageInputLines()
                         }
                         shortcuts: [
                             Shortcut {
