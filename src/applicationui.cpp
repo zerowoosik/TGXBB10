@@ -1458,6 +1458,104 @@ QString avatarInitials(const QString &title)
     return result;
 }
 
+QString messageRowSenderKey(const QVariantMap &row)
+{
+    const QString key = row.value(QString::fromLatin1("senderKey")).toString().trimmed();
+    if (!key.isEmpty()) {
+        return key;
+    }
+
+    const QString userId = row.value(QString::fromLatin1("senderUserId")).toString().trimmed();
+    if (!userId.isEmpty()) {
+        return QString::fromLatin1("u:%1").arg(userId);
+    }
+
+    const QString sender = row.value(QString::fromLatin1("sender")).toString().trimmed();
+    if (!sender.isEmpty()) {
+        return QString::fromLatin1("n:%1").arg(sender);
+    }
+    return QString::fromLatin1("unknown");
+}
+
+qint64 messageRowIdNumber(const QVariantMap &row, bool *ok)
+{
+    if (ok) {
+        *ok = false;
+    }
+
+    const QString id = row.value(QString::fromLatin1("messageId")).toString().trimmed();
+    if (id.isEmpty()) {
+        return 0;
+    }
+
+    bool localOk = false;
+    const qint64 value = id.toLongLong(&localOk);
+    if (ok) {
+        *ok = localOk;
+    }
+    return localOk ? value : 0;
+}
+
+bool messageRowComesAfter(const QVariantMap &existing, const QVariantMap &row)
+{
+    const qint64 existingDate = existing.value(QString::fromLatin1("dateValue")).toLongLong();
+    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
+    if (existingDate != rowDate) {
+        return existingDate > rowDate;
+    }
+
+    bool existingIdOk = false;
+    bool rowIdOk = false;
+    const qint64 existingId = messageRowIdNumber(existing, &existingIdOk);
+    const qint64 rowId = messageRowIdNumber(row, &rowIdOk);
+    if (existingIdOk && rowIdOk && existingId != rowId) {
+        return existingId > rowId;
+    }
+
+    const QString existingIdText = existing.value(QString::fromLatin1("messageId")).toString();
+    const QString rowIdText = row.value(QString::fromLatin1("messageId")).toString();
+    if (existingIdText != rowIdText) {
+        return existingIdText > rowIdText;
+    }
+    return false;
+}
+
+#ifndef QT_NO_DEBUG
+QString debugBoolText(bool value)
+{
+    return value ? QString::fromLatin1("yes") : QString::fromLatin1("no");
+}
+
+void appendMessageLayoutLog(ArrayDataModel *model, const QString &reason)
+{
+    appendLog(QString::fromLatin1("MSG_LAYOUT_BEGIN reason=%1 rows=%2")
+            .arg(reason)
+            .arg(model ? model->size() : 0));
+    if (!model) {
+        appendLog(QString::fromLatin1("MSG_LAYOUT_END"));
+        return;
+    }
+
+    for (int i = 0; i < model->size(); ++i) {
+        const QVariantMap row = model->value(i).toMap();
+        QString sender = row.value(QString::fromLatin1("sender")).toString();
+        sender.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        appendLog(QString::fromLatin1("MSG_LAYOUT row=%1 id=%2 date=%3 out=%4 senderKey=%5 sender=\"%6\" showName=%7 showAvatar=%8 photoId=%9 avatarSource=%10")
+                .arg(i)
+                .arg(row.value(QString::fromLatin1("messageId")).toString())
+                .arg(row.value(QString::fromLatin1("dateValue")).toLongLong())
+                .arg(debugBoolText(row.value(QString::fromLatin1("outgoing")).toBool()))
+                .arg(messageRowSenderKey(row))
+                .arg(sender.left(80))
+                .arg(debugBoolText(row.value(QString::fromLatin1("showSenderName")).toBool()))
+                .arg(debugBoolText(row.value(QString::fromLatin1("showSenderAvatar")).toBool()))
+                .arg(row.value(QString::fromLatin1("senderPhotoSmallId")).toString())
+                .arg(debugBoolText(!row.value(QString::fromLatin1("senderAvatarSource")).toString().isEmpty())));
+    }
+    appendLog(QString::fromLatin1("MSG_LAYOUT_END"));
+}
+#endif
+
 void updateMessageGroupMarkers(ArrayDataModel *model)
 {
     if (!model) {
@@ -1467,19 +1565,29 @@ void updateMessageGroupMarkers(ArrayDataModel *model)
     for (int i = 0; i < model->size(); ++i) {
         QVariantMap row = model->value(i).toMap();
         const bool outgoing = row.value(QString::fromLatin1("outgoing")).toBool();
+        const bool showSenderName = !outgoing
+                && !row.value(QString::fromLatin1("sender")).toString().trimmed().isEmpty();
         bool showAvatar = !outgoing;
         if (showAvatar && i + 1 < model->size()) {
             const QVariantMap next = model->value(i + 1).toMap();
             const bool nextOutgoing = next.value(QString::fromLatin1("outgoing")).toBool();
-            const QString sender = row.value(QString::fromLatin1("sender")).toString();
-            const QString nextSender = next.value(QString::fromLatin1("sender")).toString();
-            showAvatar = nextOutgoing || nextSender != sender;
+            showAvatar = nextOutgoing || messageRowSenderKey(next) != messageRowSenderKey(row);
         }
 
-        if (row.value(QString::fromLatin1("showSenderAvatar")).toBool() == showAvatar) {
+        if (row.value(QString::fromLatin1("showSenderAvatar")).toBool() == showAvatar
+                && row.value(QString::fromLatin1("showSenderName")).toBool() == showSenderName) {
             continue;
         }
+#ifndef QT_NO_DEBUG
+        appendLog(QString::fromLatin1("MSG_MARKER row=%1 id=%2 senderKey=%3 showName=%4 showAvatar=%5")
+                .arg(i)
+                .arg(row.value(QString::fromLatin1("messageId")).toString())
+                .arg(messageRowSenderKey(row))
+                .arg(debugBoolText(showSenderName))
+                .arg(debugBoolText(showAvatar)));
+#endif
         row.insert(QString::fromLatin1("showSenderAvatar"), showAvatar);
+        row.insert(QString::fromLatin1("showSenderName"), showSenderName);
         model->replace(i, QVariant(row));
     }
 }
@@ -1507,14 +1615,12 @@ void insertMessageRowChronological(ArrayDataModel *model, const QVariantMap &row
         return;
     }
 
-    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
     int insertAt = model->size();
     for (int i = 0; i < model->size(); ++i) {
         QVariantList indexPath;
         indexPath << i;
         const QVariantMap existing = model->data(indexPath).toMap();
-        const qint64 existingDate = existing.value(QString::fromLatin1("dateValue")).toLongLong();
-        if (existingDate > rowDate) {
+        if (messageRowComesAfter(existing, row)) {
             insertAt = i;
             break;
         }
@@ -1639,6 +1745,13 @@ void updateMessageAvatarSource(ArrayDataModel *model, const QString &photoSmallI
         if (row.value(QString::fromLatin1("senderAvatarSource")).toString() == avatarSource) {
             continue;
         }
+#ifndef QT_NO_DEBUG
+        appendLog(QString::fromLatin1("MSG_AVATAR_APPLY row=%1 id=%2 senderKey=%3 photoId=%4")
+                .arg(i)
+                .arg(row.value(QString::fromLatin1("messageId")).toString())
+                .arg(messageRowSenderKey(row))
+                .arg(photoSmallId));
+#endif
         row.insert(QString::fromLatin1("senderAvatarSource"), avatarSource);
         model->replace(i, QVariant(row));
     }
@@ -1807,12 +1920,18 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
         text = contentType.isEmpty() ? QString::fromLatin1("[message]") : contentType;
     }
 
+    bool senderOk = false;
+    const qint64 senderUserId = jsonIntegerValue(line, QString::fromLatin1("sender_user_id"), &senderOk);
+    const QString senderUserIdText = senderOk && senderUserId != 0 ? QString::number(senderUserId) : QString();
     QString sender = jsonStringValue(line, QString::fromLatin1("sender_name"));
     if (sender.isEmpty()) {
-        bool senderOk = false;
-        const qint64 senderUserId = jsonIntegerValue(line, QString::fromLatin1("sender_user_id"), &senderOk);
-        sender = senderOk ? QString("user %1").arg(senderUserId) : QString::fromLatin1("Telegram");
+        sender = !senderUserIdText.isEmpty()
+                ? QString("user %1").arg(senderUserIdText)
+                : QString::fromLatin1("Telegram");
     }
+    const QString senderKey = !senderUserIdText.isEmpty()
+            ? QString::fromLatin1("u:%1").arg(senderUserIdText)
+            : QString::fromLatin1("n:%1").arg(sender);
 
     bool dateOk = false;
     const qint64 date = jsonIntegerValue(line, QString::fromLatin1("date"), &dateOk);
@@ -1831,6 +1950,8 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("messageId"), messageIdText);
     row.insert(QString::fromLatin1("chatId"), chatIdText);
     row.insert(QString::fromLatin1("sender"), sender);
+    row.insert(QString::fromLatin1("senderUserId"), senderUserIdText);
+    row.insert(QString::fromLatin1("senderKey"), senderKey);
     row.insert(QString::fromLatin1("senderColor"), senderColorForText(sender));
     row.insert(QString::fromLatin1("senderInitials"), avatarInitials(sender));
     row.insert(QString::fromLatin1("senderPhotoSmallId"), senderPhotoSmallIdText);
@@ -1856,6 +1977,18 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("replyText"), replyText);
     row.insert(QString::fromLatin1("replySender"), replySender);
     row.insert(QString::fromLatin1("showSenderAvatar"), !outgoing);
+    row.insert(QString::fromLatin1("showSenderName"), !outgoing);
+
+#ifndef QT_NO_DEBUG
+    appendLog(QString::fromLatin1("MSG_ROW_PARSE id=%1 date=%2 out=%3 senderKey=%4 sender=\"%5\" photoId=%6 chronological=%7")
+            .arg(messageIdText)
+            .arg(dateOk ? date : 0)
+            .arg(debugBoolText(outgoing))
+            .arg(senderKey)
+            .arg(sender.left(80))
+            .arg(senderPhotoSmallIdText)
+            .arg(debugBoolText(chronological)));
+#endif
 
     if (replacePendingOutgoingDuplicate(model, row)) {
         if (seenIds && !messageIdText.isEmpty()) {
@@ -2845,6 +2978,11 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     m_historyRequested = false;
     m_loadingHistory = false;
     setStatusText(QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("chat") : title));
+#ifndef QT_NO_DEBUG
+    appendLog(QString::fromLatin1("MSG_OPEN chat=%1 title=\"%2\"")
+            .arg(m_currentChatId)
+            .arg(title.left(80)));
+#endif
     requestHistoryFromBackend(m_currentChatId, true);
 }
 
@@ -3388,6 +3526,10 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             if (chatOk && QString::number(chatId) == m_currentChatId) {
                 m_loadingHistory = false;
                 m_historyRequested = false;
+#ifndef QT_NO_DEBUG
+                appendMessageLayoutLog(m_messageModel,
+                        QString::fromLatin1("history_end chat=%1").arg(m_currentChatId));
+#endif
                 if (m_messageCount > 0) {
                     setStatusText(QString("Loaded %1 messages.").arg(m_messageCount));
                 } else {

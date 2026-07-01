@@ -2550,7 +2550,8 @@ Page {
                                         }
 
                                         Container {
-                                            visible: ListItemData.showSenderAvatar
+                                            visible: true
+                                            opacity: ListItemData.showSenderAvatar ? 1.0 : 0.0
                                             preferredWidth: 46
                                             preferredHeight: 46
                                             horizontalAlignment: HorizontalAlignment.Center
@@ -2587,7 +2588,7 @@ Page {
                                         horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
 
                                         Label {
-                                            visible: !ListItemData.outgoing && page.currentChatGroup
+                                            visible: ListItemData.showSenderName && page.currentChatGroup
                                             text: ListItemData.sender
                                             textStyle.color: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#b0b0b0")
                                             textStyle.base: pretendardTextStyle.style
