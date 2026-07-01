@@ -32,10 +32,10 @@ check-runtime:
 	@if exist lib\libstdc++.so.6 (powershell.exe -ExecutionPolicy Bypass -File tools\Check-TGXBB10-Runtime.ps1 -RuntimePath lib\libstdc++.so.6) else (echo WARNING: lib\libstdc++.so.6 is not bundled; device smoke test will probe system libstdc++.so.6.)
 
 icon-dev:
-	@echo "using existing icon.png for debug package"
+	@if exist icon-debug.png (copy /Y icon-debug.png icon.png >NUL && echo using icon-debug.png for debug package) else (echo WARNING: icon-debug.png missing; using existing icon.png for debug package)
 
 icon-release:
-	@echo "using existing icon.png for release package"
+	@if exist icon-release.png (copy /Y icon-release.png icon.png >NUL && echo using icon-release.png for release package) else (echo WARNING: icon-release.png missing; using existing icon.png for release package)
 
 debug: qmake
 	$(MAKE) -C arm debug
