@@ -1986,14 +1986,15 @@ Page {
                                                 textStyle.fontSize: FontSize.XSmall
                                             }
 
-                                            Label {
+                                            ImageView {
                                                 visible: ListItemData.lastOutgoing
-                                                text: "✓✓"
+                                                imageSource: "asset:///icons/check_double.png"
+                                                preferredWidth: 42
+                                                preferredHeight: 24
                                                 horizontalAlignment: HorizontalAlignment.Right
+                                                verticalAlignment: VerticalAlignment.Center
                                                 topMargin: 8
-                                                textStyle.color: Color.create("#a6a6a6")
-                                                textStyle.base: pretendardTextStyle.style
-                                                textStyle.fontSize: FontSize.Small
+                                                scalingMethod: ScalingMethod.AspectFit
                                             }
 
                                             Container {
