@@ -2551,7 +2551,7 @@ Page {
                                     }
 
                                     Container {
-                                        visible: !ListItemData.outgoing && page.currentChatGroup
+                                        visible: !ListItemData.outgoing
                                         preferredWidth: 56
                                         minWidth: 56
                                         maxWidth: 56
@@ -2599,11 +2599,11 @@ Page {
                                         topPadding: 10
                                         bottomPadding: 9
                                         horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
-                                        leftMargin: !ListItemData.outgoing && page.currentChatGroup ? page.groupIncomingBubbleInset : 0
+                                        leftMargin: !ListItemData.outgoing ? page.groupIncomingBubbleInset : 0
                                         maxWidth: page.messageBubbleMaxWidth(ListItemData.outgoing)
 
                                         Label {
-                                            visible: !ListItemData.outgoing && page.currentChatGroup
+                                            visible: ListItemData.showSenderName && ListItemData.sender && ListItemData.sender.length > 0
                                             text: ListItemData.sender
                                             textStyle.color: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#b0b0b0")
                                             textStyle.base: pretendardTextStyle.style
