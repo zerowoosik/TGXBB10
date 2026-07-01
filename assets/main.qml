@@ -2562,8 +2562,7 @@ Page {
                                         }
 
                                         Container {
-                                            visible: true
-                                            opacity: ListItemData.showSenderAvatar ? 1.0 : 0.0
+                                            visible: ListItemData.showSenderAvatar
                                             preferredWidth: 46
                                             minWidth: 46
                                             maxWidth: 46
@@ -2604,7 +2603,7 @@ Page {
                                         maxWidth: page.messageBubbleMaxWidth(ListItemData.outgoing)
 
                                         Label {
-                                            visible: ListItemData.showSenderName && page.currentChatGroup
+                                            visible: !ListItemData.outgoing && page.currentChatGroup
                                             text: ListItemData.sender
                                             textStyle.color: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#b0b0b0")
                                             textStyle.base: pretendardTextStyle.style
