@@ -2,6 +2,7 @@ arm/
 x86/
 outputs/
 docs/
+.omo/
 .bb10-build/
 *.bar
 *.log
