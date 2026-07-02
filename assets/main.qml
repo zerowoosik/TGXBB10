@@ -6,6 +6,7 @@
 
 import bb.cascades 1.4
 import bb.system 1.2
+import bb.cascades.pickers 1.0
 
 Page {
     id: page
@@ -44,7 +45,11 @@ Page {
     property int directIncomingBubbleMaxWidth: 608
     property int outgoingBubbleMaxWidth: 560
     property string imageViewerSource: ""
-    property int imageViewerZoom: 1
+    property real imageViewerZoom: 1.0
+    property real imageViewerPinchBaseZoom: 1.0
+    property string pendingMediaSaveSource: ""
+    property string pendingMediaSaveLocalPath: ""
+    property string pendingMediaSaveName: "telegram-file"
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
@@ -343,7 +348,8 @@ Page {
     function openImageViewer(source, fileId) {
         if (source && source.length > 0) {
             imageViewerSource = source
-            imageViewerZoom = 1
+            imageViewerZoom = 1.0
+            imageViewerPinchBaseZoom = 1.0
             imageViewerSheet.open()
             return
         }
@@ -357,15 +363,38 @@ Page {
     function closeImageViewer() {
         imageViewerSheet.close()
         imageViewerSource = ""
-        imageViewerZoom = 1
+        imageViewerZoom = 1.0
+        imageViewerPinchBaseZoom = 1.0
     }
 
-    function cycleImageViewerZoom() {
-        imageViewerZoom = imageViewerZoom >= 3 ? 1 : imageViewerZoom + 1
+    function setImageViewerZoom(zoom) {
+        if (zoom < 1.0) {
+            imageViewerZoom = 1.0
+        } else if (zoom > 5.0) {
+            imageViewerZoom = 5.0
+        } else {
+            imageViewerZoom = zoom
+        }
     }
 
     function imageViewerSize() {
-        return imageViewerZoom <= 1 ? 720 : 720 * imageViewerZoom
+        return imageViewerZoom <= 1.0 ? 720 : 720 * imageViewerZoom
+    }
+
+    function saveDocumentMedia(fileId, source, localPath, fileName) {
+        if (source && source.length > 0) {
+            pendingMediaSaveSource = source
+            pendingMediaSaveLocalPath = localPath ? localPath : ""
+            pendingMediaSaveName = fileName && fileName.length > 0 ? fileName : "telegram-file"
+            mediaSavePicker.defaultSaveFileNames = [ pendingMediaSaveName ]
+            mediaSavePicker.directories = [ "/accounts/1000/shared/downloads", "/accounts/1000/shared/documents", "/accounts/1000/shared/misc" ]
+            mediaSavePicker.open()
+            return
+        }
+        localStatus = app.downloadMediaFile(fileId ? fileId : "")
+        if (fileId && fileId.length > 0) {
+            localStatus = localStatus + " 완료되면 다시 눌러 저장 위치를 선택하세요."
+        }
     }
 
     function downloadMediaFile(fileId, source) {
@@ -388,7 +417,8 @@ Page {
         if (row.mediaType == "photo") {
             openImageViewer(row.mediaSource ? row.mediaSource : "", row.fileId ? row.fileId : "")
         } else if (row.mediaType == "document") {
-            downloadMediaFile(row.fileId ? row.fileId : "", row.mediaSource ? row.mediaSource : "")
+            saveDocumentMedia(row.fileId ? row.fileId : "", row.mediaSource ? row.mediaSource : "",
+                    row.mediaLocalPath ? row.mediaLocalPath : "", row.fileName ? row.fileName : "")
         } else if (row.mediaType == "video") {
             if (row.mediaSource && row.mediaSource.length > 0) {
                 openLocalMediaFile(row.mediaSource, row.mediaLocalPath ? row.mediaLocalPath : "")
@@ -740,7 +770,8 @@ Page {
 
             onClosed: {
                 page.imageViewerSource = ""
-                page.imageViewerZoom = 1
+                page.imageViewerZoom = 1.0
+                page.imageViewerPinchBaseZoom = 1.0
             }
 
             content: Page {
@@ -767,6 +798,16 @@ Page {
                             minHeight: 720
                             layout: DockLayout {
                             }
+                            gestureHandlers: [
+                                PinchHandler {
+                                    onPinchStarted: {
+                                        page.imageViewerPinchBaseZoom = page.imageViewerZoom
+                                    }
+                                    onPinchUpdated: {
+                                        page.setImageViewerZoom(page.imageViewerPinchBaseZoom * event.pinchRatio)
+                                    }
+                                }
+                            ]
 
                             ImageView {
                                 imageSource: page.imageViewerSource
@@ -789,14 +830,6 @@ Page {
                             orientation: LayoutOrientation.LeftToRight
                         }
 
-                        Button {
-                            text: page.imageViewerZoom + "x"
-                            preferredWidth: 100
-                            onClicked: {
-                                page.cycleImageViewerZoom()
-                            }
-                        }
-
                         Container {
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
@@ -814,6 +847,30 @@ Page {
                         }
                     }
                 }
+            }
+        },
+        FilePicker {
+            id: mediaSavePicker
+            mode: FilePickerMode.Saver
+            type: FileType.Other
+            title: "파일 저장"
+            allowOverwrite: true
+            directories: [ "/accounts/1000/shared/downloads", "/accounts/1000/shared/documents", "/accounts/1000/shared/misc" ]
+
+            onFileSelected: {
+                if (selectedFiles && selectedFiles.length > 0) {
+                    var sourcePath = page.pendingMediaSaveLocalPath && page.pendingMediaSaveLocalPath.length > 0
+                            ? page.pendingMediaSaveLocalPath : page.pendingMediaSaveSource
+                    page.localStatus = app.copyMediaFileTo(sourcePath, selectedFiles[0])
+                }
+                page.pendingMediaSaveSource = ""
+                page.pendingMediaSaveLocalPath = ""
+            }
+
+            onCanceled: {
+                page.pendingMediaSaveSource = ""
+                page.pendingMediaSaveLocalPath = ""
+                page.localStatus = "저장을 취소했습니다."
             }
         }
     ]
@@ -2917,7 +2974,7 @@ Page {
                                                 Label {
                                                     visible: (ListItemData.mediaSource && ListItemData.mediaSource.length > 0)
                                                             || (ListItemData.fileSizeText && ListItemData.fileSizeText.length > 0)
-                                                    text: ListItemData.mediaSource && ListItemData.mediaSource.length > 0 ? "다운로드됨" : ListItemData.fileSizeText
+                                                    text: ListItemData.mediaSource && ListItemData.mediaSource.length > 0 ? "저장 위치 선택" : ListItemData.fileSizeText
                                                     multiline: false
                                                     textStyle.color: Color.create("#9a9a9a")
                                                     textStyle.base: pretendardTextStyle.style

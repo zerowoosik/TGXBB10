@@ -72,6 +72,7 @@ public:
     Q_INVOKABLE void refreshCurrentChat();
     Q_INVOKABLE QString sendCurrentChatMessage(const QString &text);
     Q_INVOKABLE QString downloadMediaFile(const QString &fileId);
+    Q_INVOKABLE QString copyMediaFileTo(const QString &sourcePathOrUrl, const QString &destinationPathOrUrl);
     Q_INVOKABLE QString openLocalFile(const QString &pathOrSource);
     Q_INVOKABLE QString runCurrentChatAction(const QString &action);
     Q_INVOKABLE QString contactSyncPreference() const;

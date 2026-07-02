@@ -52,6 +52,7 @@ const char *kTdlibWrapperLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_wra
 const char *kTdlibWrapperExportLogPath = "/accounts/1000/shared/documents/tdlib_wrapper.log";
 const char *kBackendEventsPath = "/accounts/1000/shared/misc/TGXBB10/backend_events.jsonl";
 const char *kChatCachePath = "/accounts/1000/shared/misc/TGXBB10/chat_cache.jsonl";
+const char *kAvatarSourceCachePath = "/accounts/1000/shared/misc/TGXBB10/avatar_sources.tsv";
 const char *kTdlibLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib.log";
 const char *kTdlibMirrorLogPath = "/accounts/1000/shared/documents/tgxbb10_tdlib.log";
 const char *kTdlibInternalLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_internal.log";
@@ -1799,6 +1800,81 @@ QString localFileSourceForPath(const QString &path)
     return QString::fromLatin1("file://") + path;
 }
 
+QString localPathFromPathOrSource(const QString &pathOrSource)
+{
+    const QString value = pathOrSource.trimmed();
+    if (value.isEmpty()) {
+        return QString();
+    }
+    const QUrl sourceUrl(value);
+    if (sourceUrl.scheme() == QString::fromLatin1("file")) {
+        const QString path = sourceUrl.toLocalFile();
+        return path.isEmpty() ? value.mid(7) : path;
+    }
+    return value;
+}
+
+bool localPathExistsFromSource(const QString &source)
+{
+    const QString path = localPathFromPathOrSource(source);
+    return !path.isEmpty() && QFileInfo(path).exists();
+}
+
+void loadAvatarSourceCache(QMap<QString, QString> *photoFileSources)
+{
+    if (!photoFileSources) {
+        return;
+    }
+
+    QFile file(QString::fromLatin1(kAvatarSourceCachePath));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return;
+    }
+
+    int loaded = 0;
+    while (!file.atEnd()) {
+        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        const int tab = line.indexOf(QLatin1Char('\t'));
+        if (tab <= 0) {
+            continue;
+        }
+        const QString fileId = line.left(tab).trimmed();
+        const QString source = line.mid(tab + 1).trimmed();
+        if (!fileId.isEmpty() && localPathExistsFromSource(source)) {
+            photoFileSources->insert(fileId, source);
+            ++loaded;
+        }
+    }
+    if (loaded > 0) {
+        appendLog(QString::fromLatin1("avatar source cache load count=%1").arg(loaded));
+    }
+}
+
+void writeAvatarSourceCache(const QMap<QString, QString> &photoFileSources)
+{
+    ensureLogDir();
+    QFile file(QString::fromLatin1(kAvatarSourceCachePath));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        appendLog(QString::fromLatin1("avatar source cache write failed"));
+        return;
+    }
+
+    int written = 0;
+    for (QMap<QString, QString>::const_iterator it = photoFileSources.constBegin();
+            it != photoFileSources.constEnd(); ++it) {
+        if (it.key().trimmed().isEmpty() || !localPathExistsFromSource(it.value())) {
+            continue;
+        }
+        file.write(it.key().toLatin1());
+        file.write("\t");
+        file.write(it.value().toUtf8());
+        file.write("\n");
+        ++written;
+    }
+    file.flush();
+    appendLog(QString::fromLatin1("avatar source cache write count=%1").arg(written));
+}
+
 QString fileSizeText(qint64 bytes)
 {
     if (bytes <= 0) {
@@ -2740,6 +2816,7 @@ ApplicationUI::ApplicationUI() :
     appendMenuItem(m_mainMenuModel, "친구 초대", "초대 링크 보내기", "asset:///icons/user.png", "invite");
     appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
 
+    loadAvatarSourceCache(&m_photoFileSources);
     const int cachedChats = loadChatCacheIntoModel(m_chatModel, &m_seenChatIds, &m_chatCacheLines, &m_photoFileSources);
     if (cachedChats > 0) {
         m_chatCount = m_chatModel->size();
@@ -3711,17 +3788,51 @@ QString ApplicationUI::downloadMediaFile(const QString &fileId)
     return QString::fromUtf8("파일 다운로드를 시작했습니다.");
 }
 
-QString ApplicationUI::openLocalFile(const QString &pathOrSource)
+QString ApplicationUI::copyMediaFileTo(const QString &sourcePathOrUrl, const QString &destinationPathOrUrl)
 {
-    const QString value = pathOrSource.trimmed();
-    if (value.isEmpty()) {
-        return QString::fromUtf8("열 파일 정보가 없습니다.");
+    const QString sourcePath = localPathFromPathOrSource(sourcePathOrUrl);
+    const QString destinationPath = localPathFromPathOrSource(destinationPathOrUrl);
+    if (sourcePath.isEmpty() || destinationPath.isEmpty()) {
+        return QString::fromUtf8("저장할 파일 정보가 없습니다.");
     }
 
-    const QUrl sourceUrl(value);
-    QString path = sourceUrl.scheme() == QString::fromLatin1("file") ? sourceUrl.toLocalFile() : value;
+    const QFileInfo sourceInfo(sourcePath);
+    if (!sourceInfo.exists()) {
+        const QString message = QString::fromUtf8("파일이 아직 다운로드되지 않았습니다.");
+        appendLog(QString::fromLatin1("copy media source missing: %1").arg(sourcePath));
+        setStatusText(message);
+        return message;
+    }
+
+    const QFileInfo destinationInfo(destinationPath);
+    QDir().mkpath(destinationInfo.absolutePath());
+    if (destinationInfo.exists() && !QFile::remove(destinationInfo.absoluteFilePath())) {
+        const QString message = QString::fromUtf8("기존 파일을 덮어쓸 수 없습니다.");
+        appendLog(QString::fromLatin1("copy media remove failed: %1").arg(destinationInfo.absoluteFilePath()));
+        setStatusText(message);
+        return message;
+    }
+
+    if (!QFile::copy(sourceInfo.absoluteFilePath(), destinationInfo.absoluteFilePath())) {
+        const QString message = QString::fromUtf8("파일 저장에 실패했습니다.");
+        appendLog(QString::fromLatin1("copy media failed: %1 -> %2")
+                .arg(sourceInfo.absoluteFilePath()).arg(destinationInfo.absoluteFilePath()));
+        setStatusText(message);
+        return message;
+    }
+
+    const QString message = QString::fromUtf8("저장 완료: %1").arg(destinationInfo.absoluteFilePath());
+    appendLog(QString::fromLatin1("copy media saved: %1 -> %2")
+            .arg(sourceInfo.absoluteFilePath()).arg(destinationInfo.absoluteFilePath()));
+    setStatusText(message);
+    return message;
+}
+
+QString ApplicationUI::openLocalFile(const QString &pathOrSource)
+{
+    const QString path = localPathFromPathOrSource(pathOrSource);
     if (path.isEmpty()) {
-        path = value;
+        return QString::fromUtf8("열 파일 정보가 없습니다.");
     }
 
     const QFileInfo info(path);
@@ -3858,6 +3969,7 @@ void ApplicationUI::startBackend()
     m_requestedMediaFileIds.clear();
     m_photoFileSources.clear();
     m_mediaFileSources.clear();
+    loadAvatarSourceCache(&m_photoFileSources);
     if (!m_authorized) {
         setAuthStateKnown(false);
     }
@@ -4216,6 +4328,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     m_photoFileSources.insert(fileIdText, avatarSource);
                     updateChatAvatarSource(m_chatModel, fileIdText, avatarSource);
                     updateMessageAvatarSource(m_messageModel, fileIdText, avatarSource);
+                    writeAvatarSourceCache(m_photoFileSources);
                     appendLog(QString("profile photo ready: id=%1 source=%2").arg(fileIdText).arg(avatarSource));
                 }
             }
@@ -5682,6 +5795,7 @@ QString ApplicationUI::logout()
     const QString filesDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-files");
     const bool dbRemoved = removePathRecursively(dbDir);
     const bool filesRemoved = removePathRecursively(filesDir);
+    QFile::remove(QString::fromLatin1(kAvatarSourceCachePath));
     QDir().mkpath(dbDir);
     QDir().mkpath(filesDir);
 
