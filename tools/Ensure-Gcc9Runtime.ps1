@@ -9,14 +9,14 @@ $stampDir = Join-Path $projectRoot ".bb10-build\stamps"
 $stampPath = Join-Path $stampDir "gcc9-runtime.stamp"
 
 $inputs = @(
-  "src\tgbb_caller.c",
-  "tools\build_tgbb_caller_gcc9.ps1",
-  "tools\build_tgbb_caller_gcc9.sh",
+  "src\tdlib_wrapper.cpp",
+  "tools\build_tdlib_wrapper_gcc9.ps1",
+  "tools\build_tdlib_wrapper_gcc9.sh",
   ".bb10-build\tdlib-build\install-bb10\lib\libtdjson.so.1.8.65"
 ) | ForEach-Object { Join-Path $projectRoot $_ }
 
 $outputs = @(
-  "gcc9-runtime\tgbb_caller",
+  "gcc9-runtime\tdlib_wrapper",
   "gcc9-runtime\tdlib-gcc9\lib\libtdjson.so",
   "gcc9-runtime\tdlib-gcc9\lib\libtdjson.so.1.8.65",
   "gcc9-runtime\tdlib-compat\libtdjson.so.1.8.61"
@@ -70,7 +70,7 @@ if (-not $needsBuild) {
 }
 
 Write-Host ("GCC9 runtime rebuild required: {0}" -f $reason)
-& (Join-Path $projectRoot "tools\build_tgbb_caller_gcc9.ps1")
+& (Join-Path $projectRoot "tools\build_tdlib_wrapper_gcc9.ps1")
 if ($LASTEXITCODE -ne 0) {
   exit $LASTEXITCODE
 }

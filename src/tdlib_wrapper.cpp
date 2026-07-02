@@ -1,0 +1,2848 @@
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+typedef void *(*td_json_client_create_fn)(void);
+typedef void (*td_json_client_destroy_fn)(void *);
+typedef void (*td_json_client_send_fn)(void *, const char *);
+typedef const char *(*td_json_client_receive_fn)(void *, double);
+typedef const char *(*td_json_client_execute_fn)(void *, const char *);
+typedef void (*td_set_log_verbosity_level_fn)(int);
+
+namespace {
+
+const char *kDefaultLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_wrapper.log";
+const char *kExportLogPath = "/accounts/1000/shared/documents/tdlib_wrapper.log";
+const char *kDefaultTdlibInternalLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_internal.log";
+const char *kDefaultTdlibPath = "app/native/gcc9-runtime/tdlib-gcc9/lib/libtdjson.so.1.8.65";
+const char *kHostAppToken = "TGXBB10:tdlib_wrapper:20260702";
+
+const char *g_log_path = 0;
+const char *g_events_path = 0;
+std::map<long long, std::string> g_user_display_names;
+std::map<long long, long long> g_user_photo_small_ids;
+std::map<long long, std::string> g_chat_display_names;
+std::map<long long, long long> g_chat_photo_small_ids;
+std::set<long long> g_pending_user_requests;
+std::set<long long> g_pending_chat_requests;
+std::set<std::string> g_pending_reply_requests;
+
+std::string env_value(const char *name, const char *fallback);
+std::string json_escape(const std::string &input);
+void write_stdout_line(const std::string &line);
+
+struct TdApi {
+    void *handle;
+    td_json_client_create_fn create;
+    td_json_client_destroy_fn destroy;
+    td_json_client_send_fn send;
+    td_json_client_receive_fn receive;
+    td_json_client_execute_fn execute;
+    td_set_log_verbosity_level_fn set_log_verbosity_level;
+
+    TdApi()
+        : handle(0),
+          create(0),
+          destroy(0),
+          send(0),
+          receive(0),
+          execute(0),
+          set_log_verbosity_level(0)
+    {
+    }
+};
+
+void ensure_log_dir()
+{
+    mkdir("/accounts/1000/shared", 0777);
+    mkdir("/accounts/1000/shared/misc", 0777);
+    mkdir("/accounts/1000/shared/misc/TGXBB10", 0777);
+    mkdir("/accounts/1000/shared/documents", 0777);
+}
+
+void append_to_path(const char *path, const char *line, int len)
+{
+    if (!path || !path[0]) {
+        return;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd < 0) {
+        return;
+    }
+    write(fd, line, len);
+    close(fd);
+}
+
+void log_line(const char *fmt, ...)
+{
+    char buf[4096];
+    va_list ap;
+
+    ensure_log_dir();
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        return;
+    }
+    if (n > static_cast<int>(sizeof(buf)) - 2) {
+        n = static_cast<int>(sizeof(buf)) - 2;
+    }
+    buf[n++] = '\n';
+    append_to_path(g_log_path ? g_log_path : kDefaultLogPath, buf, n);
+    append_to_path(kExportLogPath, buf, n);
+    const std::string mirror_stdout = env_value("TDLIB_WRAPPER_LOG_STDOUT", "0");
+    if (mirror_stdout == "1" || mirror_stdout == "true" || mirror_stdout == "yes") {
+        write(STDOUT_FILENO, buf, n);
+    }
+}
+
+void reset_log_files()
+{
+    ensure_log_dir();
+    unlink(g_log_path ? g_log_path : kDefaultLogPath);
+    unlink(kExportLogPath);
+    unlink(env_value("TDLIB_INTERNAL_LOG_FILE", kDefaultTdlibInternalLogPath).c_str());
+}
+
+bool path_exists(const char *path)
+{
+    struct stat st;
+    return path && stat(path, &st) == 0;
+}
+
+bool file_exists(const std::string &path)
+{
+    struct stat st;
+    return !path.empty() && stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+std::string get_cwd_string()
+{
+    char cwd[PATH_MAX];
+    return getcwd(cwd, sizeof(cwd)) ? std::string(cwd) : std::string();
+}
+
+bool contains_token(const std::string &haystack, const char *needle)
+{
+    return needle && needle[0] && haystack.find(needle) != std::string::npos;
+}
+
+bool host_app_allowed(int argc, char **argv)
+{
+    const std::string disabled = env_value("TDLIB_WRAPPER_HOST_CHECK", "1");
+    if (disabled == "0" || disabled == "false" || disabled == "no") {
+        log_line("host check: disabled by env");
+        return true;
+    }
+
+    const std::string require_token = env_value("TDLIB_WRAPPER_REQUIRE_APP_TOKEN", "0");
+    if (require_token == "1" || require_token == "true" || require_token == "yes") {
+        const std::string token = env_value("TDLIB_WRAPPER_APP_TOKEN", "");
+        if (token != kHostAppToken) {
+            log_line("host check: failed token");
+            write_stdout_line("ERR unauthorized_host_app");
+            return false;
+        }
+    }
+
+    const std::string argv0 = argc > 0 && argv && argv[0] ? std::string(argv[0]) : std::string();
+    const std::string cwd = get_cwd_string();
+    const std::string db_dir = env_value("TDLIB_DB_DIR", "");
+    const std::string files_dir = env_value("TDLIB_FILES_DIR", "");
+
+    const bool wrapper_path_ok = contains_token(argv0, "app/native/gcc9-runtime/tdlib_wrapper")
+            || contains_token(cwd, "/app/native")
+            || contains_token(cwd, "\\app\\native")
+            || contains_token(argv0, "TGXBB10");
+    const bool data_path_ok = db_dir.empty()
+            || contains_token(db_dir, "TGXBB10")
+            || contains_token(db_dir, "/accounts/1000/shared/misc/TGXBB10")
+            || contains_token(db_dir, "\\TGXBB10");
+    const bool files_path_ok = files_dir.empty()
+            || contains_token(files_dir, "TGXBB10")
+            || contains_token(files_dir, "/accounts/1000/shared/misc/TGXBB10")
+            || contains_token(files_dir, "\\TGXBB10");
+
+    log_line("host check: argv0=%s cwd=%s db=%s files=%s path_ok=%s data_ok=%s files_ok=%s",
+            argv0.c_str(), cwd.c_str(), db_dir.c_str(), files_dir.c_str(),
+            wrapper_path_ok ? "yes" : "no", data_path_ok ? "yes" : "no", files_path_ok ? "yes" : "no");
+
+    if (!wrapper_path_ok || !data_path_ok || !files_path_ok) {
+        write_stdout_line("ERR unauthorized_host_app");
+        return false;
+    }
+    return true;
+}
+
+const char *last_dl_error()
+{
+    const char *err = dlerror();
+    return err ? err : "unknown";
+}
+
+void *load_symbol(void *handle, const char *name, bool required)
+{
+    dlerror();
+    void *sym = dlsym(handle, name);
+    const char *err = dlerror();
+    if (!sym || err) {
+        log_line("symbol %s: missing%s%s", name, err ? " " : "", err ? err : "");
+        return 0;
+    }
+    log_line("symbol %s: ok", name);
+    if (!required) {
+        return sym;
+    }
+    return sym;
+}
+
+bool load_tdlib(const char *tdlib_path, TdApi *api, bool command_loop)
+{
+    if (!api) {
+        return false;
+    }
+
+    log_line("tdlib path: %s", tdlib_path);
+    log_line("tdlib exists: %s", path_exists(tdlib_path) ? "yes" : "no");
+    log_line("LD_LIBRARY_PATH: %s", getenv("LD_LIBRARY_PATH") ? getenv("LD_LIBRARY_PATH") : "(unset)");
+
+    dlerror();
+    api->handle = dlopen(tdlib_path, RTLD_NOW | RTLD_LOCAL);
+    if (!api->handle) {
+        log_line("dlopen explicit path failed: %s", last_dl_error());
+        dlerror();
+        api->handle = dlopen("libtdjson.so.1.8.65", RTLD_NOW | RTLD_LOCAL);
+        if (!api->handle) {
+            log_line("dlopen soname failed: %s", last_dl_error());
+            return false;
+        }
+    }
+    log_line("dlopen: ok");
+
+    api->create = reinterpret_cast<td_json_client_create_fn>(load_symbol(api->handle, "td_json_client_create", true));
+    api->destroy = reinterpret_cast<td_json_client_destroy_fn>(load_symbol(api->handle, "td_json_client_destroy", true));
+    api->execute = reinterpret_cast<td_json_client_execute_fn>(load_symbol(api->handle, "td_json_client_execute", true));
+    api->set_log_verbosity_level = reinterpret_cast<td_set_log_verbosity_level_fn>(
+            load_symbol(api->handle, "td_set_log_verbosity_level", false));
+
+    if (command_loop) {
+        api->send = reinterpret_cast<td_json_client_send_fn>(load_symbol(api->handle, "td_json_client_send", true));
+        api->receive = reinterpret_cast<td_json_client_receive_fn>(load_symbol(api->handle, "td_json_client_receive", true));
+    }
+
+    return api->create && api->destroy && api->execute && (!command_loop || (api->send && api->receive));
+}
+
+std::string env_value(const char *name, const char *fallback)
+{
+    const char *value = getenv(name);
+    return value && value[0] ? std::string(value) : std::string(fallback ? fallback : "");
+}
+
+std::string json_escape(const std::string &input)
+{
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (std::string::const_iterator it = input.begin(); it != input.end(); ++it) {
+        const unsigned char c = static_cast<unsigned char>(*it);
+        switch (c) {
+        case '\\':
+            out += "\\\\";
+            break;
+        case '"':
+            out += "\\\"";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (c < 0x20) {
+                char tmp[8];
+                snprintf(tmp, sizeof(tmp), "\\u%04x", c);
+                out += tmp;
+            } else {
+                out += static_cast<char>(c);
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+int hex_digit_value(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return 10 + (c - 'a');
+    }
+    if (c >= 'A' && c <= 'F') {
+        return 10 + (c - 'A');
+    }
+    return -1;
+}
+
+bool parse_json_hex4(const std::string &input, size_t pos, unsigned int *value)
+{
+    if (!value || pos + 4 > input.size()) {
+        return false;
+    }
+    unsigned int out = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        const int digit = hex_digit_value(input[pos + i]);
+        if (digit < 0) {
+            return false;
+        }
+        out = (out << 4) | static_cast<unsigned int>(digit);
+    }
+    *value = out;
+    return true;
+}
+
+void append_utf8_codepoint(std::string *out, unsigned int codepoint)
+{
+    if (!out) {
+        return;
+    }
+    if (codepoint <= 0x7f) {
+        out->push_back(static_cast<char>(codepoint));
+    } else if (codepoint <= 0x7ff) {
+        out->push_back(static_cast<char>(0xc0 | ((codepoint >> 6) & 0x1f)));
+        out->push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+    } else if (codepoint <= 0xffff) {
+        out->push_back(static_cast<char>(0xe0 | ((codepoint >> 12) & 0x0f)));
+        out->push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f)));
+        out->push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+    } else if (codepoint <= 0x10ffff) {
+        out->push_back(static_cast<char>(0xf0 | ((codepoint >> 18) & 0x07)));
+        out->push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3f)));
+        out->push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3f)));
+        out->push_back(static_cast<char>(0x80 | (codepoint & 0x3f)));
+    } else {
+        out->push_back('?');
+    }
+}
+
+std::string json_unescape(const std::string &input)
+{
+    std::string out;
+    out.reserve(input.size());
+    for (size_t i = 0; i < input.size(); ++i) {
+        char c = input[i];
+        if (c != '\\' || i + 1 >= input.size()) {
+            out += c;
+            continue;
+        }
+        const char e = input[++i];
+        switch (e) {
+        case '"':
+        case '\\':
+        case '/':
+            out += e;
+            break;
+        case 'b':
+            out += '\b';
+            break;
+        case 'f':
+            out += '\f';
+            break;
+        case 'n':
+            out += '\n';
+            break;
+        case 'r':
+            out += '\r';
+            break;
+        case 't':
+            out += '\t';
+            break;
+        case 'u':
+            if (i + 4 < input.size()) {
+                unsigned int codepoint = 0;
+                if (parse_json_hex4(input, i + 1, &codepoint)) {
+                    if (codepoint >= 0xd800 && codepoint <= 0xdbff
+                            && i + 10 < input.size()
+                            && input[i + 5] == '\\'
+                            && input[i + 6] == 'u') {
+                        unsigned int low = 0;
+                        if (parse_json_hex4(input, i + 7, &low)
+                                && low >= 0xdc00 && low <= 0xdfff) {
+                            codepoint = 0x10000
+                                    + ((codepoint - 0xd800) << 10)
+                                    + (low - 0xdc00);
+                            append_utf8_codepoint(&out, codepoint);
+                            i += 10;
+                            break;
+                        }
+                    }
+                    if (codepoint >= 0xd800 && codepoint <= 0xdfff) {
+                        out += '?';
+                    } else {
+                        append_utf8_codepoint(&out, codepoint);
+                    }
+                    i += 4;
+                } else {
+                    out += 'u';
+                }
+            }
+            break;
+        default:
+            out += e;
+            break;
+        }
+    }
+    return out;
+}
+
+size_t skip_ws(const std::string &s, size_t pos)
+{
+    while (pos < s.size() && isspace(static_cast<unsigned char>(s[pos]))) {
+        ++pos;
+    }
+    return pos;
+}
+
+size_t find_value_start(const std::string &json, const std::string &key)
+{
+    const std::string needle = "\"" + key + "\"";
+    size_t pos = 0;
+    while ((pos = json.find(needle, pos)) != std::string::npos) {
+        size_t colon = json.find(':', pos + needle.size());
+        if (colon == std::string::npos) {
+            return std::string::npos;
+        }
+        return skip_ws(json, colon + 1);
+    }
+    return std::string::npos;
+}
+
+std::string json_string_value(const std::string &json, const std::string &key)
+{
+    size_t pos = find_value_start(json, key);
+    if (pos == std::string::npos || pos >= json.size() || json[pos] != '"') {
+        return std::string();
+    }
+    ++pos;
+    std::string raw;
+    bool escape = false;
+    for (; pos < json.size(); ++pos) {
+        const char c = json[pos];
+        if (escape) {
+            raw += '\\';
+            raw += c;
+            escape = false;
+        } else if (c == '\\') {
+            escape = true;
+        } else if (c == '"') {
+            return json_unescape(raw);
+        } else {
+            raw += c;
+        }
+    }
+    return std::string();
+}
+
+long long json_integer_value(const std::string &json, const std::string &key, bool *ok = 0)
+{
+    if (ok) {
+        *ok = false;
+    }
+    size_t pos = find_value_start(json, key);
+    if (pos == std::string::npos || pos >= json.size()) {
+        return 0;
+    }
+    if (json[pos] == '"') {
+        const std::string text = json_string_value(json, key);
+        if (text.empty()) {
+            return 0;
+        }
+        char *quoted_end = 0;
+        const long long quoted_value = strtoll(text.c_str(), &quoted_end, 10);
+        if (quoted_end && quoted_end != text.c_str() && *quoted_end == '\0') {
+            if (ok) {
+                *ok = true;
+            }
+            return quoted_value;
+        }
+        return 0;
+    }
+    char *end = 0;
+    long long value = strtoll(json.c_str() + pos, &end, 10);
+    if (end && end != json.c_str() + pos) {
+        if (ok) {
+            *ok = true;
+        }
+        return value;
+    }
+    return 0;
+}
+
+bool json_bool_value(const std::string &json, const std::string &key, bool fallback = false)
+{
+    size_t pos = find_value_start(json, key);
+    if (pos == std::string::npos) {
+        return fallback;
+    }
+    if (json.compare(pos, 4, "true") == 0) {
+        return true;
+    }
+    if (json.compare(pos, 5, "false") == 0) {
+        return false;
+    }
+    return fallback;
+}
+
+std::string bounded_json_value(const std::string &json, size_t start, char open_ch, char close_ch)
+{
+    if (start == std::string::npos || start >= json.size() || json[start] != open_ch) {
+        return std::string();
+    }
+    int depth = 0;
+    bool in_string = false;
+    bool escape = false;
+    for (size_t i = start; i < json.size(); ++i) {
+        const char c = json[i];
+        if (in_string) {
+            if (escape) {
+                escape = false;
+            } else if (c == '\\') {
+                escape = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+        } else if (c == open_ch) {
+            ++depth;
+        } else if (c == close_ch) {
+            --depth;
+            if (depth == 0) {
+                return json.substr(start, i - start + 1);
+            }
+        }
+    }
+    return std::string();
+}
+
+std::string json_object_value(const std::string &json, const std::string &key)
+{
+    size_t pos = find_value_start(json, key);
+    return bounded_json_value(json, pos, '{', '}');
+}
+
+std::string json_array_value(const std::string &json, const std::string &key)
+{
+    size_t pos = find_value_start(json, key);
+    return bounded_json_value(json, pos, '[', ']');
+}
+
+std::vector<std::string> json_objects_from_array(const std::string &array)
+{
+    std::vector<std::string> out;
+    if (array.empty()) {
+        return out;
+    }
+    bool in_string = false;
+    bool escape = false;
+    int depth = 0;
+    size_t start = std::string::npos;
+    for (size_t i = 0; i < array.size(); ++i) {
+        const char c = array[i];
+        if (in_string) {
+            if (escape) {
+                escape = false;
+            } else if (c == '\\') {
+                escape = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+        } else if (c == '{') {
+            if (depth == 0) {
+                start = i;
+            }
+            ++depth;
+        } else if (c == '}') {
+            --depth;
+            if (depth == 0 && start != std::string::npos) {
+                out.push_back(array.substr(start, i - start + 1));
+                start = std::string::npos;
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<long long> json_ints_from_array(const std::string &array)
+{
+    std::vector<long long> out;
+    size_t pos = 0;
+    while (pos < array.size()) {
+        while (pos < array.size() && !(array[pos] == '-' || isdigit(static_cast<unsigned char>(array[pos])))) {
+            ++pos;
+        }
+        if (pos >= array.size()) {
+            break;
+        }
+        char *end = 0;
+        long long value = strtoll(array.c_str() + pos, &end, 10);
+        if (end && end != array.c_str() + pos) {
+            out.push_back(value);
+            pos = static_cast<size_t>(end - array.c_str());
+        } else {
+            ++pos;
+        }
+    }
+    return out;
+}
+
+bool is_integer_text(const std::string &value)
+{
+    if (value.empty()) {
+        return false;
+    }
+    size_t pos = value[0] == '-' ? 1 : 0;
+    if (pos >= value.size()) {
+        return false;
+    }
+    for (; pos < value.size(); ++pos) {
+        if (!isdigit(static_cast<unsigned char>(value[pos]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string json_i64_array_from_parts(const std::vector<std::string> &parts, size_t start)
+{
+    std::string out = "[";
+    bool first = true;
+    for (size_t i = start; i < parts.size(); ++i) {
+        if (!is_integer_text(parts[i])) {
+            continue;
+        }
+        if (!first) {
+            out += ",";
+        }
+        first = false;
+        out += parts[i];
+    }
+    out += "]";
+    return out;
+}
+
+std::string words_after_index(const std::string &line, int words_to_skip)
+{
+    size_t pos = 0;
+    int skipped = 0;
+    while (pos < line.size()) {
+        pos = skip_ws(line, pos);
+        if (pos >= line.size()) {
+            break;
+        }
+        while (pos < line.size() && !isspace(static_cast<unsigned char>(line[pos]))) {
+            ++pos;
+        }
+        ++skipped;
+        if (skipped >= words_to_skip) {
+            return line.substr(skip_ws(line, pos));
+        }
+    }
+    return std::string();
+}
+
+std::string formatted_text_json(const std::string &text)
+{
+    return "{\"@type\":\"formattedText\",\"text\":\"" + json_escape(text) + "\",\"entities\":[]}";
+}
+
+std::string reply_to_json(long long reply_id)
+{
+    if (reply_id <= 0) {
+        return "null";
+    }
+    return "{\"@type\":\"inputMessageReplyToMessage\",\"message_id\":" + std::to_string(reply_id) + "}";
+}
+
+std::string reaction_type_emoji_json(const std::string &emoji)
+{
+    return "{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"" + json_escape(emoji) + "\"}";
+}
+
+void parse_optional_reply_arg(const std::vector<std::string> &parts, size_t first_payload_index,
+        long long *reply_id, size_t *payload_index)
+{
+    *reply_id = 0;
+    *payload_index = first_payload_index;
+    if (parts.size() > first_payload_index + 1 && is_integer_text(parts[first_payload_index])) {
+        *reply_id = atoll(parts[first_payload_index].c_str());
+        *payload_index = first_payload_index + 1;
+    }
+}
+
+std::string message_source_chat_history_json()
+{
+    return "{\"@type\":\"messageSourceChatHistory\"}";
+}
+
+std::string type_suffix(const std::string &td_type)
+{
+    const std::string prefix = "authorizationState";
+    if (td_type.compare(0, prefix.size(), prefix) == 0) {
+        return td_type.substr(prefix.size());
+    }
+    return td_type;
+}
+
+std::string message_content_type(const std::string &message)
+{
+    std::string content = json_object_value(message, "content");
+    std::string type = json_string_value(content, "@type");
+    return type.empty() ? json_string_value(message, "@type") : type;
+}
+
+std::string message_text(const std::string &message)
+{
+    std::string content = json_object_value(message, "content");
+    std::string type = json_string_value(content, "@type");
+    if (type == "messageText") {
+        std::string text_obj = json_object_value(content, "text");
+        std::string text = json_string_value(text_obj, "text");
+        if (!text.empty()) {
+            return text;
+        }
+    }
+    std::string caption_obj = json_object_value(content, "caption");
+    std::string caption = json_string_value(caption_obj, "text");
+    if (!caption.empty()) {
+        return caption;
+    }
+    if (type == "messagePhoto") {
+        return "Photo";
+    }
+    if (type == "messageDocument") {
+        std::string document = json_object_value(content, "document");
+        std::string file_name = json_string_value(document, "file_name");
+        return file_name.empty() ? "File" : file_name;
+    }
+    if (!type.empty()) {
+        return "[" + type + "]";
+    }
+    return "[message]";
+}
+
+long long message_sender_user_id(const std::string &message)
+{
+    std::string sender = json_object_value(message, "sender_id");
+    bool ok = false;
+    long long user_id = json_integer_value(sender, "user_id", &ok);
+    return ok ? user_id : 0;
+}
+
+long long message_sender_chat_id(const std::string &message)
+{
+    std::string sender = json_object_value(message, "sender_id");
+    bool ok = false;
+    long long chat_id = json_integer_value(sender, "chat_id", &ok);
+    return ok ? chat_id : 0;
+}
+
+long long message_reply_to_id(const std::string &message)
+{
+    std::string reply = json_object_value(message, "reply_to");
+    bool ok = false;
+    long long message_id = json_integer_value(reply, "message_id", &ok);
+    return ok ? message_id : 0;
+}
+
+long long message_topic_thread_id(const std::string &message)
+{
+    std::string topic = json_object_value(message, "topic_id");
+    if (json_string_value(topic, "@type") != "messageTopicThread") {
+        return 0;
+    }
+    bool ok = false;
+    const long long message_thread_id = json_integer_value(topic, "message_thread_id", &ok);
+    return ok ? message_thread_id : 0;
+}
+
+int message_forum_topic_id(const std::string &message)
+{
+    std::string topic = json_object_value(message, "topic_id");
+    if (json_string_value(topic, "@type") != "messageTopicForum") {
+        return 0;
+    }
+    bool ok = false;
+    const long long forum_topic_id = json_integer_value(topic, "forum_topic_id", &ok);
+    return ok && forum_topic_id > 0 && forum_topic_id <= 2147483647LL ? static_cast<int>(forum_topic_id) : 0;
+}
+
+long long file_id_from_file_object(const std::string &object)
+{
+    bool ok = false;
+    const long long direct_id = json_integer_value(object, "id", &ok);
+    if (ok && direct_id > 0) {
+        return direct_id;
+    }
+    const char *keys[] = { "file", "document", "voice", "video", "animation", "thumbnail" };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        std::string file = json_object_value(object, keys[i]);
+        const long long nested_id = file.empty() ? 0 : json_integer_value(file, "id", &ok);
+        if (ok && nested_id > 0) {
+            return nested_id;
+        }
+    }
+    return 0;
+}
+
+long long file_size_from_file_object(const std::string &object)
+{
+    bool ok = false;
+    const long long direct_size = json_integer_value(object, "expected_size", &ok);
+    if (ok && direct_size > 0) {
+        return direct_size;
+    }
+    const long long size = json_integer_value(object, "size", &ok);
+    if (ok && size > 0) {
+        return size;
+    }
+
+    const char *keys[] = { "file", "document", "photo", "thumbnail" };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        std::string file = json_object_value(object, keys[i]);
+        const long long nested_size = file.empty() ? 0 : file_size_from_file_object(file);
+        if (nested_size > 0) {
+            return nested_size;
+        }
+    }
+    return 0;
+}
+
+long long best_photo_file_id(const std::string &photo)
+{
+    long long best_id = 0;
+    int best_area = -1;
+    std::vector<std::string> sizes = json_objects_from_array(json_array_value(photo, "sizes"));
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        bool ok_w = false;
+        bool ok_h = false;
+        const int width = static_cast<int>(json_integer_value(sizes[i], "width", &ok_w));
+        const int height = static_cast<int>(json_integer_value(sizes[i], "height", &ok_h));
+        const int area = ok_w && ok_h ? width * height : 0;
+        std::string file = json_object_value(sizes[i], "photo");
+        const long long id = file_id_from_file_object(file);
+        if (id > 0 && area >= best_area) {
+            best_area = area;
+            best_id = id;
+        }
+    }
+    return best_id;
+}
+
+std::string message_link_preview_object(const std::string &content)
+{
+    std::string preview = json_object_value(content, "link_preview");
+    if (preview.empty()) {
+        preview = json_object_value(content, "web_page");
+    }
+    return preview;
+}
+
+long long preview_photo_file_id(const std::string &preview)
+{
+    return preview.empty() ? 0 : best_photo_file_id(json_object_value(preview, "photo"));
+}
+
+long long preview_document_file_id(const std::string &preview)
+{
+    return preview.empty() ? 0 : file_id_from_file_object(json_object_value(preview, "document"));
+}
+
+std::string preview_document_file_name(const std::string &preview)
+{
+    if (preview.empty()) {
+        return std::string();
+    }
+    const std::string document = json_object_value(preview, "document");
+    std::string file_name = json_string_value(document, "file_name");
+    if (file_name.empty()) {
+        file_name = json_string_value(preview, "title");
+    }
+    return file_name;
+}
+
+long long preview_document_file_size(const std::string &preview)
+{
+    return preview.empty() ? 0 : file_size_from_file_object(json_object_value(preview, "document"));
+}
+
+long long message_file_id(const std::string &message)
+{
+    std::string content = json_object_value(message, "content");
+    const std::string type = json_string_value(content, "@type");
+    if (type == "messagePhoto") {
+        return best_photo_file_id(json_object_value(content, "photo"));
+    }
+    if (type == "messageDocument") {
+        return file_id_from_file_object(json_object_value(content, "document"));
+    }
+    if (type == "messageVoiceNote") {
+        return file_id_from_file_object(json_object_value(content, "voice_note"));
+    }
+    if (type == "messageVideoNote") {
+        return file_id_from_file_object(json_object_value(content, "video_note"));
+    }
+    if (type == "messageVideo") {
+        return file_id_from_file_object(json_object_value(content, "video"));
+    }
+    if (type == "messageAnimation") {
+        return file_id_from_file_object(json_object_value(content, "animation"));
+    }
+    if (type == "messageText") {
+        const std::string preview = message_link_preview_object(content);
+        const long long photo_id = preview_photo_file_id(preview);
+        if (photo_id > 0) {
+            return photo_id;
+        }
+        const long long document_id = preview_document_file_id(preview);
+        if (document_id > 0) {
+            return document_id;
+        }
+    }
+    return 0;
+}
+
+std::string message_file_name(const std::string &message)
+{
+    std::string content = json_object_value(message, "content");
+    const std::string type = json_string_value(content, "@type");
+    if (type == "messageDocument") {
+        std::string document = json_object_value(content, "document");
+        return json_string_value(document, "file_name");
+    }
+    if (type == "messageText") {
+        return preview_document_file_name(message_link_preview_object(content));
+    }
+    return std::string();
+}
+
+long long message_file_size(const std::string &message)
+{
+    std::string content = json_object_value(message, "content");
+    const std::string type = json_string_value(content, "@type");
+    if (type == "messageDocument") {
+        std::string document = json_object_value(content, "document");
+        return file_size_from_file_object(document);
+    }
+    if (type == "messageText") {
+        return preview_document_file_size(message_link_preview_object(content));
+    }
+    return 0;
+}
+
+std::string message_media_type(const std::string &message, const std::string &content_type)
+{
+    if (content_type == "messagePhoto") {
+        return "photo";
+    }
+    if (content_type == "messageDocument") {
+        return "document";
+    }
+    if (content_type == "messageVoiceNote") {
+        return "voice";
+    }
+    if (content_type == "messageVideoNote") {
+        return "video_note";
+    }
+    if (content_type == "messageVideo") {
+        return "video";
+    }
+    if (content_type == "messageAnimation") {
+        return "animation";
+    }
+    if (content_type == "messageText") {
+        std::string content = json_object_value(message, "content");
+        const std::string preview = message_link_preview_object(content);
+        if (preview_photo_file_id(preview) > 0) {
+            return "photo";
+        }
+        if (preview_document_file_id(preview) > 0) {
+            return "document";
+        }
+    }
+    return std::string();
+}
+
+std::string cached_sender_name(long long sender_user_id, long long sender_chat_id)
+{
+    if (sender_user_id != 0) {
+        std::map<long long, std::string>::const_iterator it = g_user_display_names.find(sender_user_id);
+        if (it != g_user_display_names.end() && !it->second.empty()) {
+            return it->second;
+        }
+        return "user " + std::to_string(sender_user_id);
+    }
+    if (sender_chat_id != 0) {
+        std::map<long long, std::string>::const_iterator it = g_chat_display_names.find(sender_chat_id);
+        if (it != g_chat_display_names.end() && !it->second.empty()) {
+            return it->second;
+        }
+        return "chat " + std::to_string(sender_chat_id);
+    }
+    return "Telegram";
+}
+
+std::string make_message_event(const std::string &message, const char *event_type)
+{
+    bool ok = false;
+    const long long id = json_integer_value(message, "id", &ok);
+    const long long chat_id = json_integer_value(message, "chat_id", &ok);
+    const long long date = json_integer_value(message, "date", &ok);
+    const bool outgoing = json_bool_value(message, "is_outgoing", json_bool_value(message, "outgoing", false));
+    const long long sender_user_id = message_sender_user_id(message);
+    const long long sender_chat_id = message_sender_chat_id(message);
+    const long long reply_to_id = message_reply_to_id(message);
+    const std::string content_type = message_content_type(message);
+    const std::string text = message_text(message);
+    const long long file_id = message_file_id(message);
+    const std::string file_name = message_file_name(message);
+    const long long file_size = message_file_size(message);
+    const std::string media_type = message_media_type(message, content_type);
+
+    std::string out = "{\"type\":\"";
+    out += event_type;
+    out += "\",\"chat_id\":";
+    out += std::to_string(chat_id);
+    out += ",\"id\":";
+    out += std::to_string(id);
+    out += ",\"date\":";
+    out += std::to_string(date);
+    out += ",\"outgoing\":";
+    out += outgoing ? "true" : "false";
+    out += ",\"sender_user_id\":";
+    out += std::to_string(sender_user_id);
+    if (sender_chat_id != 0) {
+        out += ",\"sender_chat_id\":";
+        out += std::to_string(sender_chat_id);
+    }
+    out += ",\"sender_name\":\"";
+    out += json_escape(cached_sender_name(sender_user_id, sender_chat_id));
+    out += "\"";
+    if (sender_user_id != 0) {
+        std::map<long long, long long>::const_iterator photo = g_user_photo_small_ids.find(sender_user_id);
+        if (photo != g_user_photo_small_ids.end() && photo->second > 0) {
+            out += ",\"sender_photo_small_id\":";
+            out += std::to_string(photo->second);
+        }
+    } else if (sender_chat_id != 0) {
+        std::map<long long, long long>::const_iterator photo = g_chat_photo_small_ids.find(sender_chat_id);
+        if (photo != g_chat_photo_small_ids.end() && photo->second > 0) {
+            out += ",\"sender_photo_small_id\":";
+            out += std::to_string(photo->second);
+        }
+    }
+    out += ",\"content_type\":\"";
+    out += json_escape(content_type);
+    out += "\",\"text\":\"";
+    out += json_escape(text);
+    out += "\"";
+    if (reply_to_id != 0) {
+        out += ",\"reply_to_message_id\":";
+        out += std::to_string(reply_to_id);
+    }
+    if (file_id > 0) {
+        out += ",\"file_id\":";
+        out += std::to_string(file_id);
+    }
+    if (!file_name.empty()) {
+        out += ",\"file_name\":\"";
+        out += json_escape(file_name);
+        out += "\"";
+    }
+    if (file_size > 0) {
+        out += ",\"file_size\":";
+        out += std::to_string(file_size);
+    }
+    if (!media_type.empty()) {
+        out += ",\"media_type\":\"";
+        out += media_type;
+        out += "\"";
+    }
+    out += "}";
+    return out;
+}
+
+std::string last_message_text(const std::string &chat)
+{
+    std::string last = json_object_value(chat, "last_message");
+    if (last.empty()) {
+        return "No recent messages";
+    }
+    return message_text(last);
+}
+
+std::string chat_event(const std::string &chat)
+{
+    bool ok = false;
+    const long long id = json_integer_value(chat, "id", &ok);
+    const std::string title = json_string_value(chat, "title");
+    const long long unread = json_integer_value(chat, "unread_count", &ok);
+    std::string type_obj = json_object_value(chat, "type");
+    const std::string chat_type = json_string_value(type_obj, "@type");
+    std::string last = json_object_value(chat, "last_message");
+    const long long last_date = last.empty() ? 0 : json_integer_value(last, "date", &ok);
+    const bool last_outgoing = last.empty() ? false : json_bool_value(last, "is_outgoing", false);
+    std::string photo = json_object_value(chat, "photo");
+    std::string small = json_object_value(photo, "small");
+    const long long photo_small_id = small.empty() ? 0 : json_integer_value(small, "id", &ok);
+    std::string notification = json_object_value(chat, "notification_settings");
+    const long long mute_for = notification.empty() ? 0 : json_integer_value(notification, "mute_for", &ok);
+
+    std::string out = "{\"type\":\"chat\",\"id\":";
+    out += std::to_string(id);
+    out += ",\"title\":\"";
+    out += json_escape(title.empty() ? "Telegram" : title);
+    out += "\",\"last_text\":\"";
+    out += json_escape(last_message_text(chat));
+    out += "\",\"last_date\":";
+    out += std::to_string(last_date);
+    out += ",\"unread_count\":";
+    out += std::to_string(unread);
+    out += ",\"chat_type\":\"";
+    out += json_escape(chat_type);
+    out += "\",\"muted\":";
+    out += mute_for > 0 ? "true" : "false";
+    out += ",\"last_outgoing\":";
+    out += last_outgoing ? "true" : "false";
+    if (photo_small_id > 0) {
+        out += ",\"photo_small_id\":";
+        out += std::to_string(photo_small_id);
+    }
+    out += "}";
+    return out;
+}
+
+long long chat_mute_for(const std::string &chat)
+{
+    bool ok = false;
+    std::string notification = json_object_value(chat, "notification_settings");
+    return notification.empty() ? 0 : json_integer_value(notification, "mute_for", &ok);
+}
+
+std::string make_chat_notification_settings(long long mute_for)
+{
+    std::string json = "{\"@type\":\"chatNotificationSettings\"";
+    json += ",\"use_default_mute_for\":false";
+    json += ",\"mute_for\":" + std::to_string(mute_for);
+    json += ",\"use_default_sound\":true";
+    json += ",\"sound_id\":0";
+    json += ",\"use_default_show_preview\":true";
+    json += ",\"show_preview\":true";
+    json += ",\"use_default_disable_pinned_message_notifications\":true";
+    json += ",\"disable_pinned_message_notifications\":false";
+    json += ",\"use_default_disable_mention_notifications\":true";
+    json += ",\"disable_mention_notifications\":false";
+    json += "}";
+    return json;
+}
+
+void write_stdout_line(const std::string &line)
+{
+    std::string with_newline = line + "\n";
+    write(STDOUT_FILENO, with_newline.c_str(), with_newline.size());
+}
+
+void emit_event(const std::string &line)
+{
+    std::string with_newline = line + "\n";
+    if (g_events_path && g_events_path[0]) {
+        append_to_path(g_events_path, with_newline.c_str(), static_cast<int>(with_newline.size()));
+    }
+    const std::string mirror_stdout = env_value("BACKEND_EVENTS_STDOUT", "0");
+    if ((!g_events_path || !g_events_path[0])
+            || mirror_stdout == "1" || mirror_stdout == "true" || mirror_stdout == "yes") {
+        write(STDOUT_FILENO, with_newline.c_str(), with_newline.size());
+    }
+}
+
+std::vector<std::string> split_words(const std::string &line)
+{
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos < line.size()) {
+        while (pos < line.size() && isspace(static_cast<unsigned char>(line[pos]))) {
+            ++pos;
+        }
+        if (pos >= line.size()) {
+            break;
+        }
+        size_t start = pos;
+        while (pos < line.size() && !isspace(static_cast<unsigned char>(line[pos]))) {
+            ++pos;
+        }
+        out.push_back(line.substr(start, pos - start));
+    }
+    return out;
+}
+
+std::string lower_ascii(std::string s)
+{
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+    return s;
+}
+
+bool base64_decode(const std::string &input, std::string *output)
+{
+    static const signed char table[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-2,-1,-1,
+        -1,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+    };
+
+    output->clear();
+    int val = 0;
+    int valb = -8;
+    for (size_t i = 0; i < input.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(input[i]);
+        if (isspace(c)) {
+            continue;
+        }
+        if (table[c] == -2) {
+            break;
+        }
+        if (table[c] < 0) {
+            return false;
+        }
+        val = (val << 6) + table[c];
+        valb += 6;
+        if (valb >= 0) {
+            output->push_back(static_cast<char>((val >> valb) & 0xff));
+            valb -= 8;
+        }
+    }
+    return true;
+}
+
+void td_send_json(TdApi *api, void *client, const std::string &json)
+{
+    log_line("TD_SEND %s", json.c_str());
+    api->send(client, json.c_str());
+}
+
+std::string join_display_name(const std::string &first_name, const std::string &last_name, const std::string &fallback)
+{
+    std::string name = first_name;
+    if (!last_name.empty()) {
+        if (!name.empty()) {
+            name += " ";
+        }
+        name += last_name;
+    }
+    if (!name.empty()) {
+        return name;
+    }
+    return fallback;
+}
+
+long long small_photo_id_from_profile_photo(const std::string &object)
+{
+    bool ok = false;
+    std::string profile = json_object_value(object, "profile_photo");
+    if (profile.empty()) {
+        profile = json_object_value(object, "photo");
+    }
+    std::string small = json_object_value(profile, "small");
+    const long long id = small.empty() ? 0 : json_integer_value(small, "id", &ok);
+    return ok && id > 0 ? id : 0;
+}
+
+void remember_user_object(const std::string &user)
+{
+    bool ok = false;
+    const long long id = json_integer_value(user, "id", &ok);
+    if (!ok || id == 0) {
+        return;
+    }
+    const std::string username = json_string_value(user, "username");
+    const std::string fallback = username.empty() ? ("user " + std::to_string(id)) : username;
+    const std::string name = join_display_name(json_string_value(user, "first_name"),
+            json_string_value(user, "last_name"), fallback);
+    g_user_display_names[id] = name;
+    const long long photo_id = small_photo_id_from_profile_photo(user);
+    if (photo_id > 0) {
+        g_user_photo_small_ids[id] = photo_id;
+    }
+    g_pending_user_requests.erase(id);
+}
+
+void emit_user_object_event(const std::string &user)
+{
+    bool ok = false;
+    const long long id = json_integer_value(user, "id", &ok);
+    if (!ok || id == 0) {
+        return;
+    }
+    remember_user_object(user);
+    const long long photo_id = g_user_photo_small_ids[id];
+    emit_event("{\"type\":\"user\",\"id\":" + std::to_string(id)
+            + ",\"name\":\"" + json_escape(g_user_display_names[id]) + "\""
+            + (photo_id > 0 ? ",\"photo_small_id\":" + std::to_string(photo_id) : "")
+            + "}");
+}
+
+void remember_sender_chat_object(const std::string &chat)
+{
+    bool ok = false;
+    const long long id = json_integer_value(chat, "id", &ok);
+    if (!ok || id == 0) {
+        return;
+    }
+    const std::string title = json_string_value(chat, "title");
+    g_chat_display_names[id] = title.empty() ? ("chat " + std::to_string(id)) : title;
+    const long long photo_id = small_photo_id_from_profile_photo(chat);
+    if (photo_id > 0) {
+        g_chat_photo_small_ids[id] = photo_id;
+    }
+    g_pending_chat_requests.erase(id);
+}
+
+void emit_sender_chat_event(const std::string &chat)
+{
+    bool ok = false;
+    const long long id = json_integer_value(chat, "id", &ok);
+    if (!ok || id == 0) {
+        return;
+    }
+    remember_sender_chat_object(chat);
+    const long long photo_id = g_chat_photo_small_ids[id];
+    emit_event("{\"type\":\"sender_chat\",\"id\":" + std::to_string(id)
+            + ",\"name\":\"" + json_escape(g_chat_display_names[id]) + "\""
+            + (photo_id > 0 ? ",\"photo_small_id\":" + std::to_string(photo_id) : "")
+            + "}");
+}
+
+void request_sender_details_for_message(TdApi *api, void *client, const std::string &message)
+{
+    if (!api || !client || message.empty()) {
+        return;
+    }
+    const long long user_id = message_sender_user_id(message);
+    if (user_id != 0
+            && g_user_display_names.find(user_id) == g_user_display_names.end()
+            && g_pending_user_requests.find(user_id) == g_pending_user_requests.end()) {
+        g_pending_user_requests.insert(user_id);
+        td_send_json(api, client, "{\"@type\":\"getUser\",\"user_id\":" + std::to_string(user_id)
+                + ",\"@extra\":\"user:" + std::to_string(user_id) + "\"}");
+    }
+
+    const long long chat_id = message_sender_chat_id(message);
+    if (chat_id != 0
+            && g_chat_display_names.find(chat_id) == g_chat_display_names.end()
+            && g_pending_chat_requests.find(chat_id) == g_pending_chat_requests.end()) {
+        g_pending_chat_requests.insert(chat_id);
+        td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"@extra\":\"senderchat:" + std::to_string(chat_id) + "\"}");
+    }
+}
+
+void request_reply_preview_for_message(TdApi *api, void *client, const std::string &message)
+{
+    if (!api || !client || message.empty()) {
+        return;
+    }
+
+    bool ok = false;
+    const long long chat_id = json_integer_value(message, "chat_id", &ok);
+    if (!ok || chat_id == 0) {
+        return;
+    }
+    const long long message_id = json_integer_value(message, "id", &ok);
+    if (!ok || message_id == 0) {
+        return;
+    }
+    const long long reply_to_id = message_reply_to_id(message);
+    if (reply_to_id == 0) {
+        return;
+    }
+
+    const std::string key = std::to_string(chat_id) + ":" + std::to_string(message_id) + ":" + std::to_string(reply_to_id);
+    if (g_pending_reply_requests.find(key) != g_pending_reply_requests.end()) {
+        return;
+    }
+    g_pending_reply_requests.insert(key);
+    td_send_json(api, client, "{\"@type\":\"getMessage\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"message_id\":" + std::to_string(reply_to_id)
+            + ",\"@extra\":\"reply:" + key + "\"}");
+}
+
+void emit_reply_preview_event(const std::string &extra, const std::string &message)
+{
+    const std::string rest = extra.substr(6);
+    g_pending_reply_requests.erase(rest);
+
+    const size_t first = rest.find(':');
+    const size_t second = first == std::string::npos ? std::string::npos : rest.find(':', first + 1);
+    if (first == std::string::npos || second == std::string::npos || message.empty()) {
+        return;
+    }
+
+    const std::string chat_id = rest.substr(0, first);
+    const std::string original_message_id = rest.substr(first + 1, second - first - 1);
+    const long long reply_sender_user_id = message_sender_user_id(message);
+    const long long reply_sender_chat_id = message_sender_chat_id(message);
+    const std::string reply_sender = cached_sender_name(reply_sender_user_id, reply_sender_chat_id);
+    const std::string reply_text = message_text(message);
+
+    emit_event("{\"type\":\"reply_preview\",\"chat_id\":" + chat_id
+            + ",\"message_id\":" + original_message_id
+            + ",\"reply_sender\":\"" + json_escape(reply_sender) + "\""
+            + ",\"reply_text\":\"" + json_escape(reply_text) + "\""
+            + ",\"reply_sender_user_id\":" + std::to_string(reply_sender_user_id)
+            + (reply_sender_chat_id != 0 ? ",\"reply_sender_chat_id\":" + std::to_string(reply_sender_chat_id) : "")
+            + "}");
+}
+
+const char *td_execute_json(TdApi *api, void *client, const std::string &json)
+{
+    log_line("TD_EXEC %s", json.c_str());
+    const char *result = api && api->execute ? api->execute(client, json.c_str()) : 0;
+    log_line("TD_EXEC_RESULT %s", result ? result : "(null)");
+    return result;
+}
+
+void configure_tdlib_internal_logging(TdApi *api, void *client)
+{
+    const std::string path = env_value("TDLIB_INTERNAL_LOG_FILE", kDefaultTdlibInternalLogPath);
+    const int verbosity = atoi(env_value("TDLIB_INTERNAL_LOG_VERBOSITY", "4").c_str());
+    if (path.empty()) {
+        log_line("tdlib internal log: disabled");
+        return;
+    }
+
+    std::string request = "{\"@type\":\"setLogStream\",\"log_stream\":{\"@type\":\"logStreamFile\",\"path\":\""
+            + json_escape(path)
+            + "\",\"max_file_size\":8388608,\"redirect_stderr\":false}}";
+    td_execute_json(api, client, request);
+    td_execute_json(api, client, "{\"@type\":\"setLogVerbosityLevel\",\"new_verbosity_level\":"
+            + std::to_string(verbosity) + "}");
+    log_line("tdlib internal log: %s verbosity=%d", path.c_str(), verbosity);
+}
+
+std::string bool_json_env(const char *name, bool fallback)
+{
+    std::string value = lower_ascii(env_value(name, fallback ? "1" : "0"));
+    return (value == "1" || value == "true" || value == "yes") ? "true" : "false";
+}
+
+std::string make_tdlib_parameters()
+{
+    std::string api_id = env_value("TG_API_ID", "");
+    std::string api_hash = env_value("TG_API_HASH", "");
+    if (api_id.empty() || api_hash.empty()) {
+        return std::string();
+    }
+
+    std::string json = "{\"@type\":\"setTdlibParameters\"";
+    json += ",\"use_test_dc\":false";
+    json += ",\"database_directory\":\"" + json_escape(env_value("TDLIB_DB_DIR", "tdlib-db")) + "\"";
+    json += ",\"files_directory\":\"" + json_escape(env_value("TDLIB_FILES_DIR", "tdlib-files")) + "\"";
+    json += ",\"database_encryption_key\":\"\"";
+    json += ",\"use_file_database\":" + bool_json_env("TD_USE_FILE_DATABASE", true);
+    json += ",\"use_chat_info_database\":" + bool_json_env("TD_USE_CHAT_INFO_DATABASE", true);
+    json += ",\"use_message_database\":" + bool_json_env("TD_USE_MESSAGE_DATABASE", true);
+    json += ",\"use_secret_chats\":" + bool_json_env("TD_USE_SECRET_CHATS", false);
+    json += ",\"api_id\":" + api_id;
+    json += ",\"api_hash\":\"" + json_escape(api_hash) + "\"";
+    json += ",\"system_language_code\":\"" + json_escape(env_value("TD_SYSTEM_LANGUAGE_CODE", "en")) + "\"";
+    json += ",\"device_model\":\"" + json_escape(env_value("TD_DEVICE_MODEL", "BlackBerry 10")) + "\"";
+    json += ",\"system_version\":\"" + json_escape(env_value("TD_SYSTEM_VERSION", "10.3")) + "\"";
+    json += ",\"application_version\":\"" + json_escape(env_value("TD_APPLICATION_VERSION", "TGXBB10 tdlib_wrapper")) + "\"";
+    json += ",\"@extra\":\"params\"}";
+    return json;
+}
+
+void emit_auth_state(const std::string &state_type)
+{
+    const std::string state = type_suffix(state_type);
+    emit_event("{\"type\":\"auth_state\",\"state\":\"" + json_escape(state) + "\",\"raw_state\":\"" + json_escape(state_type) + "\"}");
+    write_stdout_line(state_type);
+
+    if (state == "WaitTdlibParameters") {
+        emit_event("{\"type\":\"need\",\"what\":\"tdlib_parameters\"}");
+    } else if (state == "WaitPhoneNumber") {
+        emit_event("{\"type\":\"need\",\"what\":\"phone\"}");
+    } else if (state == "WaitCode") {
+        emit_event("{\"type\":\"need\",\"what\":\"code\"}");
+    } else if (state == "WaitPassword") {
+        emit_event("{\"type\":\"need\",\"what\":\"password\"}");
+    }
+}
+
+void emit_file_event(const std::string &file)
+{
+    bool ok = false;
+    const long long id = json_integer_value(file, "id", &ok);
+    std::string local = json_object_value(file, "local");
+    std::string path = json_string_value(local, "path");
+    const bool complete = json_bool_value(local, "is_downloading_completed", false);
+    const bool active = json_bool_value(local, "is_downloading_active", false);
+    const long long downloaded = json_integer_value(local, "downloaded_size", &ok);
+    const long long total = json_integer_value(file, "expected_size", &ok);
+    if (id > 0) {
+        emit_event("{\"type\":\"file_progress\",\"id\":" + std::to_string(id)
+                + ",\"downloaded\":" + std::to_string(downloaded)
+                + ",\"total\":" + std::to_string(total)
+                + ",\"active\":" + (active ? "true" : "false") + "}");
+    }
+    if (id > 0 && complete && !path.empty()) {
+        emit_event("{\"type\":\"file\",\"id\":" + std::to_string(id) + ",\"path\":\"" + json_escape(path) + "\"}");
+    }
+}
+
+struct WrapperState {
+    int pending_chats;
+    int wait_tdlib_parameters_after_params;
+    bool params_sent;
+    bool params_requested;
+    bool params_ok;
+    bool params_stuck_emitted;
+    bool wait_tdlib_parameters_seen;
+    bool auth_ready_hint_emitted;
+    std::string auth_state_name;
+    std::map<std::string, long long> history_chat_by_extra;
+    std::map<long long, int> history_limit_by_chat_id;
+    std::map<long long, long long> chat_last_message_ids;
+    std::map<long long, long long> chat_last_thread_message_ids;
+    std::map<long long, int> chat_last_forum_topic_ids;
+
+    WrapperState()
+        : pending_chats(0),
+          wait_tdlib_parameters_after_params(0),
+          params_sent(false),
+          params_requested(false),
+          params_ok(false),
+          params_stuck_emitted(false),
+          wait_tdlib_parameters_seen(false),
+          auth_ready_hint_emitted(false),
+          auth_state_name()
+    {
+    }
+};
+
+int remembered_history_limit(const WrapperState *state, long long chat_id)
+{
+    if (!state) {
+        return 50;
+    }
+    std::map<long long, int>::const_iterator it = state->history_limit_by_chat_id.find(chat_id);
+    if (it == state->history_limit_by_chat_id.end() || it->second <= 0) {
+        return 50;
+    }
+    return it->second;
+}
+
+void request_history_search_fallback(TdApi *api, void *client, long long chat_id, int limit)
+{
+    if (!api || !client || chat_id == 0) {
+        return;
+    }
+    if (limit <= 0) {
+        limit = 50;
+    }
+    const std::string request = "{\"@type\":\"searchChatMessages\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"query\":\"\",\"sender_id\":null,\"from_message_id\":0"
+            + ",\"offset\":0,\"limit\":" + std::to_string(limit)
+            + ",\"filter\":null,\"@extra\":\"historysearch:" + std::to_string(chat_id) + "\"}";
+    td_send_json(api, client, request);
+}
+
+void remember_chat_last_topic(WrapperState *state, long long chat_id, long long message_id, const std::string &message)
+{
+    if (!state || chat_id == 0 || message_id <= 0) {
+        return;
+    }
+    std::map<long long, long long>::const_iterator current = state->chat_last_message_ids.find(chat_id);
+    if (current != state->chat_last_message_ids.end() && message_id < current->second) {
+        return;
+    }
+
+    const long long thread_id = message_topic_thread_id(message);
+    const int forum_topic_id = message_forum_topic_id(message);
+    if (thread_id > 0) {
+        state->chat_last_thread_message_ids[chat_id] = thread_id;
+        state->chat_last_forum_topic_ids.erase(chat_id);
+    } else if (forum_topic_id > 0) {
+        state->chat_last_forum_topic_ids[chat_id] = forum_topic_id;
+        state->chat_last_thread_message_ids.erase(chat_id);
+    } else {
+        state->chat_last_thread_message_ids.erase(chat_id);
+        state->chat_last_forum_topic_ids.erase(chat_id);
+    }
+}
+
+void remember_chat_last_message_id(WrapperState *state, long long chat_id, long long message_id)
+{
+    if (!state || chat_id == 0 || message_id <= 0) {
+        return;
+    }
+    long long &stored = state->chat_last_message_ids[chat_id];
+    if (message_id > stored) {
+        stored = message_id;
+    }
+}
+
+void remember_chat_last_from_chat(WrapperState *state, const std::string &chat)
+{
+    remember_sender_chat_object(chat);
+    bool ok = false;
+    const long long chat_id = json_integer_value(chat, "id", &ok);
+    std::string last = json_object_value(chat, "last_message");
+    const long long message_id = last.empty() ? 0 : json_integer_value(last, "id", &ok);
+    remember_chat_last_topic(state, chat_id, message_id, last);
+    remember_chat_last_message_id(state, chat_id, message_id);
+}
+
+void remember_chat_last_from_message(WrapperState *state, const std::string &message)
+{
+    bool ok = false;
+    const long long chat_id = json_integer_value(message, "chat_id", &ok);
+    const long long message_id = json_integer_value(message, "id", &ok);
+    remember_chat_last_topic(state, chat_id, message_id, message);
+    remember_chat_last_message_id(state, chat_id, message_id);
+}
+
+bool send_tdlib_parameters(TdApi *api, void *client, WrapperState *state)
+{
+    if (state && state->params_sent) {
+        return true;
+    }
+    std::string params = make_tdlib_parameters();
+    if (params.empty()) {
+        write_stdout_line("ERR missing_api_env");
+        emit_event("{\"type\":\"td_error\",\"extra\":\"params\",\"message\":\"missing_api_env\"}");
+        return false;
+    }
+    td_send_json(api, client, params);
+    if (state) {
+        state->params_sent = true;
+    }
+    write_stdout_line("OK params");
+    return true;
+}
+
+void handle_auth_state(TdApi *api, void *client, WrapperState *state, const std::string &state_type)
+{
+    emit_auth_state(state_type);
+    const std::string state_name = type_suffix(state_type);
+    if (state) {
+        state->auth_state_name = state_name;
+    }
+    const std::string auto_params = lower_ascii(env_value("TD_AUTO_SET_PARAMS", "1"));
+    const bool should_auto_params = auto_params == "1" || auto_params == "true" || auto_params == "yes";
+    if (state_name == "WaitTdlibParameters" && state) {
+        state->wait_tdlib_parameters_seen = true;
+        if ((should_auto_params || state->params_requested) && !state->params_sent) {
+            send_tdlib_parameters(api, client, state);
+        } else if (state->params_sent && !state->params_ok) {
+            ++state->wait_tdlib_parameters_after_params;
+            const int emit_after = atoi(env_value("TDLIB_PARAMS_STUCK_EVENT_AFTER", "40").c_str());
+            if (!state->params_stuck_emitted && state->wait_tdlib_parameters_after_params >= emit_after) {
+                const std::string tdlib_log = env_value("TDLIB_INTERNAL_LOG_FILE", kDefaultTdlibInternalLogPath);
+                log_line("TD_DIAGNOSTIC params_stuck count=%d log=%s",
+                        state->wait_tdlib_parameters_after_params, tdlib_log.c_str());
+                emit_event("{\"type\":\"td_diagnostic\",\"stage\":\"params_stuck\",\"message\":\"TDLib still waits for parameters after setTdlibParameters\",\"tdlib_log\":\""
+                        + json_escape(tdlib_log) + "\"}");
+                write_stdout_line("WARN params_stuck");
+                state->params_stuck_emitted = true;
+            }
+        }
+    } else if (state && state_name != "WaitTdlibParameters") {
+        state->wait_tdlib_parameters_after_params = 0;
+    }
+}
+
+std::string connection_state_name(const std::string &state)
+{
+    const std::string type = json_string_value(state, "@type");
+    if (type == "connectionStateReady") {
+        return "ready";
+    }
+    if (type == "connectionStateWaitingForNetwork") {
+        return "waiting_for_network";
+    }
+    if (type == "connectionStateConnecting") {
+        return "connecting";
+    }
+    if (type == "connectionStateConnectingToProxy") {
+        return "connecting_to_proxy";
+    }
+    if (type == "connectionStateUpdating") {
+        return "updating";
+    }
+    return type.empty() ? "unknown" : type;
+}
+
+void emit_message_content_update(const std::string &json)
+{
+    bool ok = false;
+    const long long chat_id = json_integer_value(json, "chat_id", &ok);
+    const long long message_id = json_integer_value(json, "message_id", &ok);
+    const std::string content = json_object_value(json, "new_content");
+    const std::string content_type = json_string_value(content, "@type");
+    const std::string fake_message = "{\"content\":" + content + "}";
+    emit_event("{\"type\":\"message_update\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"id\":" + std::to_string(message_id)
+            + ",\"content_type\":\"" + json_escape(content_type)
+            + "\",\"text\":\"" + json_escape(message_text(fake_message)) + "\"}");
+}
+
+void emit_message_reactions_update(const std::string &json)
+{
+    bool ok = false;
+    const long long chat_id = json_integer_value(json, "chat_id", &ok);
+    const long long message_id = json_integer_value(json, "message_id", &ok);
+    const std::string info = json_object_value(json, "interaction_info");
+    const std::string reactions = json_object_value(info, "reactions");
+    emit_event("{\"type\":\"message_reactions\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"id\":" + std::to_string(message_id)
+            + ",\"reactions_json\":\"" + json_escape(reactions) + "\"}");
+}
+
+void emit_messages_deleted_update(const std::string &json)
+{
+    bool ok = false;
+    const long long chat_id = json_integer_value(json, "chat_id", &ok);
+    const std::string ids = json_array_value(json, "message_ids");
+    emit_event("{\"type\":\"messages_deleted\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"message_ids\":" + (ids.empty() ? "[]" : ids) + "}");
+}
+
+void emit_chat_notify_update(const std::string &json)
+{
+    bool ok = false;
+    const long long chat_id = json_integer_value(json, "chat_id", &ok);
+    const std::string settings = json_object_value(json, "notification_settings");
+    const long long mute_for = settings.empty() ? 0 : json_integer_value(settings, "mute_for", &ok);
+    const bool use_default = settings.empty() ? true : json_bool_value(settings, "use_default_mute_for", true);
+    emit_event("{\"type\":\"chat_notify\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"mute_for\":" + std::to_string(mute_for)
+            + ",\"muted\":" + (mute_for > 0 ? "true" : "false")
+            + ",\"use_default_mute_for\":" + (use_default ? "true" : "false") + "}");
+}
+
+void emit_scope_update(const std::string &json)
+{
+    std::string scope = json_object_value(json, "scope");
+    std::string scope_type = json_string_value(scope, "@type");
+    if (scope_type == "notificationSettingsScopePrivateChats") {
+        scope_type = "private";
+    } else if (scope_type == "notificationSettingsScopeGroupChats") {
+        scope_type = "group";
+    } else if (scope_type == "notificationSettingsScopeChannelChats") {
+        scope_type = "channel";
+    }
+    emit_event("{\"type\":\"scope_update\",\"scope\":\"" + json_escape(scope_type) + "\"}");
+}
+
+void emit_pinned_message(long long chat_id, const std::string &message)
+{
+    if (message.empty()) {
+        emit_event("{\"type\":\"pinned_none\",\"chat_id\":" + std::to_string(chat_id) + "}");
+        return;
+    }
+    emit_event("{\"type\":\"pinned_message\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"message\":" + make_message_event(message, "message") + "}");
+}
+
+void process_td_json(TdApi *api, void *client, WrapperState *state, const std::string &json)
+{
+    if (json.empty()) {
+        return;
+    }
+    log_line("TD_RECV %s", json.c_str());
+
+    const std::string type = json_string_value(json, "@type");
+    const std::string extra = json_string_value(json, "@extra");
+
+    if (type == "error") {
+        write_stdout_line("TD_ERROR " + json);
+        const long long code = json_integer_value(json, "code");
+        const std::string message = json_string_value(json, "message");
+        if (extra.compare(0, 14, "historysearch:") == 0) {
+            const long long chat_id = atoll(extra.c_str() + 14);
+            emit_event("{\"type\":\"history_end\",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"source\":\"search\",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 8, "history:") == 0 || extra.compare(0, 13, "historylocal:") == 0) {
+            const bool local = extra.compare(0, 13, "historylocal:") == 0;
+            const long long chat_id = local
+                    ? atoll(extra.c_str() + 13)
+                    : atoll(extra.c_str() + 8);
+            emit_event(std::string("{\"type\":\"") + (local ? "history_local_end" : "history_end")
+                    + "\",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"error\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 6, "reply:") == 0) {
+            g_pending_reply_requests.erase(extra.substr(6));
+        } else if (extra == "chats") {
+            emit_event("{\"type\":\"chats_end\"}");
+        } else if (extra.compare(0, 7, "pinned:") == 0) {
+            emit_event("{\"type\":\"pinned_none\",\"chat_id\":" + extra.substr(7) + "}");
+        } else if (extra.compare(0, 12, "pinned_list:") == 0) {
+            emit_event("{\"type\":\"pinned_list_end\",\"chat_id\":" + extra.substr(12)
+                    + ",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 8, "resolve:") == 0) {
+            emit_event("{\"type\":\"tg_resolve_error\",\"username\":\"" + json_escape(extra.substr(8))
+                    + "\",\"code\":" + std::to_string(code)
+                    + ",\"message\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 7, "search:") == 0) {
+            emit_event("{\"type\":\"search_end\",\"req\":\"" + json_escape(extra.substr(7))
+                    + "\",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 7, "delete:") == 0) {
+            emit_event("{\"type\":\"delete_error\",\"chat_id\":0,\"message\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 6, "react:") == 0) {
+            emit_event("{\"type\":\"reaction_error\",\"chat_id\":0,\"message\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 5, "edit:") == 0) {
+            emit_event("{\"type\":\"edit_error\",\"chat_id\":0,\"message\":\"" + json_escape(message) + "\"}");
+        } else if (!extra.empty()) {
+            emit_event("{\"type\":\"td_error\",\"extra\":\"" + json_escape(extra)
+                    + "\",\"code\":" + std::to_string(code)
+                    + ",\"message\":\"" + json_escape(message) + "\"}");
+        }
+        return;
+    }
+
+    if (type == "ok" && extra == "params") {
+        if (state) {
+            state->params_ok = true;
+        }
+        emit_event("{\"type\":\"td_params_ok\"}");
+        write_stdout_line("OK params_result");
+        return;
+    }
+
+    if (type == "updateOption" && state && state->params_sent && !state->auth_ready_hint_emitted) {
+        const std::string name = json_string_value(json, "name");
+        const std::string value = json_object_value(json, "value");
+        bool ok = false;
+        const long long int_value = json_integer_value(value, "value", &ok);
+        if (ok && int_value > 0 && (name == "my_id" || name == "authorization_date")) {
+            state->auth_ready_hint_emitted = true;
+            state->params_ok = true;
+            state->auth_state_name = "Ready";
+            log_line("TD_AUTH_READY_HINT option=%s value=%lld", name.c_str(), int_value);
+            emit_event("{\"type\":\"auth_state\",\"state\":\"Ready\",\"raw_state\":\"authorizationStateReadyInferred\"}");
+            write_stdout_line("authorizationStateReadyInferred");
+        }
+    }
+
+    if (type == "updateAuthorizationState") {
+        std::string auth = json_object_value(json, "authorization_state");
+        handle_auth_state(api, client, state, json_string_value(auth, "@type"));
+        return;
+    }
+
+    if (type == "authorizationStateReady" || type.compare(0, 18, "authorizationState") == 0) {
+        handle_auth_state(api, client, state, type);
+        return;
+    }
+
+    if (type == "updateNewMessage") {
+        std::string message = json_object_value(json, "message");
+        if (!message.empty()) {
+            remember_chat_last_from_message(state, message);
+            request_sender_details_for_message(api, client, message);
+            request_reply_preview_for_message(api, client, message);
+            emit_event(make_message_event(message, "message_new"));
+        }
+        return;
+    }
+
+    if (type == "updateUser") {
+        std::string user = json_object_value(json, "user");
+        emit_user_object_event(user);
+        return;
+    }
+
+    if (type == "updateFile") {
+        std::string file = json_object_value(json, "file");
+        emit_file_event(file);
+        return;
+    }
+
+    if (type == "updateMessageContent") {
+        emit_message_content_update(json);
+        return;
+    }
+
+    if (type == "updateMessageInteractionInfo") {
+        emit_message_reactions_update(json);
+        return;
+    }
+
+    if (type == "updateMessageSendAcknowledged") {
+        emit_event("{\"type\":\"message_send_acked\",\"chat_id\":"
+                + std::to_string(json_integer_value(json, "chat_id"))
+                + ",\"id\":" + std::to_string(json_integer_value(json, "message_id")) + "}");
+        return;
+    }
+
+    if (type == "updateMessageSendSucceeded") {
+        std::string message = json_object_value(json, "message");
+        remember_chat_last_from_message(state, message);
+        emit_event("{\"type\":\"message_send_succeeded\",\"chat_id\":"
+                + std::to_string(json_integer_value(message, "chat_id"))
+                + ",\"old_id\":" + std::to_string(json_integer_value(json, "old_message_id"))
+                + ",\"new_id\":" + std::to_string(json_integer_value(message, "id")) + "}");
+        if (!message.empty()) {
+            request_sender_details_for_message(api, client, message);
+            request_reply_preview_for_message(api, client, message);
+            emit_event(make_message_event(message, "message_new"));
+        }
+        return;
+    }
+
+    if (type == "updateChatLastMessage") {
+        const long long chat_id = json_integer_value(json, "chat_id");
+        const std::string last_message = json_object_value(json, "last_message");
+        remember_chat_last_message_id(state, chat_id, json_integer_value(last_message, "id"));
+        return;
+    }
+
+    if (type == "updateMessageSendFailed") {
+        std::string error = json_object_value(json, "error");
+        emit_event("{\"type\":\"message_send_failed\",\"chat_id\":"
+                + std::to_string(json_integer_value(json, "chat_id"))
+                + ",\"id\":" + std::to_string(json_integer_value(json, "message_id"))
+                + ",\"error\":\"" + json_escape(json_string_value(error, "message")) + "\"}");
+        return;
+    }
+
+    if (type == "updateDeleteMessages") {
+        emit_messages_deleted_update(json);
+        return;
+    }
+
+    if (type == "updateConnectionState") {
+        std::string state = json_object_value(json, "state");
+        emit_event("{\"type\":\"connection_state\",\"state\":\"" + json_escape(connection_state_name(state)) + "\"}");
+        return;
+    }
+
+    if (type == "updateChatNotificationSettings") {
+        emit_chat_notify_update(json);
+        return;
+    }
+
+    if (type == "updateScopeNotificationSettings") {
+        emit_scope_update(json);
+        return;
+    }
+
+    if (type == "updateChatReadInbox") {
+        emit_event("{\"type\":\"chat_unread\",\"chat_id\":" + std::to_string(json_integer_value(json, "chat_id"))
+                + ",\"unread_count\":" + std::to_string(json_integer_value(json, "unread_count"))
+                + ",\"last_read_inbox_message_id\":" + std::to_string(json_integer_value(json, "last_read_inbox_message_id")) + "}");
+        return;
+    }
+
+    if (type == "updateChatReadOutbox") {
+        emit_event("{\"type\":\"chat_read_outbox\",\"chat_id\":" + std::to_string(json_integer_value(json, "chat_id"))
+                + ",\"last_read_outbox_message_id\":" + std::to_string(json_integer_value(json, "last_read_outbox_message_id")) + "}");
+        return;
+    }
+
+    if (type == "updateChatTitle") {
+        emit_event("{\"type\":\"chat_title\",\"chat_id\":" + std::to_string(json_integer_value(json, "chat_id"))
+                + ",\"title\":\"" + json_escape(json_string_value(json, "title")) + "\"}");
+        return;
+    }
+
+    if (type == "updateChatOnlineMemberCount") {
+        emit_event("{\"type\":\"chat_online_count\",\"chat_id\":" + std::to_string(json_integer_value(json, "chat_id"))
+                + ",\"online_member_count\":" + std::to_string(json_integer_value(json, "online_member_count")) + "}");
+        return;
+    }
+
+    if (extra == "state") {
+        handle_auth_state(api, client, state, type);
+        return;
+    }
+
+    if (extra == "chats") {
+        std::vector<long long> ids = json_ints_from_array(json_array_value(json, "chat_ids"));
+        state->pending_chats = static_cast<int>(ids.size());
+        if (ids.empty()) {
+            emit_event("{\"type\":\"chats_end\"}");
+            return;
+        }
+        for (size_t i = 0; i < ids.size(); ++i) {
+            std::string request = "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(ids[i])
+                    + ",\"@extra\":\"chat:" + std::to_string(ids[i]) + "\"}";
+            td_send_json(api, client, request);
+        }
+        return;
+    }
+
+    if (extra.compare(0, 5, "chat:") == 0 && type == "chat") {
+        remember_chat_last_from_chat(state, json);
+        emit_event(chat_event(json));
+        if (state->pending_chats > 0) {
+            --state->pending_chats;
+            if (state->pending_chats == 0) {
+                emit_event("{\"type\":\"chats_end\"}");
+            }
+        }
+        return;
+    }
+
+    if (extra.compare(0, 5, "user:") == 0 && type == "user") {
+        emit_user_object_event(json);
+        return;
+    }
+
+    if (extra.compare(0, 11, "senderchat:") == 0 && type == "chat") {
+        emit_sender_chat_event(json);
+        return;
+    }
+
+    if (extra.compare(0, 6, "reply:") == 0 && type == "message") {
+        request_sender_details_for_message(api, client, json);
+        emit_reply_preview_event(extra, json);
+        return;
+    }
+
+    if (extra.compare(0, 8, "resolve:") == 0 && type == "chat") {
+        remember_chat_last_from_chat(state, json);
+        emit_event("{\"type\":\"tg_resolve\",\"username\":\"" + json_escape(extra.substr(8))
+                + "\",\"chat\":" + chat_event(json) + "}");
+        return;
+    }
+
+    if (extra.compare(0, 7, "search:") == 0 && type == "chats") {
+        std::vector<long long> ids = json_ints_from_array(json_array_value(json, "chat_ids"));
+        for (size_t i = 0; i < ids.size(); ++i) {
+            td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(ids[i])
+                    + ",\"@extra\":\"search_chat:" + extra.substr(7) + ":" + std::to_string(i) + "\"}");
+        }
+        if (ids.empty()) {
+            emit_event("{\"type\":\"search_end\",\"req\":\"" + json_escape(extra.substr(7)) + "\",\"count\":0}");
+        }
+        return;
+    }
+
+    if (extra.compare(0, 12, "search_chat:") == 0 && type == "chat") {
+        remember_chat_last_from_chat(state, json);
+        std::string rest = extra.substr(12);
+        size_t colon = rest.find(':');
+        std::string req = colon == std::string::npos ? rest : rest.substr(0, colon);
+        std::string idx = colon == std::string::npos ? "0" : rest.substr(colon + 1);
+        emit_event("{\"type\":\"search_chat\",\"req\":\"" + json_escape(req)
+                + "\",\"idx\":" + idx + ",\"chat\":" + chat_event(json) + "}");
+        return;
+    }
+
+    if ((extra.compare(0, 8, "history:") == 0 || extra.compare(0, 13, "historylocal:") == 0) && type == "messages") {
+        const bool local = extra.compare(0, 13, "historylocal:") == 0;
+        const long long chat_id = local ? atoll(extra.c_str() + 13) : atoll(extra.c_str() + 8);
+        std::vector<std::string> messages = json_objects_from_array(json_array_value(json, "messages"));
+        for (std::vector<std::string>::reverse_iterator it = messages.rbegin(); it != messages.rend(); ++it) {
+            remember_chat_last_from_message(state, *it);
+            request_sender_details_for_message(api, client, *it);
+            request_reply_preview_for_message(api, client, *it);
+            emit_event(make_message_event(*it, "message"));
+        }
+        if (!local && messages.empty()) {
+            const int fallback_limit = remembered_history_limit(state, chat_id);
+            emit_event("{\"type\":\"history_fallback_begin\",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"source\":\"search\",\"limit\":" + std::to_string(fallback_limit) + "}");
+            request_history_search_fallback(api, client, chat_id, fallback_limit);
+            return;
+        }
+        emit_event(std::string("{\"type\":\"") + (local ? "history_local_end" : "history_end")
+                + "\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"local\":" + (local ? "true" : "false")
+                + ",\"count\":" + std::to_string(messages.size()) + "}");
+        return;
+    }
+
+    if (extra.compare(0, 14, "historysearch:") == 0 && (type == "foundChatMessages" || type == "messages")) {
+        const long long chat_id = atoll(extra.c_str() + 14);
+        std::vector<std::string> messages = json_objects_from_array(json_array_value(json, "messages"));
+        for (std::vector<std::string>::reverse_iterator it = messages.rbegin(); it != messages.rend(); ++it) {
+            remember_chat_last_from_message(state, *it);
+            request_sender_details_for_message(api, client, *it);
+            request_reply_preview_for_message(api, client, *it);
+            emit_event(make_message_event(*it, "message"));
+        }
+        emit_event("{\"type\":\"history_end\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"source\":\"search\",\"count\":" + std::to_string(messages.size()) + "}");
+        return;
+    }
+
+    if (extra.compare(0, 7, "pinned:") == 0 && type == "message") {
+        emit_pinned_message(atoll(extra.c_str() + 7), json);
+        return;
+    }
+
+    if (extra.compare(0, 12, "pinned_list:") == 0 && (type == "foundChatMessages" || type == "messages")) {
+        const long long chat_id = atoll(extra.c_str() + 12);
+        const std::vector<std::string> messages = json_objects_from_array(json_array_value(json, "messages"));
+        for (size_t i = 0; i < messages.size(); ++i) {
+            request_sender_details_for_message(api, client, messages[i]);
+            request_reply_preview_for_message(api, client, messages[i]);
+            emit_event("{\"type\":\"pinned_list_item\",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"message\":" + make_message_event(messages[i], "message") + "}");
+        }
+        emit_event("{\"type\":\"pinned_list_end\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"count\":" + std::to_string(messages.size()) + "}");
+        return;
+    }
+
+    if (extra.compare(0, 6, "props:") == 0 && type == "messageProperties") {
+        std::string rest = extra.substr(6);
+        size_t colon = rest.find(':');
+        const std::string chat_id = colon == std::string::npos ? rest : rest.substr(0, colon);
+        const std::string message_id = colon == std::string::npos ? "0" : rest.substr(colon + 1);
+        emit_event("{\"type\":\"message_properties\",\"chat_id\":" + chat_id
+                + ",\"message_id\":" + message_id
+                + ",\"can_be_deleted_only_for_self\":" + (json_bool_value(json, "can_be_deleted_only_for_self") ? "true" : "false")
+                + ",\"can_be_deleted_for_all_users\":" + (json_bool_value(json, "can_be_deleted_for_all_users") ? "true" : "false")
+                + ",\"can_be_edited\":" + (json_bool_value(json, "can_be_edited") ? "true" : "false")
+                + ",\"can_be_forwarded\":" + (json_bool_value(json, "can_be_forwarded") ? "true" : "false")
+                + ",\"can_be_replied\":" + (json_bool_value(json, "can_be_replied") ? "true" : "false")
+                + ",\"can_be_copied\":" + (json_bool_value(json, "can_be_copied") ? "true" : "false") + "}");
+        return;
+    }
+
+    if (extra.compare(0, 5, "send:") == 0 && type == "message") {
+        emit_event("{\"type\":\"send_ok\",\"chat_id\":" + extra.substr(5) + ",\"message_id\":"
+                + std::to_string(json_integer_value(json, "id")) + "}");
+        request_sender_details_for_message(api, client, json);
+        request_reply_preview_for_message(api, client, json);
+        emit_event(make_message_event(json, "message_new"));
+        return;
+    }
+
+    if (extra.compare(0, 9, "download:") == 0 && type == "file") {
+        emit_file_event(json);
+        return;
+    }
+
+    if (type == "ok") {
+        if (extra.compare(0, 14, "clear_history:") == 0) {
+            emit_event("{\"type\":\"history_cleared\",\"chat_id\":" + extra.substr(14) + "}");
+        } else if (extra.compare(0, 5, "join:") == 0) {
+            emit_event("{\"type\":\"chat_joined\",\"chat_id\":" + extra.substr(5) + "}");
+        } else if (extra.compare(0, 5, "read:") == 0) {
+            emit_event("{\"type\":\"chat_read\",\"chat_id\":" + extra.substr(5) + "}");
+        } else if (extra.compare(0, 6, "leave:") == 0) {
+            emit_event("{\"type\":\"chat_left\",\"chat_id\":" + extra.substr(6) + "}");
+        } else if (extra.compare(0, 12, "delete_chat:") == 0) {
+            emit_event("{\"type\":\"chat_deleted\",\"chat_id\":" + extra.substr(12) + "}");
+        } else if (extra.compare(0, 7, "delete:") == 0) {
+            emit_event("{\"type\":\"delete_ok\",\"scope\":\"" + json_escape(extra.substr(7)) + "\"}");
+        } else if (extra.compare(0, 6, "react:") == 0) {
+            emit_event("{\"type\":\"reaction_ok\",\"scope\":\"" + json_escape(extra.substr(6)) + "\"}");
+        } else if (extra.compare(0, 5, "edit:") == 0) {
+            emit_event("{\"type\":\"edit_ok\",\"scope\":\"" + json_escape(extra.substr(5)) + "\"}");
+        }
+        return;
+    }
+
+    if (extra.compare(0, 12, "mute_toggle:") == 0 && type == "chat") {
+        const long long chat_id = atoll(extra.c_str() + 12);
+        const bool muted = chat_mute_for(json) > 0;
+        const long long next_mute_for = muted ? 0 : 2147483647LL;
+        std::string request = "{\"@type\":\"setChatNotificationSettings\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"notification_settings\":" + make_chat_notification_settings(next_mute_for)
+                + ",\"@extra\":\"mute_toggle_set:" + std::to_string(chat_id) + "\"}";
+        td_send_json(api, client, request);
+        emit_event("{\"type\":\"chat_notify\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"muted\":" + (next_mute_for > 0 ? "true" : "false") + "}");
+        return;
+    }
+
+    if (extra.compare(0, 16, "mute_toggle_set:") == 0) {
+        emit_event("{\"type\":\"chat_notify\",\"chat_id\":" + extra.substr(16) + "}");
+        return;
+    }
+
+    if (extra == "chat_info" && type == "chat") {
+        remember_chat_last_from_chat(state, json);
+        emit_event(chat_event(json));
+    }
+}
+
+void request_history_once(TdApi *api, void *client, long long chat_id, int limit, long long from_message_id,
+        int offset, bool only_local, const char *extra_prefix)
+{
+    std::string request = "{\"@type\":\"getChatHistory\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"from_message_id\":" + std::to_string(from_message_id)
+            + ",\"offset\":" + std::to_string(offset)
+            + ",\"limit\":" + std::to_string(limit)
+            + ",\"only_local\":" + (only_local ? "true" : "false")
+            + ",\"@extra\":\"" + extra_prefix + std::to_string(chat_id) + "\"}";
+    td_send_json(api, client, request);
+}
+
+void request_message_thread_history_once(TdApi *api, void *client, long long chat_id, long long thread_message_id,
+        int limit, long long from_message_id, int offset, const char *extra_prefix)
+{
+    std::string request = "{\"@type\":\"getMessageThreadHistory\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"message_id\":" + std::to_string(thread_message_id)
+            + ",\"from_message_id\":" + std::to_string(from_message_id)
+            + ",\"offset\":" + std::to_string(offset)
+            + ",\"limit\":" + std::to_string(limit)
+            + ",\"@extra\":\"" + extra_prefix + std::to_string(chat_id) + "\"}";
+    td_send_json(api, client, request);
+}
+
+void request_forum_topic_history_once(TdApi *api, void *client, long long chat_id, int forum_topic_id,
+        int limit, long long from_message_id, int offset, const char *extra_prefix)
+{
+    std::string request = "{\"@type\":\"getForumTopicHistory\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"forum_topic_id\":" + std::to_string(forum_topic_id)
+            + ",\"from_message_id\":" + std::to_string(from_message_id)
+            + ",\"offset\":" + std::to_string(offset)
+            + ",\"limit\":" + std::to_string(limit)
+            + ",\"@extra\":\"" + extra_prefix + std::to_string(chat_id) + "\"}";
+    td_send_json(api, client, request);
+}
+
+void request_pinned_message(TdApi *api, void *client, long long chat_id)
+{
+    td_send_json(api, client, "{\"@type\":\"getChatPinnedMessage\",\"chat_id\":"
+            + std::to_string(chat_id) + ",\"@extra\":\"pinned:" + std::to_string(chat_id) + "\"}");
+}
+
+void request_history(TdApi *api, void *client, long long chat_id, int limit, long long from_message_id, int offset,
+        bool clear, bool local_first, WrapperState *state = 0)
+{
+    if (state) {
+        state->history_limit_by_chat_id[chat_id] = limit;
+    }
+    emit_event("{\"type\":\"history_begin\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"clear\":" + (clear ? "true" : "false")
+            + ",\"from_message_id\":" + std::to_string(from_message_id)
+            + ",\"limit\":" + std::to_string(limit) + "}");
+    if (local_first) {
+        request_history_once(api, client, chat_id, limit, from_message_id, offset, true, "historylocal:");
+    }
+    request_history_once(api, client, chat_id, limit, from_message_id, offset, false, "history:");
+    request_pinned_message(api, client, chat_id);
+}
+
+void request_thread_history(TdApi *api, void *client, long long chat_id, int limit, long long thread_message_id,
+        long long from_message_id, int offset, bool clear, WrapperState *state = 0)
+{
+    if (state) {
+        state->history_limit_by_chat_id[chat_id] = limit;
+    }
+    emit_event("{\"type\":\"history_begin\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"clear\":" + (clear ? "true" : "false")
+            + ",\"source\":\"thread\""
+            + ",\"thread_message_id\":" + std::to_string(thread_message_id)
+            + ",\"from_message_id\":" + std::to_string(from_message_id)
+            + ",\"limit\":" + std::to_string(limit) + "}");
+    request_message_thread_history_once(api, client, chat_id, thread_message_id, limit, from_message_id, offset, "history:");
+    request_pinned_message(api, client, chat_id);
+}
+
+void request_forum_history(TdApi *api, void *client, long long chat_id, int limit, int forum_topic_id,
+        long long from_message_id, int offset, bool clear, WrapperState *state = 0)
+{
+    if (state) {
+        state->history_limit_by_chat_id[chat_id] = limit;
+    }
+    emit_event("{\"type\":\"history_begin\",\"chat_id\":" + std::to_string(chat_id)
+            + ",\"clear\":" + (clear ? "true" : "false")
+            + ",\"source\":\"forum\""
+            + ",\"forum_topic_id\":" + std::to_string(forum_topic_id)
+            + ",\"from_message_id\":" + std::to_string(from_message_id)
+            + ",\"limit\":" + std::to_string(limit) + "}");
+    request_forum_topic_history_once(api, client, chat_id, forum_topic_id, limit, from_message_id, offset, "history:");
+    request_pinned_message(api, client, chat_id);
+}
+
+void handle_command(TdApi *api, void *client, WrapperState *state, const std::string &line, bool *running)
+{
+    std::vector<std::string> parts = split_words(line);
+    if (parts.empty()) {
+        return;
+    }
+
+    const std::string cmd = lower_ascii(parts[0]);
+    if (cmd == "quit" || cmd == "exit") {
+        write_stdout_line("OK quit");
+        *running = false;
+    } else if (cmd == "ping") {
+        write_stdout_line("PONG");
+    } else if (cmd == "version") {
+        const char *result = api->execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
+        write_stdout_line(std::string("version: ") + (result ? result : "(null)"));
+    } else if (cmd == "state") {
+        td_send_json(api, client, "{\"@type\":\"getAuthorizationState\",\"@extra\":\"state\"}");
+        write_stdout_line("OK state");
+    } else if (cmd == "params") {
+        if (state) {
+            state->params_requested = true;
+            if (!state->wait_tdlib_parameters_seen) {
+                log_line("TD_PARAMS queued until WaitTdlibParameters");
+                write_stdout_line("OK params");
+                return;
+            }
+            if (state->params_sent) {
+                write_stdout_line("OK params");
+                return;
+            }
+        }
+        if (!send_tdlib_parameters(api, client, state)) {
+            return;
+        }
+    } else if (cmd == "phone" && parts.size() >= 2) {
+        if (state && state->auth_state_name != "WaitPhoneNumber") {
+            log_line("AUTH_COMMAND_REJECT phone state=%s", state->auth_state_name.c_str());
+            emit_event("{\"type\":\"td_error\",\"extra\":\"phone\",\"code\":400,\"message\":\"auth_not_waiting_phone:"
+                    + json_escape(state->auth_state_name) + "\"}");
+            write_stdout_line("ERR auth_not_waiting_phone " + state->auth_state_name);
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"setAuthenticationPhoneNumber\",\"phone_number\":\""
+                + json_escape(parts[1]) + "\",\"settings\":null,\"@extra\":\"phone\"}");
+        write_stdout_line("OK phone");
+    } else if (cmd == "code" && parts.size() >= 2) {
+        if (state && state->auth_state_name != "WaitCode") {
+            log_line("AUTH_COMMAND_REJECT code state=%s", state->auth_state_name.c_str());
+            emit_event("{\"type\":\"td_error\",\"extra\":\"code\",\"code\":400,\"message\":\"auth_not_waiting_code:"
+                    + json_escape(state->auth_state_name) + "\"}");
+            write_stdout_line("ERR auth_not_waiting_code " + state->auth_state_name);
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"checkAuthenticationCode\",\"code\":\""
+                + json_escape(parts[1]) + "\",\"@extra\":\"code\"}");
+        write_stdout_line("OK code");
+    } else if (cmd == "password" && parts.size() >= 2) {
+        if (state && state->auth_state_name != "WaitPassword") {
+            log_line("AUTH_COMMAND_REJECT password state=%s", state->auth_state_name.c_str());
+            emit_event("{\"type\":\"td_error\",\"extra\":\"password\",\"code\":400,\"message\":\"auth_not_waiting_password:"
+                    + json_escape(state->auth_state_name) + "\"}");
+            write_stdout_line("ERR auth_not_waiting_password " + state->auth_state_name);
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"checkAuthenticationPassword\",\"password\":\""
+                + json_escape(parts[1]) + "\",\"@extra\":\"password\"}");
+        write_stdout_line("OK password");
+    } else if (cmd == "resend") {
+        td_send_json(api, client, "{\"@type\":\"resendAuthenticationCode\",\"@extra\":\"resend\"}");
+        write_stdout_line("OK resend");
+    } else if (cmd == "chats") {
+        emit_event("{\"type\":\"chats_begin\"}");
+        td_send_json(api, client, "{\"@type\":\"getChats\",\"chat_list\":{\"@type\":\"chatListMain\"},\"limit\":50,\"@extra\":\"chats\"}");
+        write_stdout_line("OK chats");
+    } else if (cmd == "resolve" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"searchPublicChat\",\"username\":\""
+                + json_escape(parts[1]) + "\",\"@extra\":\"resolve:" + json_escape(parts[1]) + "\"}");
+        write_stdout_line("OK resolve");
+    } else if (cmd == "search_server64" && parts.size() >= 3) {
+        std::string query;
+        if (!base64_decode(parts[2], &query)) {
+            write_stdout_line("ERR search_server64 bad_base64_query");
+            return;
+        }
+        if (query.empty()) {
+            write_stdout_line("ERR search_server64 empty_query");
+            return;
+        }
+        const int limit = parts.size() >= 4 ? atoi(parts[3].c_str()) : 20;
+        emit_event("{\"type\":\"search_begin\",\"req\":\"" + json_escape(parts[1])
+                + "\",\"query\":\"" + json_escape(query) + "\"}");
+        td_send_json(api, client, "{\"@type\":\"searchPublicChats\",\"query\":\""
+                + json_escape(query) + "\",\"@extra\":\"search:" + json_escape(parts[1]) + "\"}");
+        (void)limit;
+        write_stdout_line("OK search_server64");
+    } else if ((cmd == "open" || cmd == "history") && parts.size() >= 2) {
+        const long long chat_id = atoll(parts[1].c_str());
+        long long anchor_id = 0;
+        int limit = 50;
+        bool explicit_anchor = false;
+        long long thread_message_id = 0;
+        int forum_topic_id = 0;
+        if (cmd == "open" && parts.size() >= 3) {
+            anchor_id = atoll(parts[2].c_str());
+            explicit_anchor = anchor_id > 0;
+        } else if (cmd == "history" && parts.size() >= 3) {
+            limit = atoi(parts[2].c_str());
+        }
+        if (cmd == "open" && anchor_id <= 0 && state) {
+            std::map<long long, long long>::const_iterator it = state->chat_last_message_ids.find(chat_id);
+            if (it != state->chat_last_message_ids.end()) {
+                anchor_id = it->second;
+            }
+            std::map<long long, long long>::const_iterator thread_it = state->chat_last_thread_message_ids.find(chat_id);
+            if (thread_it != state->chat_last_thread_message_ids.end()) {
+                thread_message_id = thread_it->second;
+            }
+            std::map<long long, int>::const_iterator forum_it = state->chat_last_forum_topic_ids.find(chat_id);
+            if (forum_it != state->chat_last_forum_topic_ids.end()) {
+                forum_topic_id = forum_it->second;
+            }
+        }
+        td_send_json(api, client, "{\"@type\":\"openChat\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"@extra\":\"open:" + std::to_string(chat_id) + "\"}");
+        const int effective_limit = limit > 0 ? limit : 50;
+        if (cmd == "open" && !explicit_anchor && forum_topic_id > 0) {
+            request_forum_history(api, client, chat_id, effective_limit, forum_topic_id, LLONG_MAX, 0, true, state);
+        } else if (cmd == "open" && !explicit_anchor && thread_message_id > 0) {
+            request_thread_history(api, client, chat_id, effective_limit, thread_message_id, LLONG_MAX, 0, true, state);
+        } else {
+            const long long from_message_id = cmd == "open" && !explicit_anchor ? LLONG_MAX : anchor_id;
+            request_history(api, client, chat_id, effective_limit, from_message_id, explicit_anchor ? -25 : 0, true, true, state);
+        }
+        write_stdout_line(cmd == "open" ? "OK open" : "OK history");
+    } else if (cmd == "history_more" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const long long from_id = atoll(parts[2].c_str());
+        const int limit = parts.size() >= 4 ? atoi(parts[3].c_str()) : 50;
+        request_history(api, client, chat_id, limit > 0 ? limit : 50, from_id, 0, false, false, state);
+        write_stdout_line("OK history_more");
+    } else if (cmd == "history_jump" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const long long message_id = atoll(parts[2].c_str());
+        const int before = parts.size() >= 4 ? atoi(parts[3].c_str()) : -25;
+        const int after = parts.size() >= 5 ? atoi(parts[4].c_str()) : 25;
+        const int limit = before + after > 0 ? before + after : 50;
+        request_history(api, client, chat_id, limit, message_id, before, true, true, state);
+        write_stdout_line("OK history_jump");
+    } else if (cmd == "close" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"closeChat\",\"chat_id\":" + parts[1]
+                + ",\"@extra\":\"close:" + parts[1] + "\"}");
+        write_stdout_line("OK close");
+    } else if (cmd == "send64" && (parts.size() == 3 || parts.size() == 4)) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const bool has_reply = parts.size() == 4;
+        const long long reply_id = has_reply ? atoll(parts[2].c_str()) : 0;
+        const std::string b64 = has_reply ? parts[3] : parts[2];
+        std::string body;
+        if (!base64_decode(b64, &body)) {
+            write_stdout_line("ERR send64 bad_base64");
+            return;
+        }
+        std::string request = "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"message_thread_id\":0,\"reply_to\":" + reply_to_json(reply_id)
+                + ",\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageText\",\"text\":"
+                + formatted_text_json(body) + ",\"disable_web_page_preview\":false,\"clear_draft\":false}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}";
+        td_send_json(api, client, request);
+        write_stdout_line("OK send64");
+    } else if (cmd == "send" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const std::string body = words_after_index(line, 2);
+        if (body.empty()) {
+            write_stdout_line("ERR usage send <chat_id> <text>");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"message_thread_id\":0,\"reply_to\":null,\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageText\",\"text\":"
+                + formatted_text_json(body) + ",\"disable_web_page_preview\":false,\"clear_draft\":false}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK send");
+    } else if (cmd == "sendfile64" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        long long reply_id = 0;
+        size_t path_index = 2;
+        parse_optional_reply_arg(parts, 2, &reply_id, &path_index);
+        if (path_index >= parts.size()) {
+            write_stdout_line("ERR usage sendfile64 <chat_id> [reply_to_message_id] <base64_utf8_path> [base64_utf8_caption]");
+            return;
+        }
+        std::string path;
+        std::string caption;
+        if (!base64_decode(parts[path_index], &path)) {
+            write_stdout_line("ERR sendfile64 bad_base64_path");
+            return;
+        }
+        if (path_index + 1 < parts.size() && !base64_decode(parts[path_index + 1], &caption)) {
+            write_stdout_line("ERR sendfile64 bad_base64_caption");
+            return;
+        }
+        if (!file_exists(path)) {
+            write_stdout_line("ERR sendfile64 no_such_file");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"message_thread_id\":0,\"reply_to\":" + reply_to_json(reply_id)
+                + ",\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageDocument\",\"document\":{\"@type\":\"inputFileLocal\",\"path\":\""
+                + json_escape(path) + "\"},\"thumbnail\":null,\"disable_content_type_detection\":false,\"caption\":"
+                + formatted_text_json(caption) + "}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK sendfile64");
+    } else if (cmd == "sendvoice64" && (parts.size() == 4 || parts.size() == 5)) {
+        const long long chat_id = atoll(parts[1].c_str());
+        long long reply_id = 0;
+        size_t path_index = 2;
+        parse_optional_reply_arg(parts, 2, &reply_id, &path_index);
+        if (path_index + 1 >= parts.size()) {
+            write_stdout_line("ERR usage sendvoice64 <chat_id> [reply_to_message_id] <base64_utf8_path> <duration_sec>");
+            return;
+        }
+        std::string path;
+        if (!base64_decode(parts[path_index], &path)) {
+            write_stdout_line("ERR sendvoice64 bad_base64_path");
+            return;
+        }
+        const int duration = atoi(parts[path_index + 1].c_str());
+        if (duration < 0) {
+            write_stdout_line("ERR sendvoice64 bad_duration");
+            return;
+        }
+        if (!file_exists(path)) {
+            write_stdout_line("ERR sendvoice64 no_such_file");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"message_thread_id\":0,\"reply_to\":" + reply_to_json(reply_id)
+                + ",\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageVoiceNote\",\"voice_note\":{\"@type\":\"inputFileLocal\",\"path\":\""
+                + json_escape(path) + "\"},\"duration\":" + std::to_string(duration)
+                + ",\"waveform\":\"\",\"caption\":" + formatted_text_json("")
+                + ",\"self_destruct_type\":null}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK sendvoice64");
+    } else if (cmd == "sendvideonote64" && (parts.size() == 3 || parts.size() == 4)) {
+        const long long chat_id = atoll(parts[1].c_str());
+        long long reply_id = 0;
+        size_t path_index = 2;
+        parse_optional_reply_arg(parts, 2, &reply_id, &path_index);
+        if (path_index >= parts.size()) {
+            write_stdout_line("ERR usage sendvideonote64 <chat_id> [reply_to_message_id] <base64_utf8_path>");
+            return;
+        }
+        std::string path;
+        if (!base64_decode(parts[path_index], &path)) {
+            write_stdout_line("ERR sendvideonote64 bad_base64_path");
+            return;
+        }
+        if (!file_exists(path)) {
+            write_stdout_line("ERR sendvideonote64 no_such_file");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"message_thread_id\":0,\"reply_to\":" + reply_to_json(reply_id)
+                + ",\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageVideoNote\",\"video_note\":{\"@type\":\"inputFileLocal\",\"path\":\""
+                + json_escape(path) + "\"},\"thumbnail\":null,\"duration\":0,\"length\":0,\"self_destruct_type\":null}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK sendvideonote64");
+    } else if (cmd == "downloadp" && parts.size() >= 2) {
+        const long long file_id = atoll(parts[1].c_str());
+        td_send_json(api, client, "{\"@type\":\"downloadFile\",\"file_id\":" + std::to_string(file_id)
+                + ",\"priority\":1,\"offset\":0,\"limit\":0,\"synchronous\":false,\"@extra\":\"download:"
+                + std::to_string(file_id) + "\"}");
+        write_stdout_line("OK downloadp");
+    } else if (cmd == "download" && parts.size() >= 2) {
+        const long long file_id = atoll(parts[1].c_str());
+        td_send_json(api, client, "{\"@type\":\"downloadFile\",\"file_id\":" + std::to_string(file_id)
+                + ",\"priority\":32,\"offset\":0,\"limit\":0,\"synchronous\":false,\"@extra\":\"download:"
+                + std::to_string(file_id) + "\"}");
+        write_stdout_line("OK download");
+    } else if (cmd == "chat_info" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"chat_info\"}");
+        write_stdout_line("OK chat_info");
+    } else if (cmd == "pinned_list" && parts.size() >= 2) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const int limit = parts.size() >= 3 ? atoi(parts[2].c_str()) : 20;
+        emit_event("{\"type\":\"pinned_list_begin\",\"chat_id\":" + std::to_string(chat_id) + "}");
+        td_send_json(api, client, "{\"@type\":\"searchChatMessages\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"query\":\"\",\"sender_id\":null,\"from_message_id\":0,\"offset\":0,\"limit\":"
+                + std::to_string(limit > 0 ? limit : 20)
+                + ",\"filter\":{\"@type\":\"searchMessagesFilterPinned\"},\"@extra\":\"pinned_list:"
+                + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK pinned_list");
+    } else if (cmd == "clear_history" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
+                + ",\"remove_from_chat_list\":false,\"revoke\":true,\"@extra\":\"clear_history:" + parts[1] + "\"}");
+        write_stdout_line("OK clear_history");
+    } else if (cmd == "join" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"joinChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"join:" + parts[1] + "\"}");
+        write_stdout_line("OK join");
+    } else if (cmd == "read" && parts.size() >= 3) {
+        td_send_json(api, client, "{\"@type\":\"viewMessages\",\"chat_id\":" + parts[1]
+                + ",\"message_ids\":[" + parts[2] + "],\"source\":" + message_source_chat_history_json()
+                + ",\"force_read\":true,\"@extra\":\"read:" + parts[1] + "\"}");
+        write_stdout_line("OK read");
+    } else if (cmd == "delete_chat" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
+                + ",\"remove_from_chat_list\":true,\"revoke\":true,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
+        emit_event("{\"type\":\"chat_deleted\",\"chat_id\":" + parts[1] + "}");
+        write_stdout_line("OK delete_chat");
+    } else if (cmd == "leave" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"leaveChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"leave:" + parts[1] + "\"}");
+        write_stdout_line("OK leave");
+    } else if (cmd == "mute_toggle" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"mute_toggle:" + parts[1] + "\"}");
+        write_stdout_line("OK mute_toggle");
+    } else if (cmd == "forward" && parts.size() >= 4) {
+        const std::string ids = json_i64_array_from_parts(parts, 3);
+        td_send_json(api, client, "{\"@type\":\"forwardMessages\",\"chat_id\":" + parts[1]
+                + ",\"message_thread_id\":0,\"from_chat_id\":" + parts[2]
+                + ",\"message_ids\":" + ids
+                + ",\"options\":null,\"send_copy\":false,\"remove_caption\":false,\"@extra\":\"forward:" + parts[1] + "\"}");
+        write_stdout_line("OK forward");
+    } else if (cmd == "delete" && parts.size() >= 4) {
+        const bool revoke = lower_ascii(parts[2]) == "all";
+        const std::string ids = json_i64_array_from_parts(parts, 3);
+        td_send_json(api, client, "{\"@type\":\"deleteMessages\",\"chat_id\":" + parts[1]
+                + ",\"message_ids\":" + ids
+                + ",\"revoke\":" + (revoke ? "true" : "false")
+                + ",\"@extra\":\"delete:" + parts[1] + ":" + parts[2] + "\"}");
+        write_stdout_line("OK delete");
+    } else if (cmd == "react" && parts.size() >= 5) {
+        const bool remove = lower_ascii(parts[4]) == "remove";
+        td_send_json(api, client, std::string("{\"@type\":\"") + (remove ? "removeMessageReaction" : "addMessageReaction")
+                + "\",\"chat_id\":" + parts[1]
+                + ",\"message_id\":" + parts[2]
+                + ",\"reaction_type\":" + reaction_type_emoji_json(parts[3])
+                + (remove ? "" : ",\"is_big\":false,\"update_recent_reactions\":true")
+                + ",\"@extra\":\"react:" + parts[1] + ":" + parts[2] + ":" + json_escape(parts[4]) + "\"}");
+        write_stdout_line("OK react");
+    } else if (cmd == "props" && parts.size() >= 3) {
+        td_send_json(api, client, "{\"@type\":\"getMessageProperties\",\"chat_id\":" + parts[1]
+                + ",\"message_id\":" + parts[2] + ",\"@extra\":\"props:" + parts[1] + ":" + parts[2] + "\"}");
+        write_stdout_line("OK props");
+    } else if (cmd == "edit64" && parts.size() >= 4) {
+        std::string body;
+        if (!base64_decode(parts[3], &body)) {
+            write_stdout_line("ERR edit64 bad_base64");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"editMessageText\",\"chat_id\":" + parts[1]
+                + ",\"message_id\":" + parts[2]
+                + ",\"reply_markup\":null,\"input_message_content\":{\"@type\":\"inputMessageText\",\"text\":"
+                + formatted_text_json(body)
+                + ",\"disable_web_page_preview\":false,\"clear_draft\":false},\"@extra\":\"edit:" + parts[1] + ":" + parts[2] + "\"}");
+        write_stdout_line("OK edit64");
+    } else if (cmd == "call_start" || cmd == "call_accept" || cmd == "call_mute" || cmd == "call_discard") {
+        write_stdout_line("ERR unsupported voip_disabled");
+    } else if (cmd == "register_simple_push") {
+        write_stdout_line("ERR unknown_command register_simple_push");
+    } else {
+        write_stdout_line("ERR unknown_command " + cmd);
+    }
+}
+
+bool read_stdin_lines(std::string *buffer, std::vector<std::string> *lines, bool *running)
+{
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(STDIN_FILENO, &rfds);
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    int ready = select(STDIN_FILENO + 1, &rfds, 0, 0, &tv);
+    if (ready <= 0 || !FD_ISSET(STDIN_FILENO, &rfds)) {
+        return false;
+    }
+
+    char tmp[512];
+    ssize_t n = read(STDIN_FILENO, tmp, sizeof(tmp));
+    if (n == 0) {
+        *running = false;
+        return false;
+    }
+    if (n < 0) {
+        if (errno != EAGAIN && errno != EINTR) {
+            *running = false;
+        }
+        return false;
+    }
+
+    buffer->append(tmp, static_cast<size_t>(n));
+    size_t newline = std::string::npos;
+    while ((newline = buffer->find('\n')) != std::string::npos) {
+        std::string line = buffer->substr(0, newline);
+        if (!line.empty() && line[line.size() - 1] == '\r') {
+            line.erase(line.size() - 1);
+        }
+        lines->push_back(line);
+        buffer->erase(0, newline + 1);
+    }
+    return true;
+}
+
+int run_smoke(int argc, char **argv)
+{
+    const char *tdlib_path = 0;
+    char cwd[512];
+    char now[64];
+
+    g_log_path = argc > 1 && argv[1] && argv[1][0] ? argv[1] : kDefaultLogPath;
+    tdlib_path = argc > 2 && argv[2] && argv[2][0] ? argv[2] : getenv("TDLIB_WRAPPER_TDLIB_PATH");
+    if (!tdlib_path || !tdlib_path[0]) {
+        tdlib_path = kDefaultTdlibPath;
+    }
+
+    reset_log_files();
+    time_t t = time(0);
+    struct tm *tm_now = localtime(&t);
+    if (tm_now) {
+        strftime(now, sizeof(now), "%Y-%m-%d %H:%M:%S", tm_now);
+    } else {
+        snprintf(now, sizeof(now), "unknown-time");
+    }
+
+    log_line("TGXBB10 tdlib_wrapper smoke");
+    log_line("time: %s", now);
+    log_line("build: %s %s", __DATE__, __TIME__);
+    log_line("cwd: %s", getcwd(cwd, sizeof(cwd)) ? cwd : "(unknown)");
+    log_line("log: %s", g_log_path);
+    log_line("export log: %s", kExportLogPath);
+
+    TdApi api;
+    if (!load_tdlib(tdlib_path, &api, false)) {
+        log_line("RESULT: FAIL_TDLIB_DLOPEN");
+        return 2;
+    }
+
+    if (api.set_log_verbosity_level) {
+        api.set_log_verbosity_level(0);
+        log_line("td_set_log_verbosity_level(0): ok");
+    }
+
+    void *client = api.create();
+    if (!client) {
+        log_line("td_json_client_create: null");
+        log_line("RESULT: FAIL_TDLIB_CREATE");
+        return 4;
+    }
+    log_line("td_json_client_create: ok");
+    configure_tdlib_internal_logging(&api, client);
+
+    const char *result = api.execute(client, "{\"@type\":\"getOption\",\"name\":\"version\"}");
+    log_line("td_json_client_execute getOption(version): %s", result ? result : "(null)");
+
+    api.destroy(client);
+    log_line("td_json_client_destroy: ok");
+    log_line("RESULT: PASS_TDLIB_CREATE");
+    return 0;
+}
+
+int run_backend_lite(int argc, char **argv)
+{
+    const char *tdlib_path = argc > 2 && argv[2] && argv[2][0] ? argv[2] : getenv("TDLIB_WRAPPER_TDLIB_PATH");
+    if (!tdlib_path || !tdlib_path[0]) {
+        tdlib_path = kDefaultTdlibPath;
+    }
+    g_log_path = getenv("TDLIB_WRAPPER_LOG_FILE");
+    if (!g_log_path || !g_log_path[0]) {
+        g_log_path = kDefaultLogPath;
+    }
+    g_events_path = getenv("BACKEND_EVENTS_FILE");
+
+    reset_log_files();
+    log_line("TGXBB10 tdlib_wrapper backend-lite");
+    log_line("events: %s", g_events_path && g_events_path[0] ? g_events_path : "(stdout only)");
+
+    if (!host_app_allowed(argc, argv)) {
+        log_line("RESULT: FAIL_UNAUTHORIZED_HOST_APP");
+        return 13;
+    }
+
+    TdApi api;
+    if (!load_tdlib(tdlib_path, &api, true)) {
+        log_line("RESULT: FAIL_TDLIB_SYMBOLS");
+        return 3;
+    }
+    if (api.set_log_verbosity_level) {
+        api.set_log_verbosity_level(atoi(env_value("TDLIB_LOG_VERBOSITY", "1").c_str()));
+    }
+
+    void *client = api.create();
+    if (!client) {
+        log_line("td_json_client_create: null");
+        return 4;
+    }
+    configure_tdlib_internal_logging(&api, client);
+
+    write_stdout_line("BACKEND_READY");
+    emit_event("{\"type\":\"backend_ready\",\"backend\":\"tdlib_wrapper\",\"mode\":\"backend-lite\"}");
+    td_send_json(&api, client, "{\"@type\":\"getAuthorizationState\",\"@extra\":\"state\"}");
+
+    bool running = true;
+    std::string stdin_buffer;
+    WrapperState state;
+    while (running) {
+        std::vector<std::string> lines;
+        read_stdin_lines(&stdin_buffer, &lines, &running);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            handle_command(&api, client, &state, lines[i], &running);
+        }
+
+        const char *received = api.receive(client, 0.05);
+        if (received && received[0]) {
+            process_td_json(&api, client, &state, received);
+        }
+    }
+
+    api.destroy(client);
+    log_line("td_json_client_destroy: ok");
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && argv[1] && strcmp(argv[1], "--backend-lite") == 0) {
+        return run_backend_lite(argc, argv);
+    }
+    return run_smoke(argc, argv);
+}

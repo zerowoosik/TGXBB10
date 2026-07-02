@@ -47,11 +47,14 @@ const char *kLogDir = "/accounts/1000/shared/misc/TGXBB10";
 const char *kLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_smoke.log";
 const char *kExportLogDir = "/accounts/1000/shared/documents";
 const char *kExportLogPath = "/accounts/1000/shared/documents/tdlib_smoke.log";
-const char *kTgbbCallerLogPath = "/accounts/1000/shared/misc/TGXBB10/tgbb_caller.log";
-const char *kTgbbCallerExportLogPath = "/accounts/1000/shared/documents/tgbb_caller.log";
+const char *kTdlibWrapperLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_wrapper.log";
+const char *kTdlibWrapperExportLogPath = "/accounts/1000/shared/documents/tdlib_wrapper.log";
 const char *kBackendEventsPath = "/accounts/1000/shared/misc/TGXBB10/backend_events.jsonl";
+const char *kChatCachePath = "/accounts/1000/shared/misc/TGXBB10/chat_cache.jsonl";
 const char *kTdlibLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib.log";
 const char *kTdlibMirrorLogPath = "/accounts/1000/shared/documents/tgxbb10_tdlib.log";
+const char *kTdlibInternalLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_internal.log";
+const char *kTdlibInternalMirrorLogPath = "/accounts/1000/shared/documents/tdlib_internal.log";
 const char *kTgxApiEnvPath = "/accounts/1000/shared/misc/TGXBB10/tg_api.env";
 const char *kTbbxApiEnvPath = "/accounts/1000/shared/misc/bb10-telegram-client/tg_api.env";
 const char *kContactSyncPreferencePath = "/accounts/1000/shared/misc/TGXBB10/contact_sync.pref";
@@ -101,6 +104,31 @@ void appendMenuItem(ArrayDataModel *model, const char *title, const char *subtit
 QString backendLibraryPath()
 {
     return QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:app/native/gcc9-runtime:app/native/lib:/usr/lib/qt4/lib");
+}
+
+QString backendProgramPath()
+{
+    const QString wrapperPath = QString::fromLatin1("app/native/gcc9-runtime/tdlib_wrapper");
+    if (QFile::exists(wrapperPath)) {
+        return wrapperPath;
+    }
+    return QString::fromLatin1("app/native/td_backend");
+}
+
+QStringList backendProgramArguments(const QString &programPath)
+{
+    QStringList args;
+    if (programPath.endsWith(QString::fromLatin1("/tdlib_wrapper"))) {
+        args << QString::fromLatin1("--backend-lite");
+    }
+    return args;
+}
+
+QString backendProgramName(const QString &programPath)
+{
+    return programPath.endsWith(QString::fromLatin1("/tdlib_wrapper"))
+            ? QString::fromLatin1("tdlib_wrapper")
+            : QString::fromLatin1("td_backend");
 }
 
 class SmsCodeRequestThread : public QThread
@@ -179,11 +207,11 @@ void appendLog(const QString &line)
     appendLogPath(kExportLogPath, line);
 }
 
-void appendTgbbCallerLog(const QString &line)
+void appendTdlibWrapperLog(const QString &line)
 {
     ensureLogDir();
-    appendLogPath(kTgbbCallerLogPath, line);
-    appendLogPath(kTgbbCallerExportLogPath, line);
+    appendLogPath(kTdlibWrapperLogPath, line);
+    appendLogPath(kTdlibWrapperExportLogPath, line);
 }
 
 void resetLogs()
@@ -194,6 +222,8 @@ void resetLogs()
     QFile::remove(QString::fromLatin1(kBackendEventsPath));
     QFile::remove(QString::fromLatin1(kTdlibLogPath));
     QFile::remove(QString::fromLatin1(kTdlibMirrorLogPath));
+    QFile::remove(QString::fromLatin1(kTdlibInternalLogPath));
+    QFile::remove(QString::fromLatin1(kTdlibInternalMirrorLogPath));
 
     QFile logFile(QString::fromLatin1(kLogPath));
     if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
@@ -206,18 +236,18 @@ void resetLogs()
     }
 }
 
-void resetTgbbCallerLogs()
+void resetTdlibWrapperLogs()
 {
     ensureLogDir();
-    QFile::remove(QString::fromLatin1(kTgbbCallerLogPath));
-    QFile::remove(QString::fromLatin1(kTgbbCallerExportLogPath));
+    QFile::remove(QString::fromLatin1(kTdlibWrapperLogPath));
+    QFile::remove(QString::fromLatin1(kTdlibWrapperExportLogPath));
 
-    QFile logFile(QString::fromLatin1(kTgbbCallerLogPath));
+    QFile logFile(QString::fromLatin1(kTdlibWrapperLogPath));
     if (logFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         logFile.close();
     }
 
-    QFile exportLogFile(QString::fromLatin1(kTgbbCallerExportLogPath));
+    QFile exportLogFile(QString::fromLatin1(kTdlibWrapperExportLogPath));
     if (exportLogFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         exportLogFile.close();
     }
@@ -736,6 +766,32 @@ QString jsonEscaped(QString value)
     return escaped;
 }
 
+QString jsonEscapedFull(const QString &value)
+{
+    QString escaped;
+    escaped.reserve(value.length() + 16);
+    for (int i = 0; i < value.length(); ++i) {
+        const QChar ch = value.at(i);
+        if (ch == QLatin1Char('\\')) {
+            escaped += QString::fromLatin1("\\\\");
+        } else if (ch == QLatin1Char('"')) {
+            escaped += QString::fromLatin1("\\\"");
+        } else if (ch == QLatin1Char('\n')) {
+            escaped += QString::fromLatin1("\\n");
+        } else if (ch == QLatin1Char('\r')) {
+            escaped += QString::fromLatin1("\\r");
+        } else if (ch == QLatin1Char('\t')) {
+            escaped += QString::fromLatin1("\\t");
+        } else if (ch.unicode() < 0x20) {
+            escaped += QString::fromLatin1("\\u%1")
+                    .arg(ch.unicode(), 4, 16, QLatin1Char('0'));
+        } else {
+            escaped += ch;
+        }
+    }
+    return escaped;
+}
+
 QString jsonPair(const QString &name, const QString &value)
 {
     return QString::fromLatin1("\"%1\":\"%2\"")
@@ -1071,7 +1127,8 @@ QString readTextFile(const QString &path)
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return QString();
     }
-    return QString::fromLocal8Bit(file.readAll());
+    const QByteArray data = file.readAll();
+    return QString::fromUtf8(data.constData(), data.size());
 }
 
 QString processStateName(QProcess::ProcessState state)
@@ -1151,12 +1208,16 @@ void prepareCommonBackendEnvironment(QStringList *env, const QString &dbDir, con
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_FILE"), QString::fromLatin1(kTdlibLogPath));
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_MIRROR_FILE"), QString::fromLatin1(kTdlibMirrorLogPath));
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_VERBOSITY"), QString::fromLatin1("2"));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_INTERNAL_LOG_FILE"), QString::fromLatin1(kTdlibInternalLogPath));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_INTERNAL_LOG_VERBOSITY"), QString::fromLatin1("4"));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_PARAMS_STUCK_EVENT_AFTER"), QString::fromLatin1("40"));
     setEnvironmentValue(env, QString::fromLatin1("BACKEND_LOG_STDERR"), QString::fromLatin1("1"));
     setEnvironmentValue(env, QString::fromLatin1("BACKEND_EVENTS_FILE"), QString::fromLatin1(kBackendEventsPath));
 }
 
 bool packageFilesReady(QStringList *report)
 {
+    const QString wrapperPath = QString::fromLatin1("app/native/gcc9-runtime/tdlib_wrapper");
     const QString backendPath = QString::fromLatin1("app/native/td_backend");
     const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
     const QString gcc9TdlibPath = QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib/libtdjson.so.1.8.65");
@@ -1165,6 +1226,7 @@ bool packageFilesReady(QStringList *report)
     const QString gcc9StdlibPath = QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib/libstdc++.so.6");
 
     if (report) {
+        *report << QString("tdlib_wrapper exists: %1").arg(QFile::exists(wrapperPath) ? "yes" : "no");
         *report << QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no");
         *report << QString("tdlib compat exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
         *report << QString("tdlib gcc9 source exists: %1").arg(QFile::exists(gcc9TdlibPath) ? "yes" : "no");
@@ -1173,7 +1235,7 @@ bool packageFilesReady(QStringList *report)
         *report << QString("gcc9 stdlib exists: %1").arg(QFile::exists(gcc9StdlibPath) ? "yes" : "no");
     }
 
-    return QFile::exists(backendPath) && QFile::exists(tdlibPath) && QFile::exists(zlibPath)
+    return QFile::exists(wrapperPath) && QFile::exists(backendPath) && QFile::exists(tdlibPath) && QFile::exists(zlibPath)
             && QFile::exists(gcc9TdlibPath) && QFile::exists(gcc9StdlibPath);
 }
 
@@ -1443,19 +1505,15 @@ QString avatarInitials(const QString &title)
         return QString::fromLatin1("T");
     }
 
-    QString result;
     const QStringList parts = trimmed.split(QLatin1Char(' '), QString::SkipEmptyParts);
-    for (int i = 0; i < parts.count() && result.length() < 2; ++i) {
+    for (int i = 0; i < parts.count(); ++i) {
         const QString part = parts.at(i).trimmed();
         if (!part.isEmpty()) {
-            result.append(part.at(0).toUpper());
+            return part.at(0).toUpper();
         }
     }
 
-    if (result.isEmpty()) {
-        result = trimmed.at(0).toUpper();
-    }
-    return result;
+    return trimmed.at(0).toUpper();
 }
 
 QString messageRowSenderKey(const QVariantMap &row)
@@ -1594,19 +1652,39 @@ void updateMessageGroupMarkers(ArrayDataModel *model)
 
 bool isChatEventLine(const QString &line)
 {
-    return line.contains(QString::fromLatin1("\"type\":\"chat\""))
-            || line.contains(QString::fromLatin1("\"type\": \"chat\""))
-            || (line.contains(QString::fromLatin1("\"chat\""))
-                    && line.contains(QString::fromLatin1("\"title\""))
-                    && line.contains(QString::fromLatin1("\"id\"")));
+    const QString trimmed = line.trimmed();
+    return trimmed.startsWith(QString::fromLatin1("{\"type\":\"chat\""))
+            || trimmed.startsWith(QString::fromLatin1("{\"type\": \"chat\""));
 }
 
 bool isMessageEventLine(const QString &line)
 {
-    return line.contains(QString::fromLatin1("\"type\":\"message\""))
-            || line.contains(QString::fromLatin1("\"type\": \"message\""))
-            || line.contains(QString::fromLatin1("\"type\":\"message_new\""))
-            || line.contains(QString::fromLatin1("\"type\": \"message_new\""));
+    const QString trimmed = line.trimmed();
+    return trimmed.startsWith(QString::fromLatin1("{\"type\":\"message\""))
+            || trimmed.startsWith(QString::fromLatin1("{\"type\": \"message\""))
+            || trimmed.startsWith(QString::fromLatin1("{\"type\":\"message_new\""))
+            || trimmed.startsWith(QString::fromLatin1("{\"type\": \"message_new\""));
+}
+
+bool isUserEventLine(const QString &line)
+{
+    const QString trimmed = line.trimmed();
+    return trimmed.startsWith(QString::fromLatin1("{\"type\":\"user\""))
+            || trimmed.startsWith(QString::fromLatin1("{\"type\": \"user\""));
+}
+
+bool isSenderChatEventLine(const QString &line)
+{
+    const QString trimmed = line.trimmed();
+    return trimmed.startsWith(QString::fromLatin1("{\"type\":\"sender_chat\""))
+            || trimmed.startsWith(QString::fromLatin1("{\"type\": \"sender_chat\""));
+}
+
+QString chatEventIdText(const QString &line)
+{
+    bool idOk = false;
+    const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+    return idOk ? QString::number(chatId) : QString();
 }
 
 void insertMessageRowChronological(ArrayDataModel *model, const QVariantMap &row)
@@ -1712,6 +1790,35 @@ QString roundedAvatarSourceForLocalPath(const QString &path)
     return QString::fromLatin1("file://") + path;
 }
 
+QString localFileSourceForPath(const QString &path)
+{
+    if (path.isEmpty() || !QFileInfo(path).exists()) {
+        return QString();
+    }
+    return QString::fromLatin1("file://") + path;
+}
+
+QString fileSizeText(qint64 bytes)
+{
+    if (bytes <= 0) {
+        return QString();
+    }
+
+    const double gb = bytes / 1073741824.0;
+    if (gb >= 1.0) {
+        return QString::fromLatin1("%1 GB").arg(gb, 0, 'f', gb >= 10.0 ? 0 : 1);
+    }
+    const double mb = bytes / 1048576.0;
+    if (mb >= 1.0) {
+        return QString::fromLatin1("%1 MB").arg(mb, 0, 'f', mb >= 10.0 ? 0 : 1);
+    }
+    const double kb = bytes / 1024.0;
+    if (kb >= 1.0) {
+        return QString::fromLatin1("%1 KB").arg(kb, 0, 'f', kb >= 10.0 ? 0 : 1);
+    }
+    return QString::fromLatin1("%1 B").arg(bytes);
+}
+
 void updateChatAvatarSource(ArrayDataModel *model, const QString &photoSmallId, const QString &avatarSource)
 {
     if (!model || photoSmallId.isEmpty() || avatarSource.isEmpty()) {
@@ -1755,6 +1862,169 @@ void updateMessageAvatarSource(ArrayDataModel *model, const QString &photoSmallI
         row.insert(QString::fromLatin1("senderAvatarSource"), avatarSource);
         model->replace(i, QVariant(row));
     }
+}
+
+int updateMessageMediaSource(ArrayDataModel *model, const QString &fileId, const QString &source, const QString &localPath)
+{
+    if (!model || fileId.isEmpty() || source.isEmpty()) {
+        return 0;
+    }
+
+    int updated = 0;
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("fileId")).toString() != fileId) {
+            continue;
+        }
+        if (row.value(QString::fromLatin1("mediaSource")).toString() == source) {
+            continue;
+        }
+        row.insert(QString::fromLatin1("mediaSource"), source);
+        row.insert(QString::fromLatin1("mediaLocalPath"), localPath);
+        model->replace(i, QVariant(row));
+        ++updated;
+    }
+    return updated;
+}
+
+bool isMediaFallbackText(const QString &text, const QString &mediaType, const QString &fileName)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        return false;
+    }
+    if (trimmed == QString::fromLatin1("[message]")
+            || trimmed == QString::fromLatin1("[messagePhoto]")
+            || trimmed == QString::fromLatin1("[messageDocument]")) {
+        return true;
+    }
+    if (mediaType == QString::fromLatin1("photo")
+            && trimmed == QString::fromLatin1("Photo")) {
+        return true;
+    }
+    if (mediaType == QString::fromLatin1("document")
+            && (trimmed == QString::fromLatin1("File")
+                || (!fileName.isEmpty() && trimmed == fileName))) {
+        return true;
+    }
+    return false;
+}
+
+QString normalizedMessageTextForLine(const QString &line, const QString &mediaType,
+        const QString &contentType, const QString &fileName)
+{
+    QString text = jsonStringValue(line, QString::fromLatin1("text"));
+    if (isMediaFallbackText(text, mediaType, fileName)) {
+        text.clear();
+    }
+    if (text.isEmpty()) {
+        return (mediaType == QString::fromLatin1("photo") || mediaType == QString::fromLatin1("document"))
+                ? QString()
+                : (contentType.isEmpty() ? QString::fromLatin1("[message]") : contentType);
+    }
+    return text;
+}
+
+int updateExistingMessageMediaInfoFromLine(ArrayDataModel *model, const QString &line,
+        const QString &currentChatId, const QMap<QString, QString> *mediaFileSources)
+{
+    if (!model || currentChatId.isEmpty() || !isMessageEventLine(line)) {
+        return 0;
+    }
+
+    bool chatOk = false;
+    const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+    const QString chatIdText = chatOk ? QString::number(chatId) : QString();
+    if (chatIdText != currentChatId) {
+        return 0;
+    }
+
+    bool messageOk = false;
+    const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &messageOk);
+    const QString messageIdText = messageOk ? QString::number(messageId) : QString();
+    if (messageIdText.isEmpty()) {
+        return 0;
+    }
+
+    QString contentType = jsonStringValue(line, QString::fromLatin1("content_type"));
+    if (contentType.isEmpty()) {
+        contentType = jsonStringValue(line, QString::fromLatin1("@type"));
+    }
+    const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
+
+    bool fileOk = false;
+    const qint64 fileId = jsonIntegerValue(line, QString::fromLatin1("file_id"), &fileOk);
+    const QString fileIdText = fileOk && fileId > 0 ? QString::number(fileId) : QString();
+    bool fileSizeOk = false;
+    const qint64 fileSize = jsonIntegerValue(line, QString::fromLatin1("file_size"), &fileSizeOk);
+    const QString fileSizeValue = fileSizeOk && fileSize > 0 ? QString::number(fileSize) : QString();
+    const QString fileName = jsonStringValue(line, QString::fromLatin1("file_name"));
+    const QString incomingText = normalizedMessageTextForLine(line, mediaType, contentType, fileName);
+    QString mediaSource = jsonStringValue(line, QString::fromLatin1("media_source"));
+    const QString mediaLocalPath = jsonStringValue(line, QString::fromLatin1("media_local_path"));
+    if (mediaSource.isEmpty() && mediaFileSources && !fileIdText.isEmpty()) {
+        mediaSource = mediaFileSources->value(fileIdText);
+    }
+
+    int updated = 0;
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() != currentChatId
+                || row.value(QString::fromLatin1("messageId")).toString() != messageIdText) {
+            continue;
+        }
+
+        bool changed = false;
+        if (!contentType.isEmpty() && row.value(QString::fromLatin1("contentType")).toString() != contentType) {
+            row.insert(QString::fromLatin1("contentType"), contentType);
+            changed = true;
+        }
+        if (!mediaType.isEmpty() && row.value(QString::fromLatin1("mediaType")).toString() != mediaType) {
+            row.insert(QString::fromLatin1("mediaType"), mediaType);
+            changed = true;
+        }
+        if (!fileIdText.isEmpty() && row.value(QString::fromLatin1("fileId")).toString() != fileIdText) {
+            row.insert(QString::fromLatin1("fileId"), fileIdText);
+            changed = true;
+        }
+        if (!fileName.isEmpty() && row.value(QString::fromLatin1("fileName")).toString() != fileName) {
+            row.insert(QString::fromLatin1("fileName"), fileName);
+            changed = true;
+        }
+        if (!fileSizeValue.isEmpty() && row.value(QString::fromLatin1("fileSize")).toString() != fileSizeValue) {
+            row.insert(QString::fromLatin1("fileSize"), fileSizeValue);
+            row.insert(QString::fromLatin1("fileSizeText"), fileSizeText(fileSize));
+            changed = true;
+        }
+        if (!mediaSource.isEmpty() && row.value(QString::fromLatin1("mediaSource")).toString() != mediaSource) {
+            row.insert(QString::fromLatin1("mediaSource"), mediaSource);
+            changed = true;
+        }
+        if (!mediaLocalPath.isEmpty()
+                && row.value(QString::fromLatin1("mediaLocalPath")).toString() != mediaLocalPath) {
+            row.insert(QString::fromLatin1("mediaLocalPath"), mediaLocalPath);
+            changed = true;
+        }
+
+        const QString existingText = row.value(QString::fromLatin1("text")).toString();
+        if (!incomingText.isEmpty()
+                && (existingText.trimmed().isEmpty()
+                    || isMediaFallbackText(existingText, mediaType, fileName))) {
+            row.insert(QString::fromLatin1("text"), incomingText);
+            changed = true;
+        } else if (incomingText.isEmpty()
+                && (mediaType == QString::fromLatin1("photo") || mediaType == QString::fromLatin1("document"))
+                && isMediaFallbackText(existingText, mediaType, fileName)) {
+            row.insert(QString::fromLatin1("text"), QString());
+            changed = true;
+        }
+
+        if (changed) {
+            model->replace(i, QVariant(row));
+            ++updated;
+        }
+    }
+    return updated;
 }
 
 bool replacePendingOutgoingDuplicate(ArrayDataModel *model, const QVariantMap &row)
@@ -1821,7 +2091,7 @@ QString readTextFileFromOffset(const QString &path, qint64 *offset)
     if (offset) {
         *offset = file.pos();
     }
-    return QString::fromLocal8Bit(data);
+    return QString::fromUtf8(data.constData(), data.size());
 }
 
 bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringList *seenIds,
@@ -1890,8 +2160,193 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringLi
     return inserted;
 }
 
+int loadChatCacheIntoModel(ArrayDataModel *model, QStringList *seenIds, QMap<QString, QString> *cacheLines,
+        const QMap<QString, QString> *photoFileSources)
+{
+    if (!model) {
+        return 0;
+    }
+
+    QFile file(QString::fromLatin1(kChatCachePath));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return 0;
+    }
+
+    QTime timer;
+    timer.start();
+    int loaded = 0;
+    while (!file.atEnd()) {
+        const QByteArray bytes = file.readLine();
+        const QString line = QString::fromUtf8(bytes.constData(), bytes.size()).trimmed();
+        if (!isChatEventLine(line)) {
+            continue;
+        }
+        const QString chatId = chatEventIdText(line);
+        if (chatId.isEmpty()) {
+            continue;
+        }
+        if (cacheLines) {
+            cacheLines->insert(chatId, line);
+        }
+        if (appendChatRowFromLine(model, line, seenIds, photoFileSources)) {
+            ++loaded;
+        }
+    }
+    if (loaded > 0) {
+        appendLog(QString::fromLatin1("chat cache load count=%1 elapsed_ms=%2")
+                .arg(loaded).arg(timer.elapsed()));
+    }
+    return loaded;
+}
+
+void writeChatCacheLines(const QMap<QString, QString> &lines)
+{
+    if (lines.isEmpty()) {
+        return;
+    }
+
+    QTime timer;
+    timer.start();
+    ensureLogDir();
+    QFile file(QString::fromLatin1(kChatCachePath));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        appendLog(QString::fromLatin1("chat cache write failed"));
+        return;
+    }
+
+    for (QMap<QString, QString>::const_iterator it = lines.constBegin(); it != lines.constEnd(); ++it) {
+        if (isChatEventLine(it.value())) {
+            file.write(it.value().toUtf8());
+            file.write("\n");
+        }
+    }
+    file.flush();
+    appendLog(QString::fromLatin1("chat cache write count=%1 elapsed_ms=%2")
+            .arg(lines.size()).arg(timer.elapsed()));
+}
+
+QString messageCachePathForChat(const QString &chatId)
+{
+    const QByteArray digest = QCryptographicHash::hash(chatId.toUtf8(), QCryptographicHash::Md5).toHex();
+    return QString::fromLatin1(kLogDir) + QString::fromLatin1("/message_cache_")
+            + QString::fromLatin1(digest.constData()) + QString::fromLatin1(".jsonl");
+}
+
+QString jsonNumberOrZero(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    return trimmed.isEmpty() ? QString::fromLatin1("0") : trimmed;
+}
+
+QString messageRowToEventLine(const QVariantMap &row)
+{
+    QString line = QString::fromLatin1("{\"type\":\"message\"");
+    line += QString::fromLatin1(",\"chat_id\":") + jsonNumberOrZero(row.value(QString::fromLatin1("chatId")).toString());
+    line += QString::fromLatin1(",\"id\":") + jsonNumberOrZero(row.value(QString::fromLatin1("messageId")).toString());
+    line += QString::fromLatin1(",\"date\":") + QString::number(row.value(QString::fromLatin1("dateValue")).toLongLong());
+    line += QString::fromLatin1(",\"outgoing\":")
+            + (row.value(QString::fromLatin1("outgoing")).toBool() ? QString::fromLatin1("true") : QString::fromLatin1("false"));
+    line += QString::fromLatin1(",\"sender_user_id\":")
+            + jsonNumberOrZero(row.value(QString::fromLatin1("senderUserId")).toString());
+    const QString senderChatId = row.value(QString::fromLatin1("senderChatId")).toString();
+    if (!senderChatId.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"sender_chat_id\":") + jsonNumberOrZero(senderChatId);
+    }
+    line += QString::fromLatin1(",\"sender_name\":\"")
+            + jsonEscapedFull(row.value(QString::fromLatin1("sender")).toString()) + QString::fromLatin1("\"");
+    const QString senderPhotoId = row.value(QString::fromLatin1("senderPhotoSmallId")).toString();
+    if (!senderPhotoId.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"sender_photo_small_id\":") + jsonNumberOrZero(senderPhotoId);
+    }
+    line += QString::fromLatin1(",\"content_type\":\"")
+            + jsonEscapedFull(row.value(QString::fromLatin1("contentType")).toString()) + QString::fromLatin1("\"");
+    line += QString::fromLatin1(",\"text\":\"")
+            + jsonEscapedFull(row.value(QString::fromLatin1("text")).toString()) + QString::fromLatin1("\"");
+    const QString mediaType = row.value(QString::fromLatin1("mediaType")).toString();
+    if (!mediaType.isEmpty()) {
+        line += QString::fromLatin1(",\"media_type\":\"") + jsonEscapedFull(mediaType) + QString::fromLatin1("\"");
+    }
+    const QString fileId = row.value(QString::fromLatin1("fileId")).toString();
+    if (!fileId.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"file_id\":") + jsonNumberOrZero(fileId);
+    }
+    const QString fileName = row.value(QString::fromLatin1("fileName")).toString();
+    if (!fileName.isEmpty()) {
+        line += QString::fromLatin1(",\"file_name\":\"") + jsonEscapedFull(fileName) + QString::fromLatin1("\"");
+    }
+    const QString fileSize = row.value(QString::fromLatin1("fileSize")).toString();
+    if (!fileSize.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"file_size\":") + jsonNumberOrZero(fileSize);
+    }
+    const QString mediaSource = row.value(QString::fromLatin1("mediaSource")).toString();
+    if (!mediaSource.isEmpty()) {
+        line += QString::fromLatin1(",\"media_source\":\"") + jsonEscapedFull(mediaSource) + QString::fromLatin1("\"");
+    }
+    const QString mediaLocalPath = row.value(QString::fromLatin1("mediaLocalPath")).toString();
+    if (!mediaLocalPath.isEmpty()) {
+        line += QString::fromLatin1(",\"media_local_path\":\"") + jsonEscapedFull(mediaLocalPath) + QString::fromLatin1("\"");
+    }
+    const QString replyText = row.value(QString::fromLatin1("replyText")).toString();
+    if (!replyText.isEmpty()) {
+        line += QString::fromLatin1(",\"reply_text\":\"") + jsonEscapedFull(replyText) + QString::fromLatin1("\"");
+    }
+    const QString replySender = row.value(QString::fromLatin1("replySender")).toString();
+    if (!replySender.isEmpty()) {
+        line += QString::fromLatin1(",\"reply_sender\":\"") + jsonEscapedFull(replySender) + QString::fromLatin1("\"");
+    }
+    const QString replySenderUserId = row.value(QString::fromLatin1("replySenderUserId")).toString();
+    if (!replySenderUserId.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"reply_sender_user_id\":") + jsonNumberOrZero(replySenderUserId);
+    }
+    const QString replySenderChatId = row.value(QString::fromLatin1("replySenderChatId")).toString();
+    if (!replySenderChatId.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"reply_sender_chat_id\":") + jsonNumberOrZero(replySenderChatId);
+    }
+    const QString replyId = row.value(QString::fromLatin1("replyMessageId")).toString();
+    if (!replyId.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"reply_to_message_id\":") + jsonNumberOrZero(replyId);
+    }
+    const QString sendingState = row.value(QString::fromLatin1("sendingState")).toString();
+    if (!sendingState.isEmpty()) {
+        line += QString::fromLatin1(",\"sending_state\":\"") + jsonEscapedFull(sendingState) + QString::fromLatin1("\"");
+    }
+    line += QString::fromLatin1("}");
+    return line;
+}
+
+void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId)
+{
+    if (!model || chatId.trimmed().isEmpty()) {
+        return;
+    }
+
+    QTime timer;
+    timer.start();
+    ensureLogDir();
+    QFile file(messageCachePathForChat(chatId));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        appendLog(QString::fromLatin1("message cache write failed chat=%1").arg(chatId));
+        return;
+    }
+
+    int written = 0;
+    for (int i = 0; i < model->size(); ++i) {
+        const QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() != chatId) {
+            continue;
+        }
+        file.write(messageRowToEventLine(row).toUtf8());
+        file.write("\n");
+        ++written;
+    }
+    file.flush();
+    appendLog(QString::fromLatin1("message cache write chat=%1 count=%2 elapsed_ms=%3")
+            .arg(chatId).arg(written).arg(timer.elapsed()));
+}
+
 bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
-        QStringList *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources = 0)
+        QStringList *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources = 0,
+        const QMap<QString, QString> *mediaFileSources = 0)
 {
     if (!model || currentChatId.isEmpty() || !isMessageEventLine(line)) {
         return false;
@@ -1908,30 +2363,42 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &messageOk);
     const QString messageIdText = messageOk ? QString::number(messageId) : QString();
     if (seenIds && !messageIdText.isEmpty() && seenIds->contains(messageIdText)) {
+        const int updated = updateExistingMessageMediaInfoFromLine(model, line, currentChatId, mediaFileSources);
+        if (updated > 0) {
+            updateMessageGroupMarkers(model);
+            appendLog(QString::fromLatin1("message media metadata merged id=%1 rows=%2")
+                    .arg(messageIdText).arg(updated));
+        }
         return false;
     }
 
-    QString text = jsonStringValue(line, QString::fromLatin1("text"));
     QString contentType = jsonStringValue(line, QString::fromLatin1("content_type"));
     if (contentType.isEmpty()) {
         contentType = jsonStringValue(line, QString::fromLatin1("@type"));
     }
-    if (text.isEmpty()) {
-        text = contentType.isEmpty() ? QString::fromLatin1("[message]") : contentType;
-    }
+    const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
 
     bool senderOk = false;
     const qint64 senderUserId = jsonIntegerValue(line, QString::fromLatin1("sender_user_id"), &senderOk);
     const QString senderUserIdText = senderOk && senderUserId != 0 ? QString::number(senderUserId) : QString();
+    bool senderChatOk = false;
+    const qint64 senderChatId = jsonIntegerValue(line, QString::fromLatin1("sender_chat_id"), &senderChatOk);
+    const QString senderChatIdText = senderChatOk && senderChatId != 0 ? QString::number(senderChatId) : QString();
     QString sender = jsonStringValue(line, QString::fromLatin1("sender_name"));
     if (sender.isEmpty()) {
-        sender = !senderUserIdText.isEmpty()
-                ? QString("user %1").arg(senderUserIdText)
-                : QString::fromLatin1("Telegram");
+        if (!senderUserIdText.isEmpty()) {
+            sender = QString("user %1").arg(senderUserIdText);
+        } else if (!senderChatIdText.isEmpty()) {
+            sender = QString("chat %1").arg(senderChatIdText);
+        } else {
+            sender = QString::fromLatin1("Telegram");
+        }
     }
     const QString senderKey = !senderUserIdText.isEmpty()
             ? QString::fromLatin1("u:%1").arg(senderUserIdText)
-            : QString::fromLatin1("n:%1").arg(sender);
+            : (!senderChatIdText.isEmpty()
+                    ? QString::fromLatin1("c:%1").arg(senderChatIdText)
+                    : QString::fromLatin1("n:%1").arg(sender));
 
     bool dateOk = false;
     const qint64 date = jsonIntegerValue(line, QString::fromLatin1("date"), &dateOk);
@@ -1945,12 +2412,26 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     if (photoFileSources && !senderPhotoSmallIdText.isEmpty()) {
         senderAvatarSource = photoFileSources->value(senderPhotoSmallIdText);
     }
+    bool fileOk = false;
+    const qint64 fileId = jsonIntegerValue(line, QString::fromLatin1("file_id"), &fileOk);
+    const QString fileIdText = fileOk && fileId > 0 ? QString::number(fileId) : QString();
+    bool fileSizeOk = false;
+    const qint64 fileSize = jsonIntegerValue(line, QString::fromLatin1("file_size"), &fileSizeOk);
+    const QString fileSizeValue = fileSizeOk && fileSize > 0 ? QString::number(fileSize) : QString();
+    const QString fileName = jsonStringValue(line, QString::fromLatin1("file_name"));
+    const QString text = normalizedMessageTextForLine(line, mediaType, contentType, fileName);
+    QString mediaSource = jsonStringValue(line, QString::fromLatin1("media_source"));
+    const QString mediaLocalPath = jsonStringValue(line, QString::fromLatin1("media_local_path"));
+    if (mediaSource.isEmpty() && mediaFileSources && !fileIdText.isEmpty()) {
+        mediaSource = mediaFileSources->value(fileIdText);
+    }
 
     QVariantMap row;
     row.insert(QString::fromLatin1("messageId"), messageIdText);
     row.insert(QString::fromLatin1("chatId"), chatIdText);
     row.insert(QString::fromLatin1("sender"), sender);
     row.insert(QString::fromLatin1("senderUserId"), senderUserIdText);
+    row.insert(QString::fromLatin1("senderChatId"), senderChatIdText);
     row.insert(QString::fromLatin1("senderKey"), senderKey);
     row.insert(QString::fromLatin1("senderColor"), senderColorForText(sender));
     row.insert(QString::fromLatin1("senderInitials"), avatarInitials(sender));
@@ -1959,6 +2440,13 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("senderAvatarCircleSource"), avatarCircleSourceForText(sender));
     row.insert(QString::fromLatin1("text"), text);
     row.insert(QString::fromLatin1("contentType"), contentType);
+    row.insert(QString::fromLatin1("mediaType"), mediaType);
+    row.insert(QString::fromLatin1("fileId"), fileIdText);
+    row.insert(QString::fromLatin1("fileName"), fileName);
+    row.insert(QString::fromLatin1("fileSize"), fileSizeValue);
+    row.insert(QString::fromLatin1("fileSizeText"), fileSizeText(fileSize));
+    row.insert(QString::fromLatin1("mediaSource"), mediaSource);
+    row.insert(QString::fromLatin1("mediaLocalPath"), mediaLocalPath);
     row.insert(QString::fromLatin1("dateText"), dateOk ? formatChatDate(date) : QString());
     row.insert(QString::fromLatin1("dateValue"), dateOk ? date : 0);
     row.insert(QString::fromLatin1("outgoing"), outgoing);
@@ -1974,8 +2462,22 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     if (replySender.isEmpty()) {
         replySender = jsonStringValue(line, QString::fromLatin1("reply_to_sender"));
     }
+    bool replySenderUserOk = false;
+    const qint64 replySenderUserId = jsonIntegerValue(line, QString::fromLatin1("reply_sender_user_id"), &replySenderUserOk);
+    const QString replySenderUserIdText = replySenderUserOk && replySenderUserId != 0 ? QString::number(replySenderUserId) : QString();
+    bool replySenderChatOk = false;
+    const qint64 replySenderChatId = jsonIntegerValue(line, QString::fromLatin1("reply_sender_chat_id"), &replySenderChatOk);
+    const QString replySenderChatIdText = replySenderChatOk && replySenderChatId != 0 ? QString::number(replySenderChatId) : QString();
+    bool replyMessageOk = false;
+    const qint64 replyMessageId = jsonIntegerValue(line, QString::fromLatin1("reply_to_message_id"), &replyMessageOk);
+    const QString replyMessageIdText = replyMessageOk && replyMessageId != 0 ? QString::number(replyMessageId) : QString();
+
     row.insert(QString::fromLatin1("replyText"), replyText);
     row.insert(QString::fromLatin1("replySender"), replySender);
+    row.insert(QString::fromLatin1("replySenderUserId"), replySenderUserIdText);
+    row.insert(QString::fromLatin1("replySenderChatId"), replySenderChatIdText);
+    row.insert(QString::fromLatin1("replyMessageId"), replyMessageIdText);
+    row.insert(QString::fromLatin1("replyColor"), senderColorForText(replySender.isEmpty() ? sender : replySender));
     row.insert(QString::fromLatin1("showSenderAvatar"), !outgoing);
     row.insert(QString::fromLatin1("showSenderName"), !outgoing);
 
@@ -2008,6 +2510,115 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     }
     updateMessageGroupMarkers(model);
     return true;
+}
+
+int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStringList *seenIds,
+        const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources)
+{
+    if (!model || chatId.trimmed().isEmpty()) {
+        return 0;
+    }
+
+    QFile file(messageCachePathForChat(chatId));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return 0;
+    }
+
+    QTime timer;
+    timer.start();
+    int loaded = 0;
+    while (!file.atEnd()) {
+        const QByteArray bytes = file.readLine();
+        const QString line = QString::fromUtf8(bytes.constData(), bytes.size()).trimmed();
+        if (appendMessageRowFromLine(model, line, chatId, seenIds, true, photoFileSources, mediaFileSources)) {
+            ++loaded;
+        }
+    }
+    if (loaded > 0) {
+        appendLog(QString::fromLatin1("message cache load chat=%1 count=%2 elapsed_ms=%3")
+                .arg(chatId).arg(loaded).arg(timer.elapsed()));
+    }
+    return loaded;
+}
+
+int updateMessageSenderInfo(ArrayDataModel *model, const QString &senderUserId, const QString &senderChatId,
+        const QString &senderName, const QString &photoSmallId, const QMap<QString, QString> *photoFileSources)
+{
+    if (!model || senderName.trimmed().isEmpty()) {
+        return 0;
+    }
+
+    int updated = 0;
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        const bool userMatch = !senderUserId.trimmed().isEmpty()
+                && row.value(QString::fromLatin1("senderUserId")).toString() == senderUserId;
+        const bool chatMatch = !senderChatId.trimmed().isEmpty()
+                && row.value(QString::fromLatin1("senderChatId")).toString() == senderChatId;
+        const bool replyUserMatch = !senderUserId.trimmed().isEmpty()
+                && row.value(QString::fromLatin1("replySenderUserId")).toString() == senderUserId;
+        const bool replyChatMatch = !senderChatId.trimmed().isEmpty()
+                && row.value(QString::fromLatin1("replySenderChatId")).toString() == senderChatId;
+        if (!userMatch && !chatMatch && !replyUserMatch && !replyChatMatch) {
+            continue;
+        }
+
+        if (userMatch || chatMatch) {
+            row.insert(QString::fromLatin1("sender"), senderName);
+            row.insert(QString::fromLatin1("senderColor"), senderColorForText(senderName));
+            row.insert(QString::fromLatin1("senderInitials"), avatarInitials(senderName));
+            row.insert(QString::fromLatin1("senderAvatarCircleSource"), avatarCircleSourceForText(senderName));
+            if (!photoSmallId.trimmed().isEmpty()) {
+                row.insert(QString::fromLatin1("senderPhotoSmallId"), photoSmallId);
+                const QString avatarSource = photoFileSources ? photoFileSources->value(photoSmallId) : QString();
+                if (!avatarSource.isEmpty()) {
+                    row.insert(QString::fromLatin1("senderAvatarSource"), avatarSource);
+                }
+            }
+        }
+        if (replyUserMatch || replyChatMatch) {
+            row.insert(QString::fromLatin1("replySender"), senderName);
+            row.insert(QString::fromLatin1("replyColor"), senderColorForText(senderName));
+        }
+        model->replace(i, QVariant(row));
+        ++updated;
+    }
+    if (updated > 0) {
+        updateMessageGroupMarkers(model);
+    }
+    return updated;
+}
+
+int updateMessageReplyPreview(ArrayDataModel *model, const QString &chatId, const QString &messageId,
+        const QString &replySender, const QString &replyText, const QString &replySenderUserId,
+        const QString &replySenderChatId)
+{
+    if (!model || chatId.trimmed().isEmpty() || messageId.trimmed().isEmpty()) {
+        return 0;
+    }
+    if (replySender.trimmed().isEmpty() && replyText.trimmed().isEmpty()) {
+        return 0;
+    }
+
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() != chatId
+                || row.value(QString::fromLatin1("messageId")).toString() != messageId) {
+            continue;
+        }
+
+        row.insert(QString::fromLatin1("replySender"), replySender);
+        row.insert(QString::fromLatin1("replyText"), replyText);
+        row.insert(QString::fromLatin1("replySenderUserId"), replySenderUserId);
+        row.insert(QString::fromLatin1("replySenderChatId"), replySenderChatId);
+        row.insert(QString::fromLatin1("replyColor"),
+                senderColorForText(replySender.trimmed().isEmpty()
+                    ? row.value(QString::fromLatin1("sender")).toString()
+                    : replySender));
+        model->replace(i, QVariant(row));
+        return 1;
+    }
+    return 0;
 }
 
 int appendChatRowsFromText(ArrayDataModel *model, const QString &text)
@@ -2127,6 +2738,13 @@ ApplicationUI::ApplicationUI() :
     appendMenuItem(m_mainMenuModel, "설정", "알림 및 계정", "asset:///icons/settings.png", "settings");
     appendMenuItem(m_mainMenuModel, "친구 초대", "초대 링크 보내기", "asset:///icons/user.png", "invite");
     appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
+
+    const int cachedChats = loadChatCacheIntoModel(m_chatModel, &m_seenChatIds, &m_chatCacheLines, &m_photoFileSources);
+    if (cachedChats > 0) {
+        m_chatCount = m_chatModel->size();
+        m_statusText = QString("Loaded %1 cached chats.").arg(m_chatCount);
+        appendLog(QString("loaded cached chats: %1").arg(cachedChats));
+    }
 
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
     qml->setContextProperty("app", this);
@@ -2974,13 +3592,18 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
+    m_messageCount = loadMessageCacheIntoModel(m_messageModel, m_currentChatId, &m_seenMessageIds,
+            &m_photoFileSources, &m_mediaFileSources);
     emit messageCountChanged();
     m_historyRequested = false;
     m_loadingHistory = false;
-    setStatusText(QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("chat") : title));
+    setStatusText(m_messageCount > 0
+            ? QString("Loaded %1 cached messages.").arg(m_messageCount)
+            : QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("chat") : title));
 #ifndef QT_NO_DEBUG
-    appendLog(QString::fromLatin1("MSG_OPEN chat=%1 title=\"%2\"")
+    appendLog(QString::fromLatin1("MSG_OPEN chat=%1 cached=%2 title=\"%3\"")
             .arg(m_currentChatId)
+            .arg(m_messageCount)
             .arg(title.left(80)));
 #endif
     requestHistoryFromBackend(m_currentChatId, true);
@@ -2989,6 +3612,7 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
 void ApplicationUI::closeCurrentChat()
 {
     if (!m_currentChatId.isEmpty() && m_backend && m_backend->state() != QProcess::NotRunning) {
+        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
         const QString command = QString("close %1\n").arg(m_currentChatId);
         m_backend->write(command.toLocal8Bit());
         m_backend->waitForBytesWritten(100);
@@ -3010,6 +3634,7 @@ void ApplicationUI::refreshCurrentChat()
         setStatusText(QString::fromLatin1("No chat is open."));
         return;
     }
+    writeMessageCacheFromModel(m_messageModel, m_currentChatId);
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
@@ -3053,6 +3678,38 @@ QString ApplicationUI::sendCurrentChatMessage(const QString &text)
     return QString::fromUtf8("메시지를 전송 중입니다...");
 }
 
+QString ApplicationUI::downloadMediaFile(const QString &fileId)
+{
+    const QString trimmedFileId = fileId.trimmed();
+    if (trimmedFileId.isEmpty()) {
+        return QString::fromUtf8("다운로드할 파일 정보가 없습니다.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+    if (!m_authorized) {
+        setStatusText(QString::fromUtf8("로그인이 필요합니다."));
+        return QString::fromUtf8("로그인이 필요합니다.");
+    }
+
+    const QString command = QString("download %1\n").arg(trimmedFileId);
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(100)) {
+        const QString message = QString::fromUtf8("파일 다운로드 요청 실패: %1").arg(m_backend->errorString());
+        appendLog(message);
+        setStatusText(message);
+        return message;
+    }
+
+    if (!m_requestedMediaFileIds.contains(trimmedFileId)) {
+        m_requestedMediaFileIds.append(trimmedFileId);
+    }
+    appendLog(QString("async send command: download %1 (manual media)").arg(trimmedFileId));
+    setStatusText(QString::fromUtf8("파일 다운로드를 시작했습니다."));
+    return QString::fromUtf8("파일 다운로드를 시작했습니다.");
+}
+
 QString ApplicationUI::runCurrentChatAction(const QString &action)
 {
     const QString normalized = action.trimmed().toLower();
@@ -3071,8 +3728,9 @@ QString ApplicationUI::runCurrentChatAction(const QString &action)
     QString command;
     QString message;
     if (normalized == QString::fromLatin1("call")) {
-        command = QString("call_start %1\n").arg(m_currentChatId);
-        message = QString::fromUtf8("통화를 시작하는 중입니다...");
+        const QString disabled = QString::fromUtf8("통화 기능은 현재 wrapper에서 제외되었습니다.");
+        setStatusText(disabled);
+        return disabled;
     } else if (normalized == QString::fromLatin1("mute")) {
         command = QString("mute_toggle %1\n").arg(m_currentChatId);
         message = QString::fromUtf8("알림 설정을 바꾸는 중입니다...");
@@ -3120,6 +3778,23 @@ void ApplicationUI::onDeferredStartup()
     }
 }
 
+int ApplicationUI::loadCachedChatsIntoEmptyModel(bool updateStatus)
+{
+    if (!m_chatModel || m_chatModel->size() > 0) {
+        return 0;
+    }
+
+    const int cachedChats = loadChatCacheIntoModel(m_chatModel, &m_seenChatIds, &m_chatCacheLines, &m_photoFileSources);
+    if (cachedChats > 0) {
+        m_chatCount = m_chatModel->size();
+        appendLog(QString("loaded cached chats after auth: %1").arg(cachedChats));
+        if (updateStatus) {
+            setStatusText(QString("Loaded %1 cached chats.").arg(m_chatCount));
+        }
+    }
+    return cachedChats;
+}
+
 void ApplicationUI::startBackend()
 {
     if (m_backend && m_backend->state() != QProcess::NotRunning) {
@@ -3142,14 +3817,18 @@ void ApplicationUI::startBackend()
     m_loadingChats = false;
     m_historyRequested = false;
     m_loadingHistory = false;
-    m_chatCount = 0;
+    m_chatCount = m_chatModel ? m_chatModel->size() : 0;
     m_seenChatIds.clear();
     m_requestedPhotoFileIds.clear();
+    m_requestedMediaFileIds.clear();
     m_photoFileSources.clear();
+    m_mediaFileSources.clear();
     if (!m_authorized) {
         setAuthStateKnown(false);
     }
-    setStatusText(QString::fromLatin1("Starting Telegram backend..."));
+    setStatusText(m_chatCount > 0
+            ? QString("Loaded %1 cached chats.").arg(m_chatCount)
+            : QString::fromLatin1("Starting Telegram backend..."));
 
     QStringList packageReport;
     if (!packageFilesReady(&packageReport)) {
@@ -3185,7 +3864,9 @@ void ApplicationUI::startBackend()
     m_backend->setWorkingDirectory(QDir::currentPath());
     m_backend->setEnvironment(env);
     m_backend->setProcessChannelMode(QProcess::MergedChannels);
-    m_backend->start(QString::fromLatin1("app/native/td_backend"), QIODevice::ReadWrite);
+    const QString backendPath = backendProgramPath();
+    appendLog(QString("async backend launch: %1").arg(backendPath));
+    m_backend->start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
     if (m_backendPollTimer && !m_backendPollTimer->isActive()) {
         m_backendPollTimer->start();
     }
@@ -3193,7 +3874,7 @@ void ApplicationUI::startBackend()
 
 void ApplicationUI::onBackendStarted()
 {
-    appendLog("async td_backend started");
+    appendLog("async backend started");
     setStatusText(QString::fromUtf8("텔레그램에 연결 중입니다..."));
     if (!m_backend) {
         return;
@@ -3372,8 +4053,9 @@ void ApplicationUI::handleBackendText(const QString &text)
         setAuthorized(true);
         if (!m_currentChatId.isEmpty() && !m_loadingHistory && m_messageCount <= 0) {
             requestHistoryFromBackend(m_currentChatId, true);
-        } else if (!m_loadingChats && m_chatCount <= 0) {
-            requestChatsFromBackend();
+        } else if (!m_loadingChats) {
+            const int cachedChats = loadCachedChatsIntoEmptyModel(true);
+            requestChatsFromBackend(cachedChats <= 0 && m_chatCount <= 0);
         }
         return;
     }
@@ -3406,6 +4088,32 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             m_backendReady = true;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"td_diagnostic\""))) {
+            const QString stage = jsonStringValue(line, QString::fromLatin1("stage"));
+            const QString tdlibLog = jsonStringValue(line, QString::fromLatin1("tdlib_log"));
+            setAuthStateKnown(true);
+            setAuthorized(false);
+            setStatusText(QString::fromLatin1("TDLib init diagnostic: %1").arg(stage.isEmpty()
+                    ? QString::fromLatin1("check log") : stage));
+            appendLog(QString::fromLatin1("TD_DIAGNOSTIC_EVENT %1").arg(line));
+            if (!tdlibLog.isEmpty()) {
+                appendLog(QString::fromLatin1("TDLIB_INTERNAL_LOG %1").arg(tdlibLog));
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
+            const QString extra = jsonStringValue(line, QString::fromLatin1("extra"));
+            const QString message = jsonStringValue(line, QString::fromLatin1("message"));
+            if (extra == QString::fromLatin1("params")) {
+                setAuthStateKnown(true);
+                setAuthorized(false);
+                setStatusText(QString::fromLatin1("TDLib parameters error."));
+                appendLog(QString::fromLatin1("TDLIB_PARAMS_ERROR %1").arg(message));
+                continue;
+            }
+        }
+
         if (line.contains(QString::fromLatin1("\"type\":\"auth_state\""))) {
             const QString state = jsonStringValue(line, QString::fromLatin1("state"));
             if (state == QString::fromLatin1("Ready")) {
@@ -3413,8 +4121,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 setAuthorized(true);
                 if (!m_currentChatId.isEmpty() && !m_loadingHistory && m_messageCount <= 0) {
                     requestHistoryFromBackend(m_currentChatId, true);
-                } else if (!m_loadingChats && m_chatCount <= 0) {
-                    requestChatsFromBackend();
+                } else if (!m_loadingChats) {
+                    const int cachedChats = loadCachedChatsIntoEmptyModel(true);
+                    requestChatsFromBackend(cachedChats <= 0 && m_chatCount <= 0);
                 }
             } else if (state == QString::fromLatin1("WaitTdlibParameters")) {
                 setStatusText(QString::fromLatin1("Preparing Telegram..."));
@@ -3456,19 +4165,63 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             bool fileIdOk = false;
             const qint64 fileId = jsonIntegerValue(line, QString::fromLatin1("id"), &fileIdOk);
             const QString path = jsonStringValue(line, QString::fromLatin1("path"));
-            const QString source = roundedAvatarSourceForLocalPath(path);
-            if (fileIdOk && !source.isEmpty()) {
+            if (fileIdOk) {
                 const QString fileIdText = QString::number(fileId);
-                m_photoFileSources.insert(fileIdText, source);
-                updateChatAvatarSource(m_chatModel, fileIdText, source);
-                updateMessageAvatarSource(m_messageModel, fileIdText, source);
-                appendLog(QString("profile photo ready: id=%1 source=%2").arg(fileIdText).arg(source));
+                const QString mediaSource = localFileSourceForPath(path);
+                if (!mediaSource.isEmpty()) {
+                    m_mediaFileSources.insert(fileIdText, mediaSource);
+                    const int mediaUpdated = updateMessageMediaSource(m_messageModel, fileIdText, mediaSource, path);
+                    if (mediaUpdated > 0) {
+                        appendLog(QString("message media ready: id=%1 rows=%2").arg(fileIdText).arg(mediaUpdated));
+                    }
+                }
+
+                const QString avatarSource = roundedAvatarSourceForLocalPath(path);
+                if (!avatarSource.isEmpty()) {
+                    m_photoFileSources.insert(fileIdText, avatarSource);
+                    updateChatAvatarSource(m_chatModel, fileIdText, avatarSource);
+                    updateMessageAvatarSource(m_messageModel, fileIdText, avatarSource);
+                    appendLog(QString("profile photo ready: id=%1 source=%2").arg(fileIdText).arg(avatarSource));
+                }
             }
             continue;
         }
 
-        if (appendChatRowFromLine(m_chatModel, line, &m_seenChatIds, &m_photoFileSources)) {
-            ++m_chatCount;
+        if (isUserEventLine(line) || isSenderChatEventLine(line)) {
+            bool idOk = false;
+            const qint64 id = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+            const QString idText = idOk && id != 0 ? QString::number(id) : QString();
+            const QString name = jsonStringValue(line, QString::fromLatin1("name"));
+            bool photoOk = false;
+            const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
+            const QString photoIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
+            const bool userEvent = isUserEventLine(line);
+            const int updated = updateMessageSenderInfo(m_messageModel,
+                    userEvent ? idText : QString(),
+                    userEvent ? QString() : idText,
+                    name, photoIdText, &m_photoFileSources);
+            if (!photoIdText.isEmpty() && !m_requestedPhotoFileIds.contains(photoIdText)
+                    && m_backend && m_backend->state() != QProcess::NotRunning) {
+                const QString command = QString("downloadp %1\n").arg(photoIdText);
+                m_backend->write(command.toLocal8Bit());
+                m_backend->waitForBytesWritten(50);
+                m_requestedPhotoFileIds.append(photoIdText);
+                appendLog(QString("async send command: downloadp %1 (sender profile)").arg(photoIdText));
+            }
+            if (updated > 0 && !m_currentChatId.isEmpty()) {
+                appendLog(QString::fromLatin1("message sender info updated rows=%1; cache write deferred").arg(updated));
+            }
+            continue;
+        }
+
+        if (isChatEventLine(line)) {
+            const QString chatId = chatEventIdText(line);
+            if (!chatId.isEmpty()) {
+                m_chatCacheLines.insert(chatId, line);
+            }
+            const bool inserted = appendChatRowFromLine(m_chatModel, line, &m_seenChatIds, &m_photoFileSources);
+            Q_UNUSED(inserted);
+            m_chatCount = m_chatModel->size();
             bool photoOk = false;
             const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
             const QString photoIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
@@ -3488,11 +4241,16 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
             if (chatOk && QString::number(chatId) == m_currentChatId) {
                 const bool clear = jsonBoolValue(line, QString::fromLatin1("clear"), true);
-                if (clear) {
+                if (clear && m_messageModel->size() == 0) {
                     m_messageModel->clear();
                     m_seenMessageIds.clear();
                     m_messageCount = 0;
+                    m_messageCount = loadMessageCacheIntoModel(m_messageModel, m_currentChatId, &m_seenMessageIds,
+                            &m_photoFileSources, &m_mediaFileSources);
                     emit messageCountChanged();
+                } else if (clear) {
+                    appendLog(QString::fromLatin1("message cache reload skipped chat=%1 rows=%2")
+                            .arg(m_currentChatId).arg(m_messageModel->size()));
                 }
                 m_loadingHistory = true;
                 setStatusText(QString::fromLatin1("Loading chat history..."));
@@ -3500,12 +4258,56 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"reply_preview\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            bool messageOk = false;
+            const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("message_id"), &messageOk);
+            bool replySenderUserOk = false;
+            const qint64 replySenderUserId = jsonIntegerValue(line, QString::fromLatin1("reply_sender_user_id"), &replySenderUserOk);
+            bool replySenderChatOk = false;
+            const qint64 replySenderChatId = jsonIntegerValue(line, QString::fromLatin1("reply_sender_chat_id"), &replySenderChatOk);
+            const QString chatIdText = chatOk ? QString::number(chatId) : QString();
+            if (chatIdText == m_currentChatId && messageOk) {
+                const int updated = updateMessageReplyPreview(m_messageModel, chatIdText, QString::number(messageId),
+                        jsonStringValue(line, QString::fromLatin1("reply_sender")),
+                        jsonStringValue(line, QString::fromLatin1("reply_text")),
+                        replySenderUserOk && replySenderUserId != 0 ? QString::number(replySenderUserId) : QString(),
+                        replySenderChatOk && replySenderChatId != 0 ? QString::number(replySenderChatId) : QString());
+                if (updated > 0) {
+                    appendLog(QString::fromLatin1("reply preview updated chat=%1 message=%2").arg(chatIdText).arg(messageId));
+                }
+            }
+            continue;
+        }
+
         const bool liveNewMessage = line.contains(QString::fromLatin1("\"type\":\"message_new\""))
                 || line.contains(QString::fromLatin1("\"type\": \"message_new\""));
-        if (appendMessageRowFromLine(m_messageModel, line, m_currentChatId, &m_seenMessageIds,
-                    !liveNewMessage, &m_photoFileSources)) {
-            ++m_messageCount;
-            emit messageCountChanged();
+        bool messageLineChatOk = false;
+        const qint64 messageLineChatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &messageLineChatOk);
+        const bool currentMessageLine = isMessageEventLine(line)
+                && messageLineChatOk
+                && QString::number(messageLineChatId) == m_currentChatId;
+        if (currentMessageLine) {
+            const bool appended = appendMessageRowFromLine(m_messageModel, line, m_currentChatId, &m_seenMessageIds,
+                    !liveNewMessage, &m_photoFileSources, &m_mediaFileSources);
+            if (appended) {
+                ++m_messageCount;
+                emit messageCountChanged();
+            }
+            bool mediaFileOk = false;
+            const qint64 mediaFileId = jsonIntegerValue(line, QString::fromLatin1("file_id"), &mediaFileOk);
+            const QString mediaFileIdText = mediaFileOk && mediaFileId > 0 ? QString::number(mediaFileId) : QString();
+            const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
+            if (mediaType == QString::fromLatin1("photo") && !mediaFileIdText.isEmpty()
+                    && !m_requestedMediaFileIds.contains(mediaFileIdText)
+                    && m_backend && m_backend->state() != QProcess::NotRunning) {
+                const QString command = QString("download %1\n").arg(mediaFileIdText);
+                m_backend->write(command.toLocal8Bit());
+                m_backend->waitForBytesWritten(50);
+                m_requestedMediaFileIds.append(mediaFileIdText);
+                appendLog(QString("async send command: download %1 (message photo)").arg(mediaFileIdText));
+            }
             bool senderPhotoOk = false;
             const qint64 senderPhotoSmallId = jsonIntegerValue(line, QString::fromLatin1("sender_photo_small_id"), &senderPhotoOk);
             const QString senderPhotoIdText = senderPhotoOk && senderPhotoSmallId > 0 ? QString::number(senderPhotoSmallId) : QString();
@@ -3531,6 +4333,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                         QString::fromLatin1("history_end chat=%1").arg(m_currentChatId));
 #endif
                 if (m_messageCount > 0) {
+                    writeMessageCacheFromModel(m_messageModel, m_currentChatId);
                     setStatusText(QString("Loaded %1 messages.").arg(m_messageCount));
                 } else {
                     setStatusText(QString::fromLatin1("No messages in this chat yet."));
@@ -3542,6 +4345,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
         if (line.contains(QString::fromLatin1("\"type\":\"chats_end\""))) {
             m_loadingChats = false;
             m_chatsRequested = false;
+            writeChatCacheLines(m_chatCacheLines);
             if (!m_silentChatRefresh) {
                 if (m_chatCount > 0) {
                     setStatusText(QString("Loaded %1 chats.").arg(m_chatCount));
@@ -3729,33 +4533,33 @@ QString ApplicationUI::runBackendVersionDiagnostic()
     return readTextFile(QString::fromLatin1(kLogPath));
 }
 
-QString ApplicationUI::runTgbbCaller() const
+QString ApplicationUI::runTdlibWrapper() const
 {
-    resetTgbbCallerLogs();
+    resetTdlibWrapperLogs();
 
     QStringList report;
-    report << "TGXBB10 tgbb_caller launcher";
+    report << "TGXBB10 tdlib_wrapper launcher";
     report << QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__));
     report << QString("cwd: %1").arg(QDir::currentPath());
-    report << QString("log: %1").arg(QString::fromLatin1(kTgbbCallerLogPath));
-    report << QString("export log: %1").arg(QString::fromLatin1(kTgbbCallerExportLogPath));
+    report << QString("log: %1").arg(QString::fromLatin1(kTdlibWrapperLogPath));
+    report << QString("export log: %1").arg(QString::fromLatin1(kTdlibWrapperExportLogPath));
 
-    const QString callerPath = QString::fromLatin1("app/native/gcc9-runtime/tgbb_caller");
+    QString callerPath = QString::fromLatin1("app/native/gcc9-runtime/tdlib_wrapper");
     const QString tdlibDir = QString::fromLatin1("app/native/gcc9-runtime/tdlib-gcc9/lib");
     const QString tdlibPath = tdlibDir + QString::fromLatin1("/libtdjson.so.1.8.65");
     const QString tdlibShortPath = tdlibDir + QString::fromLatin1("/libtdjson.so");
-    report << QString("caller exists: %1").arg(QFile::exists(callerPath) ? "yes" : "no");
+    report << QString("tdlib_wrapper exists: %1").arg(QFile::exists(callerPath) ? "yes" : "no");
     report << QString("tdlib 1.8.65 exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
     report << QString("tdlib short exists: %1").arg(QFile::exists(tdlibShortPath) ? "yes" : "no");
-    appendTgbbCallerLog(report.join(QString::fromLatin1("\n")));
+    appendTdlibWrapperLog(report.join(QString::fromLatin1("\n")));
 
     if (!QFile::exists(callerPath)) {
-        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER_MISSING"));
-        return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
+        appendTdlibWrapperLog(QString::fromLatin1("RESULT: FAIL_TDLIB_WRAPPER_MISSING"));
+        return readTextFile(QString::fromLatin1(kTdlibWrapperLogPath));
     }
     if (!QFile::exists(tdlibPath)) {
-        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TDLIB_GCC9_MISSING"));
-        return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
+        appendTdlibWrapperLog(QString::fromLatin1("RESULT: FAIL_TDLIB_GCC9_MISSING"));
+        return readTextFile(QString::fromLatin1(kTdlibWrapperLogPath));
     }
 
     QStringList env = QProcess::systemEnvironment();
@@ -3763,13 +4567,13 @@ QString ApplicationUI::runTgbbCaller() const
             + QString::fromLatin1(":app/native/gcc9-runtime:app/native:app/native/lib:/usr/lib/qt4/lib");
     setEnvironmentValue(&env, QString::fromLatin1("LD_LIBRARY_PATH"), libraryPath);
     setEnvironmentValue(&env, QString::fromLatin1("OPENSSL_armcap"), QString::fromLatin1("0"));
-    setEnvironmentValue(&env, QString::fromLatin1("TGBB_TDLIB_PATH"), tdlibPath);
+    setEnvironmentValue(&env, QString::fromLatin1("TDLIB_WRAPPER_TDLIB_PATH"), tdlibPath);
 
-    appendTgbbCallerLog(QString("LD_LIBRARY_PATH: %1").arg(libraryPath));
-    appendTgbbCallerLog(QString::fromLatin1("tgbb_caller launch begin"));
+    appendTdlibWrapperLog(QString("LD_LIBRARY_PATH: %1").arg(libraryPath));
+    appendTdlibWrapperLog(QString("tdlib_wrapper launch begin: %1").arg(callerPath));
 
     QStringList args;
-    args << QString::fromLatin1(kTgbbCallerLogPath) << tdlibPath;
+    args << QString::fromLatin1(kTdlibWrapperLogPath) << tdlibPath;
 
     QProcess caller;
     caller.setWorkingDirectory(QDir::currentPath());
@@ -3777,17 +4581,17 @@ QString ApplicationUI::runTgbbCaller() const
     caller.setProcessChannelMode(QProcess::MergedChannels);
     caller.start(callerPath, args, QIODevice::ReadWrite);
     if (!caller.waitForStarted(5000)) {
-        appendTgbbCallerLog(QString("tgbb_caller start failed: %1").arg(caller.errorString()));
-        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER_START"));
-        return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
+        appendTdlibWrapperLog(QString("tdlib_wrapper start failed: %1").arg(caller.errorString()));
+        appendTdlibWrapperLog(QString::fromLatin1("RESULT: FAIL_TDLIB_WRAPPER_START"));
+        return readTextFile(QString::fromLatin1(kTdlibWrapperLogPath));
     }
 
-    appendTgbbCallerLog(QString::fromLatin1("tgbb_caller started"));
+    appendTdlibWrapperLog(QString::fromLatin1("tdlib_wrapper started"));
     if (!caller.waitForFinished(30000)) {
-        appendTgbbCallerLog(QString::fromLatin1("tgbb_caller timeout; kill"));
+        appendTdlibWrapperLog(QString::fromLatin1("tdlib_wrapper timeout; kill"));
         caller.kill();
         caller.waitForFinished(3000);
-        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER_TIMEOUT"));
+        appendTdlibWrapperLog(QString::fromLatin1("RESULT: FAIL_TDLIB_WRAPPER_TIMEOUT"));
     }
 
     const QString output = QString::fromLocal8Bit(caller.readAll());
@@ -3795,22 +4599,22 @@ QString ApplicationUI::runTgbbCaller() const
     if (caller.exitStatus() == QProcess::NormalExit && caller.exitCode() == 0) {
         callerError = QString::fromLatin1("none");
     }
-    appendTgbbCallerLog(QString("tgbb_caller state=%1 exitCode=%2 exitStatus=%3 error=%4")
+    appendTdlibWrapperLog(QString("tdlib_wrapper state=%1 exitCode=%2 exitStatus=%3 error=%4")
             .arg(processStateName(caller.state()))
             .arg(caller.exitCode())
             .arg(exitStatusName(caller.exitStatus()))
             .arg(callerError));
-    appendTgbbCallerLog(QString::fromLatin1("TGBB_CALLER_OUTPUT_BEGIN"));
-    appendTgbbCallerLog(output.isEmpty() ? QString::fromLatin1("(empty)") : output);
-    appendTgbbCallerLog(QString::fromLatin1("TGBB_CALLER_OUTPUT_END"));
+    appendTdlibWrapperLog(QString::fromLatin1("TDLIB_WRAPPER_OUTPUT_BEGIN"));
+    appendTdlibWrapperLog(output.isEmpty() ? QString::fromLatin1("(empty)") : output);
+    appendTdlibWrapperLog(QString::fromLatin1("TDLIB_WRAPPER_OUTPUT_END"));
 
     if (caller.exitStatus() == QProcess::NormalExit && caller.exitCode() == 0) {
-        appendTgbbCallerLog(QString::fromLatin1("RESULT: PASS_TGBB_CALLER"));
-    } else if (!readTextFile(QString::fromLatin1(kTgbbCallerLogPath)).contains(QString::fromLatin1("RESULT:"))) {
-        appendTgbbCallerLog(QString::fromLatin1("RESULT: FAIL_TGBB_CALLER"));
+        appendTdlibWrapperLog(QString::fromLatin1("RESULT: PASS_TDLIB_WRAPPER"));
+    } else if (!readTextFile(QString::fromLatin1(kTdlibWrapperLogPath)).contains(QString::fromLatin1("RESULT:"))) {
+        appendTdlibWrapperLog(QString::fromLatin1("RESULT: FAIL_TDLIB_WRAPPER"));
     }
 
-    return readTextFile(QString::fromLatin1(kTgbbCallerLogPath));
+    return readTextFile(QString::fromLatin1(kTdlibWrapperLogPath));
 }
 
 QString ApplicationUI::runTdlibSmokeTest() const
@@ -3826,9 +4630,11 @@ QString ApplicationUI::runTdlibSmokeTest() const
     report << QString("backend events: %1").arg(QString::fromLatin1(kBackendEventsPath));
     appendLog(report.join("\n"));
 
-    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString backendPath = backendProgramPath();
+    const QString backendName = backendProgramName(backendPath);
     const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
     const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    report << QString("backend program: %1").arg(backendPath);
     report << QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no");
     report << QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no");
     report << QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no");
@@ -3875,15 +4681,15 @@ QString ApplicationUI::runTdlibSmokeTest() const
     backend.setWorkingDirectory(QDir::currentPath());
     backend.setEnvironment(env);
     backend.setProcessChannelMode(QProcess::MergedChannels);
-    backend.start(backendPath, QIODevice::ReadWrite);
+    backend.start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
     if (!backend.waitForStarted(5000)) {
-        const QString line = QString("td_backend start failed: %1").arg(backend.errorString());
+        const QString line = QString("%1 start failed: %2").arg(backendName, backend.errorString());
         appendLog(line);
         appendLog("RESULT: FAIL_BACKEND_START");
         return readTextFile(QString::fromLatin1(kLogPath));
     }
 
-    appendLog("td_backend started");
+    appendLog(QString("%1 started").arg(backendName));
     backend.write("ping\n");
     backend.write("state\n");
     backend.write("params\n");
@@ -4025,9 +4831,11 @@ QString ApplicationUI::submitAuthCode(const QString &code)
         return QString::fromLatin1("FAIL_CODE_EMPTY");
     }
 
-    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString backendPath = backendProgramPath();
+    const QString backendName = backendProgramName(backendPath);
     const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
     const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    appendLog(QString("backend program: %1").arg(backendPath));
     appendLog(QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no"));
     appendLog(QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no"));
     appendLog(QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no"));
@@ -4064,9 +4872,9 @@ QString ApplicationUI::submitAuthCode(const QString &code)
     backend.setWorkingDirectory(QDir::currentPath());
     backend.setEnvironment(env);
     backend.setProcessChannelMode(QProcess::MergedChannels);
-    backend.start(backendPath, QIODevice::ReadWrite);
+    backend.start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
     if (!backend.waitForStarted(5000)) {
-        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog(QString("%1 start failed: %2").arg(backendName, backend.errorString()));
         appendLog("RESULT: FAIL_BACKEND_START");
         return QString::fromLatin1("FAIL_BACKEND_START");
     }
@@ -4078,7 +4886,7 @@ QString ApplicationUI::submitAuthCode(const QString &code)
     bool sawNeedCode = false;
     bool sawFailure = false;
 
-    appendLog("td_backend started");
+    appendLog(QString("%1 started").arg(backendName));
     backend.write("state\n");
     backend.write("params\n");
     backend.write("state\n");
@@ -4274,9 +5082,11 @@ QString ApplicationUI::resendAuthCode() const
     appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
     appendLog(QString("cwd: %1").arg(QDir::currentPath()));
 
-    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString backendPath = backendProgramPath();
+    const QString backendName = backendProgramName(backendPath);
     const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
     const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    appendLog(QString("backend program: %1").arg(backendPath));
     appendLog(QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no"));
     appendLog(QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no"));
     appendLog(QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no"));
@@ -4306,9 +5116,9 @@ QString ApplicationUI::resendAuthCode() const
     backend.setWorkingDirectory(QDir::currentPath());
     backend.setEnvironment(env);
     backend.setProcessChannelMode(QProcess::MergedChannels);
-    backend.start(backendPath, QIODevice::ReadWrite);
+    backend.start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
     if (!backend.waitForStarted(5000)) {
-        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog(QString("%1 start failed: %2").arg(backendName, backend.errorString()));
         appendLog("RESULT: FAIL_BACKEND_START");
         return QString::fromLatin1("FAIL_BACKEND_START");
     }
@@ -4321,7 +5131,7 @@ QString ApplicationUI::resendAuthCode() const
     bool sawAuthReady = false;
     bool sawFailure = false;
 
-    appendLog("td_backend started");
+    appendLog(QString("%1 started").arg(backendName));
     backend.write("state\n");
     backend.write("params\n");
     backend.write("state\n");
@@ -4591,9 +5401,11 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
         return QString::fromLatin1("FAIL_PHONE_FORMAT");
     }
 
-    const QString backendPath = QString::fromLatin1("app/native/td_backend");
+    const QString backendPath = backendProgramPath();
+    const QString backendName = backendProgramName(backendPath);
     const QString tdlibPath = QString::fromLatin1("app/native/libtdjson.so.1.8.61");
     const QString zlibPath = QString::fromLatin1("app/native/libz.so.2");
+    appendLog(QString("backend program: %1").arg(backendPath));
     appendLog(QString("backend exists: %1").arg(QFile::exists(backendPath) ? "yes" : "no"));
     appendLog(QString("tdlib exists: %1").arg(QFile::exists(tdlibPath) ? "yes" : "no"));
     appendLog(QString("zlib exists: %1").arg(QFile::exists(zlibPath) ? "yes" : "no"));
@@ -4632,9 +5444,9 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
     backend.setWorkingDirectory(QDir::currentPath());
     backend.setEnvironment(env);
     backend.setProcessChannelMode(QProcess::MergedChannels);
-    backend.start(backendPath, QIODevice::ReadWrite);
+    backend.start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
     if (!backend.waitForStarted(5000)) {
-        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog(QString("%1 start failed: %2").arg(backendName, backend.errorString()));
         appendLog("RESULT: FAIL_BACKEND_START");
         return QString::fromLatin1("FAIL_BACKEND_START");
     }
@@ -4644,15 +5456,16 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
     timer.start();
     bool sawBackendReady = false;
     bool sawNeedPhone = false;
+    bool sawAuthReady = false;
     bool sawFailure = false;
 
-    appendLog("td_backend started");
+    appendLog(QString("%1 started").arg(backendName));
     backend.write("state\n");
     backend.write("params\n");
     backend.write("state\n");
     backend.waitForBytesWritten(3000);
 
-    while (timer.elapsed() < 15000) {
+    while (timer.elapsed() < 45000) {
         if (backend.waitForReadyRead(250)) {
             output += backend.readAll();
             const QString text = QString::fromLocal8Bit(output);
@@ -4666,13 +5479,16 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
                 sawNeedPhone = true;
                 break;
             }
+            if (text.contains(QString::fromLatin1("authorizationStateReady"))
+                    || text.contains(QString::fromLatin1("authorizationStateReadyInferred"))
+                    || text.contains(QString::fromLatin1("\"state\":\"Ready\""))) {
+                sawAuthReady = true;
+                break;
+            }
             if (text.contains(QString::fromLatin1("FATAL "))
                     || text.contains(QString::fromLatin1("TD_ERROR"))
                     || text.contains(QString::fromLatin1("DB_LOCK busy"))) {
                 sawFailure = true;
-                break;
-            }
-            if (sawBackendReady && timer.elapsed() > 5000) {
                 break;
             }
         }
@@ -4684,8 +5500,9 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
 
     appendLog(QString("backend ready before phone: %1").arg(sawBackendReady ? "yes" : "no"));
     appendLog(QString("backend need phone before send: %1").arg(sawNeedPhone ? "yes" : "no"));
+    appendLog(QString("auth ready before phone: %1").arg(sawAuthReady ? "yes" : "no"));
 
-    if (!sawFailure && backend.state() != QProcess::NotRunning) {
+    if (!sawFailure && !sawAuthReady && sawNeedPhone && backend.state() != QProcess::NotRunning) {
         const QString command = QString::fromLatin1("phone ") + phone + QString::fromLatin1("\n");
         appendLog("send command: phone <redacted>");
         backend.write(command.toLocal8Bit());
@@ -4696,9 +5513,8 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
 
     bool sawOkPhone = false;
     bool sawNeedCode = false;
-    bool sawAuthReady = false;
     timer.restart();
-    while (!sawFailure && timer.elapsed() < 45000) {
+    while (!sawFailure && !sawAuthReady && sawNeedPhone && timer.elapsed() < 45000) {
         if (backend.waitForReadyRead(500)) {
             output += backend.readAll();
             const QString text = QString::fromLocal8Bit(output);
@@ -4714,6 +5530,7 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
                 break;
             }
             if (text.contains(QString::fromLatin1("authorizationStateReady"))
+                    || text.contains(QString::fromLatin1("authorizationStateReadyInferred"))
                     || text.contains(QString::fromLatin1("\"state\":\"Ready\""))) {
                 sawAuthReady = true;
                 break;
@@ -4760,6 +5577,7 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
         sawOkPhone = true;
     }
     if (combined.contains(QString::fromLatin1("authorizationStateReady"))
+            || combined.contains(QString::fromLatin1("authorizationStateReadyInferred"))
             || combined.contains(QString::fromLatin1("\"state\":\"Ready\""))) {
         sawAuthReady = true;
     }
@@ -4782,6 +5600,11 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
         result = codeRequestResult(QString::fromLatin1("CODE_REQUESTED"), combined);
     } else if (sawAuthReady) {
         result = QString::fromLatin1("ALREADY_AUTHORIZED");
+    } else if (combined.contains(QString::fromLatin1("\"stage\":\"params_stuck\""))
+            || combined.contains(QString::fromLatin1("WARN params_stuck"))) {
+        result = QString::fromLatin1("FAIL_TDLIB_PARAMS_STUCK");
+    } else if (combined.contains(QString::fromLatin1("auth_not_waiting_phone"))) {
+        result = QString::fromLatin1("FAIL_AUTH_NOT_READY_FOR_PHONE");
     } else if (combined.contains(QString::fromLatin1("PHONE_NUMBER_INVALID"))) {
         result = QString::fromLatin1("FAIL_PHONE_NUMBER_INVALID");
     } else if (combined.contains(QString::fromLatin1("FATAL missing TG_API_ID/TG_API_HASH"))) {
@@ -4790,7 +5613,7 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
             || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (sawOkPhone) {
-        result = codeRequestResult(QString::fromLatin1("PHONE_SENT_NO_CODE_SIGNAL"), combined);
+        result = QString::fromLatin1("FAIL_PHONE_NO_CODE_SIGNAL");
     } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
             || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
         result = QString::fromLatin1("FAIL_TD_ERROR");
@@ -4831,7 +5654,9 @@ QString ApplicationUI::logout()
     m_seenChatIds.clear();
     m_seenMessageIds.clear();
     m_requestedPhotoFileIds.clear();
+    m_requestedMediaFileIds.clear();
     m_photoFileSources.clear();
+    m_mediaFileSources.clear();
     m_chatModel->clear();
     m_messageModel->clear();
     m_backendEventsOffset = 0;
@@ -4846,7 +5671,7 @@ QString ApplicationUI::logout()
 
     setAuthorized(false);
     setAuthStateKnown(true);
-    setStatusText(QString::fromLatin1("Logged out."));
+    setStatusText(QString::fromUtf8("로그인이 필요합니다."));
 
     appendLog(QString("remove db dir: %1").arg(dbRemoved ? "ok" : "fail"));
     appendLog(QString("remove files dir: %1").arg(filesRemoved ? "ok" : "fail"));
@@ -4887,10 +5712,11 @@ bool ApplicationUI::isAuthorized() const
     }
 
     QProcess backend;
+    const QString backendPath = backendProgramPath();
     backend.setWorkingDirectory(QDir::currentPath());
     backend.setEnvironment(env);
     backend.setProcessChannelMode(QProcess::MergedChannels);
-    backend.start(QString::fromLatin1("app/native/td_backend"), QIODevice::ReadWrite);
+    backend.start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
     if (!backend.waitForStarted(5000)) {
         appendLog(QString("auth check backend start failed: %1").arg(backend.errorString()));
         appendLog("AUTH_CHECK_RESULT: backend_start_failed");
@@ -4993,12 +5819,14 @@ QString ApplicationUI::loadChats()
     appendLog(QString("api env keys loaded: %1").arg(loadedKeys.isEmpty() ? QString::fromLatin1("(none)") : loadedKeys.join(QString::fromLatin1(","))));
 
     QProcess backend;
+    const QString backendPath = backendProgramPath();
+    const QString backendName = backendProgramName(backendPath);
     backend.setWorkingDirectory(QDir::currentPath());
     backend.setEnvironment(env);
     backend.setProcessChannelMode(QProcess::MergedChannels);
-    backend.start(QString::fromLatin1("app/native/td_backend"), QIODevice::ReadWrite);
+    backend.start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
     if (!backend.waitForStarted(5000)) {
-        appendLog(QString("td_backend start failed: %1").arg(backend.errorString()));
+        appendLog(QString("%1 start failed: %2").arg(backendName, backend.errorString()));
         appendLog("RESULT: FAIL_BACKEND_START");
         return QString::fromLatin1("Telegram backend did not start.");
     }
@@ -5010,7 +5838,7 @@ QString ApplicationUI::loadChats()
     bool waitingForLogin = false;
     bool failed = false;
 
-    appendLog("td_backend started");
+    appendLog(QString("%1 started").arg(backendName));
     backend.write("state\n");
     backend.write("params\n");
     backend.write("state\n");

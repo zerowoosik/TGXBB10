@@ -9,7 +9,7 @@ RUNTIME_DIR="/workspace/gcc9-runtime"
 TDLIB_INSTALL="/workspace/.bb10-build/tdlib-build/install-bb10"
 TDLIB_LIB_DIR="${RUNTIME_DIR}/tdlib-gcc9/lib"
 TDLIB_COMPAT_DIR="${RUNTIME_DIR}/tdlib-compat"
-LOG_DIR="/workspace/.bb10-build/tgbb-caller/logs"
+LOG_DIR="/workspace/.bb10-build/tdlib-wrapper/logs"
 
 mkdir -p "${ROOT}" "${BBNDK}/gcc9" "${RUNTIME_DIR}" "${TDLIB_LIB_DIR}" "${TDLIB_COMPAT_DIR}" "${LOG_DIR}"
 
@@ -35,16 +35,16 @@ export LD_LIBRARY_PATH="${QNX_HOST}/arm-blackberry-qnx8eabi/lib64:${LD_LIBRARY_P
 export PATH="${ROOT}/qnx800/bin:${PATH}"
 
 echo "== compiler =="
-arm-blackberry-qnx8eabi-gcc --version | sed -n '1p'
+arm-blackberry-qnx8eabi-g++ --version | sed -n '1p'
 
-echo "== build tgbb_caller =="
-arm-blackberry-qnx8eabi-gcc \
-  -std=c99 -O2 -Wall -Wextra \
-  -o "${RUNTIME_DIR}/tgbb_caller" \
-  "/workspace/src/tgbb_caller.c" \
+echo "== build tdlib_wrapper =="
+arm-blackberry-qnx8eabi-g++ \
+  -std=c++17 -O2 -Wall -Wextra \
+  -o "${RUNTIME_DIR}/tdlib_wrapper" \
+  "/workspace/src/tdlib_wrapper.cpp" \
   -lsocket
 
-arm-blackberry-qnx8eabi-strip "${RUNTIME_DIR}/tgbb_caller" || true
+arm-blackberry-qnx8eabi-strip "${RUNTIME_DIR}/tdlib_wrapper" || true
 
 echo "== stage TDLib GCC9 runtime =="
 test -f "${TDLIB_INSTALL}/lib/libtdjson.so.1.8.65"
@@ -92,8 +92,8 @@ copy_first "libz.so.2" \
 echo "== outputs =="
 find "${RUNTIME_DIR}" -maxdepth 4 -type f -print -exec file {} \; | tee "${LOG_DIR}/outputs.log"
 
-echo "== tgbb_caller deps =="
-arm-blackberry-qnx8eabi-readelf -d "${RUNTIME_DIR}/tgbb_caller" | tee "${LOG_DIR}/tgbb_caller-readelf.log"
+echo "== tdlib_wrapper deps =="
+arm-blackberry-qnx8eabi-readelf -d "${RUNTIME_DIR}/tdlib_wrapper" | tee "${LOG_DIR}/tdlib_wrapper-readelf.log"
 
 echo "== libtdjson deps =="
 arm-blackberry-qnx8eabi-readelf -d "${TDLIB_LIB_DIR}/libtdjson.so.1.8.65" | tee "${LOG_DIR}/libtdjson-readelf.log"

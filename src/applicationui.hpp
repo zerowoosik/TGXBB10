@@ -52,7 +52,7 @@ class ApplicationUI : public QObject
 public:
     ApplicationUI();
     virtual ~ApplicationUI();
-    Q_INVOKABLE QString runTgbbCaller() const;
+    Q_INVOKABLE QString runTdlibWrapper() const;
     Q_INVOKABLE QString runTdlibSmokeTest() const;
     Q_INVOKABLE QString runBackendVersionDiagnostic();
     Q_INVOKABLE QString requestSmsCode(const QString &phoneNumber) const;
@@ -71,6 +71,7 @@ public:
     Q_INVOKABLE void closeCurrentChat();
     Q_INVOKABLE void refreshCurrentChat();
     Q_INVOKABLE QString sendCurrentChatMessage(const QString &text);
+    Q_INVOKABLE QString downloadMediaFile(const QString &fileId);
     Q_INVOKABLE QString runCurrentChatAction(const QString &action);
     Q_INVOKABLE QString contactSyncPreference() const;
     Q_INVOKABLE void setContactSyncPreference(const QString &preference) const;
@@ -140,6 +141,7 @@ private slots:
     void onResendAuthCodeThreadFinished();
 private:
     void startBackend();
+    int loadCachedChatsIntoEmptyModel(bool updateStatus);
     void requestBackendVersionFromActiveProcess();
     void requestChatsFromBackend(bool showStatus = true);
     void requestHistoryFromBackend(const QString &chatId, bool clear);
@@ -173,7 +175,10 @@ private:
     QStringList m_seenChatIds;
     QStringList m_seenMessageIds;
     QStringList m_requestedPhotoFileIds;
+    QStringList m_requestedMediaFileIds;
     QMap<QString, QString> m_photoFileSources;
+    QMap<QString, QString> m_mediaFileSources;
+    QMap<QString, QString> m_chatCacheLines;
     QString m_currentChatId;
     QString m_statusText;
     QString m_smsCodeRequestResult;

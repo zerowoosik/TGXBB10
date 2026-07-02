@@ -10,8 +10,7 @@ import bb.system 1.2
 Page {
     id: page
 
-    property bool manualAuthorized: false
-    property bool authorized: app.authorized || manualAuthorized
+    property bool authorized: app.authorized
     property string screen: "main"
     property bool inChat: screen == "chat"
     property string previousScreen: "main"
@@ -44,6 +43,8 @@ Page {
     property int groupIncomingBubbleMaxWidth: 544
     property int directIncomingBubbleMaxWidth: 608
     property int outgoingBubbleMaxWidth: 560
+    property string imageViewerSource: ""
+    property int imageViewerZoom: 1
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
@@ -131,7 +132,6 @@ Page {
     }
 
     function showMain() {
-        manualAuthorized = true
         setScreen("main")
         app.startTelegram()
         app.refreshChats()
@@ -234,7 +234,6 @@ Page {
             showMain()
         } else if (result.indexOf("CODE_REQUESTED") >= 0
                 || result.indexOf("SMS_CODE_REQUESTED") >= 0
-                || result.indexOf("PHONE_SENT_NO_CODE_SIGNAL") >= 0
                 || result.indexOf("RESEND_REQUESTED") >= 0
                 || result.indexOf("NEED code") >= 0
                 || result.indexOf("WaitCode") >= 0) {
@@ -265,6 +264,11 @@ Page {
             localStatus = "아직 다시 받을 수 없습니다. 조금 기다린 뒤 다시 눌러 주세요."
         } else if (result.indexOf("FAIL_TD_ERROR") >= 0) {
             localStatus = "텔레그램 서버가 인증 코드 요청을 거절했습니다. 잠시 후 다시 시도해 주세요."
+        } else if (result.indexOf("FAIL_TDLIB_PARAMS_STUCK") >= 0) {
+            localStatus = "TDLib 초기화가 파라미터 단계에서 멈췄습니다."
+        } else if (result.indexOf("FAIL_AUTH_NOT_READY_FOR_PHONE") >= 0
+                || result.indexOf("FAIL_PHONE_NO_CODE_SIGNAL") >= 0) {
+            localStatus = "아직 전화번호를 보낼 수 있는 상태가 아닙니다. 잠시 후 다시 시도해 주세요."
         } else {
             localStatus = "인증 코드 요청에 실패했습니다."
         }
@@ -336,9 +340,55 @@ Page {
         }
     }
 
+    function openImageViewer(source, fileId) {
+        if (source && source.length > 0) {
+            imageViewerSource = source
+            imageViewerZoom = 1
+            imageViewerSheet.open()
+            return
+        }
+        if (fileId && fileId.length > 0) {
+            localStatus = app.downloadMediaFile(fileId)
+        } else {
+            localStatus = "이미지를 아직 받을 수 없습니다."
+        }
+    }
+
+    function closeImageViewer() {
+        imageViewerSheet.close()
+        imageViewerSource = ""
+        imageViewerZoom = 1
+    }
+
+    function cycleImageViewerZoom() {
+        imageViewerZoom = imageViewerZoom >= 3 ? 1 : imageViewerZoom + 1
+    }
+
+    function imageViewerSize() {
+        return imageViewerZoom <= 1 ? 720 : 720 * imageViewerZoom
+    }
+
+    function downloadMediaFile(fileId, source) {
+        if (source && source.length > 0) {
+            localStatus = "이미 다운로드되어 있습니다."
+            return
+        }
+        localStatus = app.downloadMediaFile(fileId ? fileId : "")
+    }
+
+    function handleMessageMediaAction(row) {
+        if (!row || !row.mediaType || row.mediaType.length <= 0) {
+            return
+        }
+        if (row.mediaType == "photo") {
+            openImageViewer(row.mediaSource ? row.mediaSource : "", row.fileId ? row.fileId : "")
+        } else if (row.mediaType == "document") {
+            downloadMediaFile(row.fileId ? row.fileId : "", row.mediaSource ? row.mediaSource : "")
+        }
+    }
+
     function logoutSession() {
         var result = app.logout()
-        manualAuthorized = false
         authScreen = "welcome"
         nativeActionMode = ""
         showMainMenu = false
@@ -352,7 +402,7 @@ Page {
         chatFolder = 0
         previousScreen = "main"
         screen = "main"
-        localStatus = result
+        localStatus = result.indexOf("LOGOUT_PARTIAL_RESET") >= 0 ? "로그아웃 정리 중 일부 항목을 확인해 주세요." : ""
     }
 
     function clearChatFocus() {
@@ -673,6 +723,87 @@ Page {
                 }
                 localStatus = ""
             }
+        },
+        Sheet {
+            id: imageViewerSheet
+
+            onClosed: {
+                page.imageViewerSource = ""
+                page.imageViewerZoom = 1
+            }
+
+            content: Page {
+                actionBarVisibility: ChromeVisibility.Hidden
+
+                Container {
+                    background: Color.Black
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layout: DockLayout {
+                    }
+
+                    ScrollView {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+                        scrollViewProperties {
+                            scrollMode: ScrollMode.Both
+                        }
+
+                        Container {
+                            preferredWidth: page.imageViewerSize()
+                            preferredHeight: page.imageViewerSize()
+                            minWidth: 720
+                            minHeight: 720
+                            layout: DockLayout {
+                            }
+
+                            ImageView {
+                                imageSource: page.imageViewerSource
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                scalingMethod: ScalingMethod.AspectFit
+                            }
+                        }
+                    }
+
+                    Container {
+                        background: Color.create("#111111")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Top
+                        leftPadding: 10
+                        rightPadding: 10
+                        topPadding: 10
+                        bottomPadding: 10
+                        layout: StackLayout {
+                            orientation: LayoutOrientation.LeftToRight
+                        }
+
+                        Button {
+                            text: page.imageViewerZoom + "x"
+                            preferredWidth: 100
+                            onClicked: {
+                                page.cycleImageViewerZoom()
+                            }
+                        }
+
+                        Container {
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+                        }
+
+                        ImageButton {
+                            preferredWidth: 54
+                            preferredHeight: 54
+                            defaultImageSource: "asset:///icons/close.png"
+                            pressedImageSource: "asset:///icons/close.png"
+                            onClicked: {
+                                page.closeImageViewer()
+                            }
+                        }
+                    }
+                }
+            }
         }
     ]
 
@@ -809,6 +940,18 @@ Page {
                 topMargin: 34
                 horizontalAlignment: HorizontalAlignment.Center
             }
+
+            Label {
+                text: app.statusText
+                visible: app.statusText.length > 0
+                topMargin: 24
+                horizontalAlignment: HorizontalAlignment.Center
+                multiline: true
+                textStyle.color: Color.create("#9a9a9a")
+                textStyle.base: pretendardTextStyle.style
+                textStyle.fontSize: FontSize.Small
+                textStyle.textAlign: TextAlign.Center
+            }
         }
 
         Container {
@@ -859,6 +1002,18 @@ Page {
                         authScreen = "phone"
                         localStatus = ""
                     }
+                }
+
+                Label {
+                    text: app.statusText
+                    visible: app.statusText.length > 0
+                    topMargin: 22
+                    horizontalAlignment: HorizontalAlignment.Center
+                    multiline: true
+                    textStyle.color: Color.create("#8f8f8f")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                    textStyle.textAlign: TextAlign.Center
                 }
 
             }
@@ -2525,6 +2680,10 @@ Page {
                     page.scrollMessagesToBottom()
                 }
 
+                onTriggered: {
+                    page.handleMessageMediaAction(dataModel.data(indexPath))
+                }
+
                 listItemComponents: [
                     ListItemComponent {
                         type: ""
@@ -2533,6 +2692,8 @@ Page {
                             id: messageRoot
                             dividerVisible: false
                             highlightAppearance: HighlightAppearance.None
+                            focusPolicy: FocusPolicy.KeyAndTouch
+                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
 
                             Container {
                                 background: Color.create("#050505")
@@ -2629,7 +2790,7 @@ Page {
                                             }
 
                                             Container {
-                                                background: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#d96ba8")
+                                                background: Color.create(ListItemData.replyColor ? ListItemData.replyColor : (ListItemData.senderColor ? ListItemData.senderColor : "#d96ba8"))
                                                 preferredWidth: 4
                                                 verticalAlignment: VerticalAlignment.Fill
                                             }
@@ -2643,7 +2804,7 @@ Page {
                                                 Label {
                                                     visible: ListItemData.replySender && ListItemData.replySender.length > 0
                                                     text: ListItemData.replySender
-                                                    textStyle.color: Color.create(ListItemData.senderColor ? ListItemData.senderColor : "#d96ba8")
+                                                    textStyle.color: Color.create(ListItemData.replyColor ? ListItemData.replyColor : (ListItemData.senderColor ? ListItemData.senderColor : "#d96ba8"))
                                                     textStyle.base: pretendardTextStyle.style
                                                     textStyle.fontSize: FontSize.XXSmall
                                                     multiline: false
@@ -2659,7 +2820,103 @@ Page {
                                             }
                                         }
 
+                                        Container {
+                                            visible: ListItemData.mediaType == "photo"
+                                            topMargin: 4
+                                            bottomMargin: ListItemData.text && ListItemData.text.length > 0 ? 8 : 2
+                                            horizontalAlignment: HorizontalAlignment.Fill
+                                            minHeight: 180
+                                            preferredHeight: 300
+                                            layout: DockLayout {
+                                            }
+
+                                            ImageView {
+                                                visible: ListItemData.mediaSource && ListItemData.mediaSource.length > 0
+                                                imageSource: ListItemData.mediaSource
+                                                horizontalAlignment: HorizontalAlignment.Fill
+                                                verticalAlignment: VerticalAlignment.Fill
+                                                scalingMethod: ScalingMethod.AspectFit
+                                            }
+
+                                            Container {
+                                                visible: !(ListItemData.mediaSource && ListItemData.mediaSource.length > 0)
+                                                background: Color.create(ListItemData.outgoing ? "#255bd3" : "#1c1c1c")
+                                                horizontalAlignment: HorizontalAlignment.Fill
+                                                verticalAlignment: VerticalAlignment.Fill
+                                                layout: DockLayout {
+                                                }
+
+                                                Label {
+                                                    text: "사진"
+                                                    horizontalAlignment: HorizontalAlignment.Center
+                                                    verticalAlignment: VerticalAlignment.Center
+                                                    textStyle.color: Color.create("#a8a8a8")
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.Small
+                                                }
+                                            }
+                                        }
+
+                                        Container {
+                                            visible: ListItemData.mediaType == "document"
+                                            topMargin: 4
+                                            bottomMargin: ListItemData.text && ListItemData.text.length > 0 ? 8 : 2
+                                            leftPadding: 0
+                                            rightPadding: 0
+                                            horizontalAlignment: HorizontalAlignment.Fill
+                                            layout: StackLayout {
+                                                orientation: LayoutOrientation.LeftToRight
+                                            }
+
+                                            Container {
+                                                preferredWidth: 56
+                                                preferredHeight: 56
+                                                minWidth: 56
+                                                maxWidth: 56
+                                                background: Color.create("#3e8bff")
+                                                verticalAlignment: VerticalAlignment.Center
+                                                layout: DockLayout {
+                                                }
+
+                                                Label {
+                                                    text: ListItemData.mediaSource && ListItemData.mediaSource.length > 0 ? "✓" : "↓"
+                                                    horizontalAlignment: HorizontalAlignment.Center
+                                                    verticalAlignment: VerticalAlignment.Center
+                                                    textStyle.color: Color.White
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.Large
+                                                }
+                                            }
+
+                                            Container {
+                                                leftMargin: 12
+                                                verticalAlignment: VerticalAlignment.Center
+                                                layoutProperties: StackLayoutProperties {
+                                                    spaceQuota: 1
+                                                }
+
+                                                Label {
+                                                    text: ListItemData.fileName && ListItemData.fileName.length > 0 ? ListItemData.fileName : "파일"
+                                                    multiline: false
+                                                    textStyle.color: Color.create("#3e8bff")
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.Small
+                                                }
+
+                                                Label {
+                                                    visible: (ListItemData.mediaSource && ListItemData.mediaSource.length > 0)
+                                                            || (ListItemData.fileSizeText && ListItemData.fileSizeText.length > 0)
+                                                    text: ListItemData.mediaSource && ListItemData.mediaSource.length > 0 ? "다운로드됨" : ListItemData.fileSizeText
+                                                    multiline: false
+                                                    textStyle.color: Color.create("#9a9a9a")
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.XXSmall
+                                                }
+                                            }
+                                        }
+
                                         Label {
+                                            visible: ListItemData.text && ListItemData.text.length > 0
                                             text: ListItemData.text
                                             multiline: true
                                             textStyle.color: Color.White
@@ -2717,8 +2974,8 @@ Page {
                     ImageButton {
                         preferredWidth: 50
                         preferredHeight: 50
-                        defaultImageSource: "asset:///icons/attach.png"
-                        pressedImageSource: "asset:///icons/attach.png"
+                        defaultImageSource: "asset:///icons/file.png"
+                        pressedImageSource: "asset:///icons/file.png"
                         verticalAlignment: VerticalAlignment.Center
                         onClicked: {
                             localStatus = "첨부 기능은 준비 중입니다."
