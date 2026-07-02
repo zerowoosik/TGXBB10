@@ -954,6 +954,10 @@ std::string message_file_name(const std::string &message)
         std::string document = json_object_value(content, "document");
         return json_string_value(document, "file_name");
     }
+    if (type == "messageVideo") {
+        std::string video = json_object_value(content, "video");
+        return json_string_value(video, "file_name");
+    }
     if (type == "messageText") {
         return preview_document_file_name(message_link_preview_object(content));
     }
@@ -967,6 +971,10 @@ long long message_file_size(const std::string &message)
     if (type == "messageDocument") {
         std::string document = json_object_value(content, "document");
         return file_size_from_file_object(document);
+    }
+    if (type == "messageVideo") {
+        std::string video = json_object_value(content, "video");
+        return file_size_from_file_object(video);
     }
     if (type == "messageText") {
         return preview_document_file_size(message_link_preview_object(content));

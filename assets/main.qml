@@ -376,6 +376,11 @@ Page {
         localStatus = app.downloadMediaFile(fileId ? fileId : "")
     }
 
+    function openLocalMediaFile(source, localPath) {
+        var target = localPath && localPath.length > 0 ? localPath : source
+        localStatus = app.openLocalFile(target ? target : "")
+    }
+
     function handleMessageMediaAction(row) {
         if (!row || !row.mediaType || row.mediaType.length <= 0) {
             return
@@ -384,6 +389,12 @@ Page {
             openImageViewer(row.mediaSource ? row.mediaSource : "", row.fileId ? row.fileId : "")
         } else if (row.mediaType == "document") {
             downloadMediaFile(row.fileId ? row.fileId : "", row.mediaSource ? row.mediaSource : "")
+        } else if (row.mediaType == "video") {
+            if (row.mediaSource && row.mediaSource.length > 0) {
+                openLocalMediaFile(row.mediaSource, row.mediaLocalPath ? row.mediaLocalPath : "")
+            } else {
+                downloadMediaFile(row.fileId ? row.fileId : "", "")
+            }
         }
     }
 
@@ -2907,6 +2918,64 @@ Page {
                                                     visible: (ListItemData.mediaSource && ListItemData.mediaSource.length > 0)
                                                             || (ListItemData.fileSizeText && ListItemData.fileSizeText.length > 0)
                                                     text: ListItemData.mediaSource && ListItemData.mediaSource.length > 0 ? "다운로드됨" : ListItemData.fileSizeText
+                                                    multiline: false
+                                                    textStyle.color: Color.create("#9a9a9a")
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.XXSmall
+                                                }
+                                            }
+                                        }
+
+                                        Container {
+                                            visible: ListItemData.mediaType == "video"
+                                            topMargin: 4
+                                            bottomMargin: ListItemData.text && ListItemData.text.length > 0 ? 8 : 2
+                                            leftPadding: 0
+                                            rightPadding: 0
+                                            horizontalAlignment: HorizontalAlignment.Fill
+                                            layout: StackLayout {
+                                                orientation: LayoutOrientation.LeftToRight
+                                            }
+
+                                            Container {
+                                                preferredWidth: 56
+                                                preferredHeight: 56
+                                                minWidth: 56
+                                                maxWidth: 56
+                                                background: Color.create("#2d7f68")
+                                                verticalAlignment: VerticalAlignment.Center
+                                                layout: DockLayout {
+                                                }
+
+                                                Label {
+                                                    text: ListItemData.mediaSource && ListItemData.mediaSource.length > 0 ? "▶" : "↓"
+                                                    horizontalAlignment: HorizontalAlignment.Center
+                                                    verticalAlignment: VerticalAlignment.Center
+                                                    textStyle.color: Color.White
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.Large
+                                                }
+                                            }
+
+                                            Container {
+                                                leftMargin: 12
+                                                verticalAlignment: VerticalAlignment.Center
+                                                layoutProperties: StackLayoutProperties {
+                                                    spaceQuota: 1
+                                                }
+
+                                                Label {
+                                                    text: ListItemData.fileName && ListItemData.fileName.length > 0 ? ListItemData.fileName : "동영상"
+                                                    multiline: false
+                                                    textStyle.color: Color.create("#4bc19f")
+                                                    textStyle.base: pretendardTextStyle.style
+                                                    textStyle.fontSize: FontSize.Small
+                                                }
+
+                                                Label {
+                                                    visible: (ListItemData.mediaSource && ListItemData.mediaSource.length > 0)
+                                                            || (ListItemData.fileSizeText && ListItemData.fileSizeText.length > 0)
+                                                    text: ListItemData.mediaSource && ListItemData.mediaSource.length > 0 ? "재생 가능" : ListItemData.fileSizeText
                                                     multiline: false
                                                     textStyle.color: Color.create("#9a9a9a")
                                                     textStyle.base: pretendardTextStyle.style

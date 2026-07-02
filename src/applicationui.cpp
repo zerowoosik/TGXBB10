@@ -37,6 +37,7 @@
 #include <openssl/evp.h>
 
 #include <QtGui/QImage>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 
@@ -3708,6 +3709,40 @@ QString ApplicationUI::downloadMediaFile(const QString &fileId)
     appendLog(QString("async send command: download %1 (manual media)").arg(trimmedFileId));
     setStatusText(QString::fromUtf8("파일 다운로드를 시작했습니다."));
     return QString::fromUtf8("파일 다운로드를 시작했습니다.");
+}
+
+QString ApplicationUI::openLocalFile(const QString &pathOrSource)
+{
+    const QString value = pathOrSource.trimmed();
+    if (value.isEmpty()) {
+        return QString::fromUtf8("열 파일 정보가 없습니다.");
+    }
+
+    const QUrl sourceUrl(value);
+    QString path = sourceUrl.scheme() == QString::fromLatin1("file") ? sourceUrl.toLocalFile() : value;
+    if (path.isEmpty()) {
+        path = value;
+    }
+
+    const QFileInfo info(path);
+    if (!info.exists()) {
+        const QString message = QString::fromUtf8("파일이 아직 다운로드되지 않았습니다.");
+        appendLog(QString::fromLatin1("open local file missing: %1").arg(path));
+        setStatusText(message);
+        return message;
+    }
+
+    const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(info.absoluteFilePath()));
+    if (!opened) {
+        const QString message = QString::fromUtf8("이 파일을 열 수 없습니다.");
+        appendLog(QString::fromLatin1("open local file failed: %1").arg(info.absoluteFilePath()));
+        setStatusText(message);
+        return message;
+    }
+
+    appendLog(QString::fromLatin1("open local file: %1").arg(info.absoluteFilePath()));
+    setStatusText(QString::fromUtf8("파일을 여는 중입니다..."));
+    return QString::fromUtf8("파일을 여는 중입니다...");
 }
 
 QString ApplicationUI::runCurrentChatAction(const QString &action)
