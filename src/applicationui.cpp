@@ -7199,6 +7199,19 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
 
     QString dbDir;
     QString filesDir;
+    if (!m_authorized) {
+        // TDLib persists an unfinished auth session (WaitCode for a previous
+        // number) in tdlib-db and resumes it on the next start, which blocks
+        // requesting a code for a different number; start every unauthorized
+        // code request from a clean database
+        const bool dbWiped = removePathRecursively(QString::fromLatin1(kLogDir)
+                + QString::fromLatin1("/tdlib-db"));
+        const bool filesWiped = removePathRecursively(QString::fromLatin1(kLogDir)
+                + QString::fromLatin1("/tdlib-files"));
+        appendLog(QString::fromLatin1("fresh auth request: tdlib-db wipe %1, tdlib-files wipe %2")
+                .arg(dbWiped ? "ok" : "failed")
+                .arg(filesWiped ? "ok" : "failed"));
+    }
     prepareBackendDataDirs(&dbDir, &filesDir);
     appendLog(QString("db dir: %1").arg(dbDir));
     appendLog(QString("files dir: %1").arg(filesDir));

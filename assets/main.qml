@@ -2579,6 +2579,19 @@ Page {
                     }
                 }
 
+                Button {
+                    text: "번호 재입력"
+                    topMargin: 18
+                    enabled: !authBusy
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        codeField.text = ""
+                        localStatus = ""
+                        authScreen = "phone"
+                        phoneNumberField.requestFocus()
+                    }
+                }
+
                 ActivityIndicator {
                     running: authBusy
                     visible: authBusy
