@@ -1423,9 +1423,21 @@ bool base64_decode(const std::string &input, std::string *output)
     return true;
 }
 
+bool td_trace_enabled()
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const std::string v = env_value("TDLIB_WRAPPER_TRACE", "1");
+        cached = (v == "1" || v == "true" || v == "yes") ? 1 : 0;
+    }
+    return cached == 1;
+}
+
 void td_send_json(TdApi *api, void *client, const std::string &json)
 {
-    log_line("TD_SEND %s", json.c_str());
+    if (td_trace_enabled()) {
+        log_line("TD_SEND %s", json.c_str());
+    }
     api->send(client, json.c_str());
 }
 
@@ -2006,7 +2018,9 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
     if (json.empty()) {
         return;
     }
-    log_line("TD_RECV %s", json.c_str());
+    if (td_trace_enabled()) {
+        log_line("TD_RECV %s", json.c_str());
+    }
 
     const std::string type = json_string_value(json, "@type");
     const std::string extra = json_string_value(json, "@extra");

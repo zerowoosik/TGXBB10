@@ -1252,6 +1252,10 @@ void prepareBackendDataDirs(QString *dbDir, QString *filesDir)
 
 void prepareCommonBackendEnvironment(QStringList *env, const QString &dbDir, const QString &filesDir)
 {
+    // touch /accounts/1000/shared/misc/TGXBB10/td_trace.on to re-enable full
+    // TDLib tracing (TD_RECV/TD_SEND lines + verbose internal log)
+    const bool traceEnabled = QFile::exists(QString::fromLatin1(kLogDir)
+            + QString::fromLatin1("/td_trace.on"));
     setEnvironmentValue(env, QString::fromLatin1("LD_LIBRARY_PATH"), backendLibraryPath());
     setEnvironmentValue(env, QString::fromLatin1("OPENSSL_armcap"), QString::fromLatin1("0"));
     setEnvironmentValue(env, QString::fromLatin1("TD_BACKEND_MODE"), QString::fromLatin1("direct"));
@@ -1267,7 +1271,10 @@ void prepareCommonBackendEnvironment(QStringList *env, const QString &dbDir, con
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_MIRROR_FILE"), QString::fromLatin1(kTdlibMirrorLogPath));
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_VERBOSITY"), QString::fromLatin1("2"));
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_INTERNAL_LOG_FILE"), QString::fromLatin1(kTdlibInternalLogPath));
-    setEnvironmentValue(env, QString::fromLatin1("TDLIB_INTERNAL_LOG_VERBOSITY"), QString::fromLatin1("4"));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_INTERNAL_LOG_VERBOSITY"),
+            QString::fromLatin1(traceEnabled ? "4" : "1"));
+    setEnvironmentValue(env, QString::fromLatin1("TDLIB_WRAPPER_TRACE"),
+            QString::fromLatin1(traceEnabled ? "1" : "0"));
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_PARAMS_STUCK_EVENT_AFTER"), QString::fromLatin1("40"));
     setEnvironmentValue(env, QString::fromLatin1("BACKEND_LOG_STDERR"), QString::fromLatin1("1"));
     setEnvironmentValue(env, QString::fromLatin1("BACKEND_EVENTS_FILE"), QString::fromLatin1(kBackendEventsPath));
@@ -6452,7 +6459,8 @@ QString ApplicationUI::runTdlibSmokeTest() const
         result = QString::fromLatin1("FAIL_MISSING_API_ENV");
     } else if (combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
             || combined.contains(QString::fromLatin1("DB_LOCK busy"))
-            || combined.contains(QString::fromLatin1("Can't lock file"))) {
+            || combined.contains(QString::fromLatin1("Can't lock file"))
+            || combined.contains(QString::fromLatin1("params_lock_retry"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (backend.exitStatus() == QProcess::CrashExit) {
         result = QString::fromLatin1("FAIL_BACKEND_CRASH");
@@ -6686,7 +6694,8 @@ QString ApplicationUI::submitAuthCode(const QString &code)
         result = QString::fromLatin1("FAIL_API_CONFIG_MISSING");
     } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
             || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
-            || combined.contains(QString::fromLatin1("Can't lock file"))) {
+            || combined.contains(QString::fromLatin1("Can't lock file"))
+            || combined.contains(QString::fromLatin1("params_lock_retry"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
             || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
@@ -6923,7 +6932,8 @@ QString ApplicationUI::resendAuthCode() const
         result = QString::fromLatin1("FAIL_RESEND_UNAVAILABLE");
     } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
             || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
-            || combined.contains(QString::fromLatin1("Can't lock file"))) {
+            || combined.contains(QString::fromLatin1("Can't lock file"))
+            || combined.contains(QString::fromLatin1("params_lock_retry"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
             || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
@@ -7265,7 +7275,8 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
         result = QString::fromLatin1("FAIL_API_CONFIG_MISSING");
     } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
             || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
-            || combined.contains(QString::fromLatin1("Can't lock file"))) {
+            || combined.contains(QString::fromLatin1("Can't lock file"))
+            || combined.contains(QString::fromLatin1("params_lock_retry"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (sawOkPhone) {
         result = QString::fromLatin1("FAIL_PHONE_NO_CODE_SIGNAL");
