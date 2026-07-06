@@ -1746,6 +1746,7 @@ void emit_file_event(const std::string &file)
 struct WrapperState {
     int pending_chats;
     int wait_tdlib_parameters_after_params;
+    int params_lock_retries;
     bool params_sent;
     bool params_requested;
     bool params_ok;
@@ -1762,6 +1763,7 @@ struct WrapperState {
     WrapperState()
         : pending_chats(0),
           wait_tdlib_parameters_after_params(0),
+          params_lock_retries(0),
           params_sent(false),
           params_requested(false),
           params_ok(false),
@@ -2010,9 +2012,29 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
     const std::string extra = json_string_value(json, "@extra");
 
     if (type == "error") {
-        write_stdout_line("TD_ERROR " + json);
         const long long code = json_integer_value(json, "code");
         const std::string message = json_string_value(json, "message");
+        if (extra == "params" && message.find("Can't lock file") != std::string::npos) {
+            const int max_retries = atoi(env_value("TDLIB_PARAMS_LOCK_RETRIES", "12").c_str());
+            const int attempt = state ? ++state->params_lock_retries : max_retries + 1;
+            if (attempt <= max_retries) {
+                log_line("TD_PARAMS_LOCK retry %d/%d", attempt, max_retries);
+                emit_event("{\"type\":\"td_diagnostic\",\"stage\":\"params_lock_retry\",\"attempt\":"
+                        + std::to_string(attempt) + ",\"max\":" + std::to_string(max_retries) + "}");
+                sleep(1);
+                if (state) {
+                    state->params_sent = false;
+                }
+                send_tdlib_parameters(api, client, state);
+                return;
+            }
+            log_line("TD_PARAMS_LOCK giving up after %d attempts", max_retries);
+            write_stdout_line("FATAL tdlib db locked");
+            emit_event("{\"type\":\"td_error\",\"extra\":\"params\",\"code\":" + std::to_string(code)
+                    + ",\"message\":\"" + json_escape(message) + "\"}");
+            return;
+        }
+        write_stdout_line("TD_ERROR " + json);
         if (extra.compare(0, 14, "historysearch:") == 0) {
             const long long chat_id = atoll(extra.c_str() + 14);
             emit_event("{\"type\":\"history_end\",\"chat_id\":" + std::to_string(chat_id)

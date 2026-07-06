@@ -6451,7 +6451,8 @@ QString ApplicationUI::runTdlibSmokeTest() const
     } else if (combined.contains(QString::fromLatin1("FATAL missing TG_API_ID/TG_API_HASH"))) {
         result = QString::fromLatin1("FAIL_MISSING_API_ENV");
     } else if (combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
-            || combined.contains(QString::fromLatin1("DB_LOCK busy"))) {
+            || combined.contains(QString::fromLatin1("DB_LOCK busy"))
+            || combined.contains(QString::fromLatin1("Can't lock file"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (backend.exitStatus() == QProcess::CrashExit) {
         result = QString::fromLatin1("FAIL_BACKEND_CRASH");
@@ -6684,7 +6685,8 @@ QString ApplicationUI::submitAuthCode(const QString &code)
     } else if (combined.contains(QString::fromLatin1("FATAL missing TG_API_ID/TG_API_HASH"))) {
         result = QString::fromLatin1("FAIL_API_CONFIG_MISSING");
     } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
-            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))) {
+            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
+            || combined.contains(QString::fromLatin1("Can't lock file"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
             || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
@@ -6920,7 +6922,8 @@ QString ApplicationUI::resendAuthCode() const
             || combined.contains(QString::fromLatin1("PHONE_CODE_EXPIRED"))) {
         result = QString::fromLatin1("FAIL_RESEND_UNAVAILABLE");
     } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
-            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))) {
+            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
+            || combined.contains(QString::fromLatin1("Can't lock file"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (combined.contains(QString::fromLatin1("TD_ERROR"))
             || combined.contains(QString::fromLatin1("\"type\":\"td_error\""))) {
@@ -7261,7 +7264,8 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
     } else if (combined.contains(QString::fromLatin1("FATAL missing TG_API_ID/TG_API_HASH"))) {
         result = QString::fromLatin1("FAIL_API_CONFIG_MISSING");
     } else if (combined.contains(QString::fromLatin1("DB_LOCK busy"))
-            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))) {
+            || combined.contains(QString::fromLatin1("FATAL tdlib db locked"))
+            || combined.contains(QString::fromLatin1("Can't lock file"))) {
         result = QString::fromLatin1("FAIL_TDLIB_DB_LOCKED");
     } else if (sawOkPhone) {
         result = QString::fromLatin1("FAIL_PHONE_NO_CODE_SIGNAL");
