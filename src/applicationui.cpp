@@ -8,7 +8,9 @@
 
 #include <bb/cascades/AbstractPane>
 #include <bb/cascades/Application>
+#include <bb/platform/Notification>
 #include <bb/system/Clipboard>
+#include <bb/system/InvokeRequest>
 #include <bb/cascades/ArrayDataModel>
 #include <bb/cascades/LocaleHandler>
 #include <bb/cascades/QmlDocument>
@@ -4515,30 +4517,21 @@ void ApplicationUI::setLastNotificationError(const QString &error) const
 
 QString ApplicationUI::sendTestLocalNotification() const
 {
-    const QString timestamp = QDateTime::currentDateTimeUtc()
-            .toString(QString::fromLatin1("yyyyMMddhhmmss"));
-    const QString itemId = QString::fromLatin1("tgxbb10:settings-test:%1").arg(timestamp);
-    const QString payload = localNotificationPayload();
-    QString error;
-    const bool ok = writePpsNotification(QString::fromLatin1(kPpsNotifyControlPath),
-            itemId,
-            QString::fromLatin1("TGXBB10"),
-            QString::fromLatin1("Local BB10 notification test"),
-            ppsNotifyTargetForBuild(),
-            QString::fromLatin1(kPpsNotifyTargetAction),
-            payload,
-            &error);
-    if (!ok) {
-        setLastNotificationError(error);
-        appendLog(QString::fromLatin1("push.pps local_test result=fail error=%1")
-                .arg(error));
-        return error;
-    }
+    // no parent because this method is const; the object must outlive the
+    // call anyway so the hub entry is delivered
+    bb::platform::Notification *notification = new bb::platform::Notification();
+    notification->setTitle(QString::fromLatin1("TGXBB10"));
+    notification->setBody(QString::fromLatin1("Local BB10 notification test"));
+    bb::system::InvokeRequest invokeRequest;
+    invokeRequest.setTarget(ppsNotifyTargetForBuild());
+    invokeRequest.setAction(QString::fromLatin1("bb.action.OPEN"));
+    invokeRequest.setMimeType(QString::fromLatin1("text/plain"));
+    notification->setInvokeRequest(invokeRequest);
+    notification->notify();
 
     setLastNotificationError(QString::fromLatin1("none"));
-    appendLog(QString::fromLatin1("push.pps local_test result=ok itemid=%1 target=%2 action=%3")
-            .arg(itemId, QString::fromLatin1(kPpsNotifyTarget),
-                    QString::fromLatin1(kPpsNotifyTargetAction)));
+    appendLog(QString::fromLatin1("push.notify local_test posted target=%1")
+            .arg(ppsNotifyTargetForBuild()));
     return QString::fromLatin1("Local BB10 notification sent");
 }
 
@@ -4876,21 +4869,18 @@ void ApplicationUI::maybeNotifyNewMessage(const QString &line, const QString &ch
             ? sender + QString::fromLatin1(": ") + preview
             : preview;
 
-    QString error;
-    const bool ok = writePpsNotification(QString::fromLatin1(kPpsNotifyControlPath),
-            QString::fromLatin1("tgxbb10:msg:") + dedupKey,
-            title,
-            subtitle,
-            ppsNotifyTargetForBuild(),
-            QString::fromLatin1(kPpsNotifyTargetAction),
-            localNotificationPayload(),
-            &error);
-    if (!ok) {
-        setLastNotificationError(error);
-        appendLog(QString::fromLatin1("push.pps message result=fail error=%1").arg(error));
-        return;
-    }
-    appendLog(QString::fromLatin1("push.pps message result=ok chat=%1 id=%2")
+    // the raw /pps/services/notify/control write is silently ignored by the
+    // notification service for third-party apps, so use the platform API
+    bb::platform::Notification *notification = new bb::platform::Notification(this);
+    notification->setTitle(title);
+    notification->setBody(subtitle);
+    bb::system::InvokeRequest invokeRequest;
+    invokeRequest.setTarget(ppsNotifyTargetForBuild());
+    invokeRequest.setAction(QString::fromLatin1("bb.action.OPEN"));
+    invokeRequest.setMimeType(QString::fromLatin1("text/plain"));
+    notification->setInvokeRequest(invokeRequest);
+    notification->notify();
+    appendLog(QString::fromLatin1("push.notify message posted chat=%1 id=%2")
             .arg(chatIdText)
             .arg(idOk ? QString::number(messageId) : QString::fromLatin1("?")));
 }
@@ -5042,6 +5032,32 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
 #endif
     requestHistoryFromBackend(m_currentChatId, true);
     markCurrentChatRead();
+}
+
+QString ApplicationUI::loadOlderMessages()
+{
+    if (m_currentChatId.isEmpty() || !m_backend || m_backend->state() == QProcess::NotRunning
+            || !m_authorized) {
+        return QString();
+    }
+    if (m_loadingHistory) {
+        return QString::fromLatin1("BUSY");
+    }
+    if (m_messageModel->size() <= 0) {
+        return QString();
+    }
+
+    const QVariantMap oldestRow = m_messageModel->value(0).toMap();
+    const QString oldestId = oldestRow.value(QString::fromLatin1("messageId")).toString().trimmed();
+    if (oldestId.isEmpty()) {
+        return QString();
+    }
+
+    m_loadingHistory = true;
+    const QString command = QString("history_more %1 %2 50\n").arg(m_currentChatId, oldestId);
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: history_more %1 from=%2").arg(m_currentChatId, oldestId));
+    return QString::fromLatin1("LOADING");
 }
 
 void ApplicationUI::closeCurrentChat()

@@ -76,6 +76,7 @@ public:
     Q_INVOKABLE void openPrivateChat(const QString &userId);
     Q_INVOKABLE void closeCurrentChat();
     Q_INVOKABLE void refreshCurrentChat();
+    Q_INVOKABLE QString loadOlderMessages();
     Q_INVOKABLE QString sendCurrentChatMessage(const QString &text);
     Q_INVOKABLE QString sendCurrentChatReply(const QString &replyToMessageId, const QString &text);
     Q_INVOKABLE QString editChatMessage(const QString &messageId, const QString &text);

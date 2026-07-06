@@ -77,6 +77,8 @@ Page {
     property string forwardFromChatId: ""
     property string forwardPreview: ""
     property string pendingDeleteMessageId: ""
+    property bool olderLoadPending: false
+    property int olderLoadAnchorCount: 0
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
@@ -143,6 +145,8 @@ Page {
             pendingMessageScrollAttempts = 0
             pendingOpenChatScrollPasses = 0
             scrollNextMessageModelChange = false
+            olderLoadPending = false
+            cancelComposerContext()
             clearPendingAttachment()
             messageField.text = ""
             updateMessageInputLines()
@@ -1380,6 +1384,7 @@ Page {
             currentChatGroup = currentChatType.indexOf("group") >= 0 || currentChatType.indexOf("channel") >= 0
             focusedMessageId = ""
             attachmentMenuOpen = false
+            olderLoadPending = false
             clearPendingAttachment()
             showMainMenu = false
             screen = "chat"
@@ -1521,7 +1526,16 @@ Page {
         }
     }
 
+    function cancelAutoScroll() {
+        pendingMessageScrollAttempts = 0
+        pendingOpenChatScrollPasses = 0
+        scrollNextMessageModelChange = false
+    }
+
     onMessageCountMirrorChanged: {
+        if (olderLoadPending) {
+            return
+        }
         if (focusNextOutgoingMessage) {
             focusLatestOutgoingMessage()
             focusNextOutgoingMessage = false
@@ -1531,6 +1545,14 @@ Page {
     }
 
     onMessageRevisionMirrorChanged: {
+        if (olderLoadPending) {
+            var inserted = messageCountMirror - olderLoadAnchorCount
+            olderLoadPending = false
+            if (inserted > 0) {
+                messageList.scrollToItem([ inserted ], ScrollAnimation.None)
+            }
+            return
+        }
         if (inChat && pendingOpenChatScrollPasses > 0) {
             pendingOpenChatScrollPasses = pendingOpenChatScrollPasses - 1
             requestMessageScrollToBottom("message_revision", 8)
@@ -3811,6 +3833,29 @@ Page {
                 verticalAlignment: VerticalAlignment.Fill
                 layoutProperties: StackLayoutProperties {
                     spaceQuota: 1
+                }
+
+                attachedObjects: [
+                    ListScrollStateHandler {
+                        id: messageScrollState
+
+                        onAtBeginningChanged: {
+                            if (atBeginning && inChat && messageCountMirror > 0 && !olderLoadPending) {
+                                page.cancelAutoScroll()
+                                var loadResult = app.loadOlderMessages()
+                                if (loadResult == "LOADING") {
+                                    olderLoadAnchorCount = messageCountMirror
+                                    olderLoadPending = true
+                                }
+                            }
+                        }
+                    }
+                ]
+
+                onTouch: {
+                    if (event.touchType == TouchType.Move) {
+                        page.cancelAutoScroll()
+                    }
                 }
 
                 onCreationCompleted: {
