@@ -7317,7 +7317,14 @@ QString ApplicationUI::logout()
     QDir().mkpath(dbDir);
     QDir().mkpath(filesDir);
 
+    removeFileIfPresent(QString::fromLatin1(kChatCachePath));
+    removeFilesMatching(QString::fromLatin1(kLogDir),
+            QStringList() << QString::fromLatin1("message_cache_*.jsonl"));
+    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars"));
+    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/media-thumbs"));
+
     m_currentChatId.clear();
+    m_chatCacheLines.clear();
     m_seenChatIds.clear();
     m_seenMessageIds.clear();
     m_requestedPhotoFileIds.clear();

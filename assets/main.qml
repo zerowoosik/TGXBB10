@@ -109,6 +109,8 @@ Page {
     }
 
     function showMain() {
+        phoneNumberField.text = ""
+        codeField.text = ""
         setScreen("main")
         app.startTelegram()
         app.refreshChats()
@@ -1177,6 +1179,8 @@ Page {
     function logoutSession() {
         var result = app.logout()
         authScreen = "welcome"
+        phoneNumberField.text = ""
+        codeField.text = ""
         showMainMenu = false
         currentChatId = ""
         currentChatTitle = ""
