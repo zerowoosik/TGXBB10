@@ -14,3 +14,6 @@ bar-descriptor-debug.xml
 tools/device-db.sqlite*
 *.tmp
 *.bak
+icon.png
+tdprobe
+assets/.assets.index
