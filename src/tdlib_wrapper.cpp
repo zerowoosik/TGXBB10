@@ -3173,14 +3173,21 @@ int run_backend_lite(int argc, char **argv)
     bool running = true;
     std::string stdin_buffer;
     WrapperState state;
+    time_t last_command_time = time(0);
     while (running) {
         std::vector<std::string> lines;
-        read_stdin_lines(&stdin_buffer, &lines, &running);
+        if (read_stdin_lines(&stdin_buffer, &lines, &running)) {
+            last_command_time = time(0);
+        }
         for (size_t i = 0; i < lines.size(); ++i) {
             handle_command(&api, client, &state, lines[i], &running);
         }
 
-        const char *received = api.receive(client, 0.05);
+        // receive() returns early when TDLib has an update; the timeout only
+        // bounds how long a newly written stdin command can wait, so back off
+        // when the UI has been quiet to cut idle wakeups (battery)
+        const bool recently_commanded = time(0) - last_command_time < 15;
+        const char *received = api.receive(client, recently_commanded ? 0.05 : 0.5);
         if (received && received[0]) {
             process_td_json(&api, client, &state, received);
         }
