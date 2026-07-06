@@ -5063,7 +5063,7 @@ Page {
         }
 
         Container {
-            visible: false
+            visible: page.localStatus.length > 0
             background: Color.create("#050505")
             leftPadding: 16
             rightPadding: 16
@@ -5074,7 +5074,7 @@ Page {
             Label {
                 id: statusLabel
                 multiline: true
-                text: page.localStatus.length > 0 ? page.localStatus : app.statusText
+                text: page.localStatus
                 textStyle.color: Color.create("#9a9a9a")
                 textStyle.base: pretendardTextStyle.style
                 textStyle.fontSize: FontSize.XXSmall
