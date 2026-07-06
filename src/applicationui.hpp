@@ -180,6 +180,7 @@ private:
     void setWakeLastError(const QString &error);
     void setAuthorized(bool authorized);
     void setAuthStateKnown(bool known);
+    void autoLogoutCachedUi();
     void setStatusText(const QString &statusText);
     void stopBackendForAuthAction(const QString &reason);
     void setBackendPollInterval(int intervalMs);

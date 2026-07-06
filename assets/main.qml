@@ -1374,6 +1374,22 @@ Page {
         }
     }
 
+    onMainAvailableChanged: {
+        if (!mainAvailable) {
+            currentChatId = ""
+            currentChatTitle = ""
+            currentChatType = ""
+            currentChatGroup = false
+            focusedMessageId = ""
+            attachmentMenuOpen = false
+            showMainMenu = false
+            screen = "main"
+            authScreen = "welcome"
+            phoneNumberField.text = ""
+            codeField.text = ""
+        }
+    }
+
     onActiveTabChanged: {
         if (activeTab == 1 || activeTab == 2) {
             focusedTopTab = activeTab

@@ -4717,6 +4717,40 @@ void ApplicationUI::setStatusText(const QString &statusText)
     emit statusTextChanged();
 }
 
+void ApplicationUI::autoLogoutCachedUi()
+{
+    if (m_authorized) {
+        return;
+    }
+    if (!hasCachedChats() && !QFile::exists(QString::fromLatin1(kChatCachePath))) {
+        return;
+    }
+
+    appendLog("auto logout: backend unauthorized while cached chats present, purging cached UI");
+    removeFileIfPresent(QString::fromLatin1(kChatCachePath));
+    removeFileIfPresent(QString::fromLatin1(kAvatarSourceCachePath));
+    removeFilesMatching(QString::fromLatin1(kLogDir),
+            QStringList() << QString::fromLatin1("message_cache_*.jsonl"));
+    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars"));
+    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/media-thumbs"));
+
+    m_currentChatId.clear();
+    m_chatCacheLines.clear();
+    m_seenChatIds.clear();
+    m_seenMessageIds.clear();
+    m_requestedPhotoFileIds.clear();
+    m_requestedMediaFileIds.clear();
+    m_photoFileSources.clear();
+    m_mediaFileSources.clear();
+    m_pendingMediaSavePaths.clear();
+    m_chatModel->clear();
+    m_messageModel->clear();
+    m_chatCount = 0;
+    m_messageCount = 0;
+    emit chatCacheReadyChanged();
+    emit messageCountChanged();
+}
+
 void ApplicationUI::stopBackendForAuthAction(const QString &reason)
 {
     if (m_backendPollTimer) {
@@ -5609,6 +5643,7 @@ void ApplicationUI::handleBackendText(const QString &text)
         setAuthStateKnown(true);
         setAuthorized(false);
         setStatusText(QString::fromLatin1("Login is required."));
+        autoLogoutCachedUi();
     }
 
     if (textHasBackendFailure(text)) {
@@ -5676,6 +5711,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 setAuthStateKnown(true);
                 setAuthorized(false);
                 setStatusText(QString::fromLatin1("Login is required."));
+                autoLogoutCachedUi();
             }
         }
 
@@ -5689,6 +5725,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 setAuthStateKnown(true);
                 setAuthorized(false);
                 setStatusText(QString::fromLatin1("Login is required."));
+                autoLogoutCachedUi();
             }
         }
 
