@@ -1374,6 +1374,12 @@ Page {
         }
     }
 
+    onLocalStatusChanged: {
+        if (localStatus.length > 0) {
+            app.logUiEvent("LOCAL_STATUS " + localStatus)
+        }
+    }
+
     onMainAvailableChanged: {
         if (!mainAvailable) {
             currentChatId = ""
@@ -5063,7 +5069,7 @@ Page {
         }
 
         Container {
-            visible: page.localStatus.length > 0
+            visible: false
             background: Color.create("#050505")
             leftPadding: 16
             rightPadding: 16

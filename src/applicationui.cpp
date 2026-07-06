@@ -867,6 +867,16 @@ QString localNotificationPayload()
     return QString::fromLatin1("{%1}").arg(pairs.join(QString::fromLatin1(",")));
 }
 
+QString ppsNotifyTargetForBuild()
+{
+    // the debug package registers com.tgxbb10.tdlibtest.debug as its invoke
+    // target (the debug descriptor rewrites every <id> element), so pick the
+    // target that matches the running package
+    return QDir::currentPath().contains(QString::fromLatin1(".tdlibtest.debug"))
+            ? QString::fromLatin1("com.tgxbb10.tdlibtest.debug")
+            : QString::fromLatin1("com.tgxbb10.tdlibtest");
+}
+
 QString ppsNotifyPayload(const QString &itemId,
         const QString &title,
         const QString &subtitle,
@@ -3869,6 +3879,7 @@ ApplicationUI::ApplicationUI() :
         m_wakePollReply(0),
         m_backendPollTimer(new QTimer(this)),
         m_autoRefreshTimer(new QTimer(this)),
+        m_messageCacheWriteTimer(new QTimer(this)),
         m_wakeHeartbeatTimer(new QTimer(this)),
         m_wakeReconnectTimer(new QTimer(this)),
         m_backendEventsOffset(0),
@@ -3918,6 +3929,10 @@ ApplicationUI::ApplicationUI() :
     m_autoRefreshTimer->setInterval(60000);
     connect(m_autoRefreshTimer, SIGNAL(timeout()), this, SLOT(onAutoRefresh()));
     m_autoRefreshTimer->start();
+
+    m_messageCacheWriteTimer->setSingleShot(true);
+    m_messageCacheWriteTimer->setInterval(1500);
+    connect(m_messageCacheWriteTimer, SIGNAL(timeout()), this, SLOT(onMessageCacheFlush()));
 
     m_wakeHeartbeatTimer->setSingleShot(true);
     connect(m_wakeHeartbeatTimer, SIGNAL(timeout()), this, SLOT(onWakeHeartbeat()));
@@ -4506,7 +4521,7 @@ QString ApplicationUI::sendTestLocalNotification() const
             itemId,
             QString::fromLatin1("TGXBB10"),
             QString::fromLatin1("Local BB10 notification test"),
-            QString::fromLatin1(kPpsNotifyTarget),
+            ppsNotifyTargetForBuild(),
             QString::fromLatin1(kPpsNotifyTargetAction),
             payload,
             &error);
@@ -4795,6 +4810,103 @@ void ApplicationUI::setStatusText(const QString &statusText)
     emit statusTextChanged();
 }
 
+void ApplicationUI::maybeNotifyNewMessage(const QString &line, const QString &chatIdText)
+{
+    if (chatIdText.isEmpty()) {
+        return;
+    }
+    if (jsonBoolValue(line, QString::fromLatin1("outgoing"), false)) {
+        return;
+    }
+    if (!m_appBackgrounded && chatIdText == m_currentChatId) {
+        return;
+    }
+
+    QString chatTitle;
+    bool muted = false;
+    for (int i = 0; i < m_chatModel->size(); ++i) {
+        const QVariantMap row = m_chatModel->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() == chatIdText) {
+            chatTitle = row.value(QString::fromLatin1("title")).toString();
+            muted = row.value(QString::fromLatin1("muted")).toBool();
+            break;
+        }
+    }
+    if (muted) {
+        return;
+    }
+
+    bool idOk = false;
+    const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+    const QString dedupKey = chatIdText + QString::fromLatin1(":")
+            + (idOk ? QString::number(messageId) : QString::fromLatin1("0"));
+    if (m_notifiedMessageKeys.contains(dedupKey)) {
+        return;
+    }
+    m_notifiedMessageKeys.append(dedupKey);
+    const int maxEntries = qMax(100, notificationDedupMaxEntries());
+    while (m_notifiedMessageKeys.size() > maxEntries) {
+        m_notifiedMessageKeys.removeFirst();
+    }
+
+    const QString sender = jsonStringValue(line, QString::fromLatin1("sender_name"));
+    QString preview = jsonStringValue(line, QString::fromLatin1("text")).simplified();
+    if (preview.isEmpty()) {
+        const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
+        if (mediaType == QString::fromLatin1("photo")) {
+            preview = QString::fromUtf8("사진");
+        } else if (mediaType == QString::fromLatin1("video")) {
+            preview = QString::fromUtf8("동영상");
+        } else if (mediaType == QString::fromLatin1("document")) {
+            preview = QString::fromUtf8("파일");
+        } else {
+            preview = QString::fromUtf8("새 메시지");
+        }
+    }
+    if (preview.length() > 120) {
+        preview = preview.left(120) + QString::fromLatin1("...");
+    }
+
+    const QString title = !chatTitle.isEmpty() ? chatTitle
+            : (!sender.isEmpty() ? sender : QString::fromLatin1("Telegram"));
+    const QString subtitle = (!sender.isEmpty() && sender != title)
+            ? sender + QString::fromLatin1(": ") + preview
+            : preview;
+
+    QString error;
+    const bool ok = writePpsNotification(QString::fromLatin1(kPpsNotifyControlPath),
+            QString::fromLatin1("tgxbb10:msg:") + dedupKey,
+            title,
+            subtitle,
+            ppsNotifyTargetForBuild(),
+            QString::fromLatin1(kPpsNotifyTargetAction),
+            localNotificationPayload(),
+            &error);
+    if (!ok) {
+        setLastNotificationError(error);
+        appendLog(QString::fromLatin1("push.pps message result=fail error=%1").arg(error));
+        return;
+    }
+    appendLog(QString::fromLatin1("push.pps message result=ok chat=%1 id=%2")
+            .arg(chatIdText)
+            .arg(idOk ? QString::number(messageId) : QString::fromLatin1("?")));
+}
+
+void ApplicationUI::scheduleMessageCacheWrite()
+{
+    if (m_currentChatId.isEmpty() || !m_messageCacheWriteTimer) {
+        return;
+    }
+    m_messageCacheWriteTimer->start();
+}
+
+void ApplicationUI::onMessageCacheFlush()
+{
+    if (!m_currentChatId.isEmpty()) {
+        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+    }
+}
+
 void ApplicationUI::autoLogoutCachedUi()
 {
     if (m_authorized) {
@@ -4875,6 +4987,11 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
         return;
     }
 
+    if (m_messageCacheWriteTimer && m_messageCacheWriteTimer->isActive()) {
+        m_messageCacheWriteTimer->stop();
+        onMessageCacheFlush();
+    }
+
     m_currentChatId = trimmedChatId;
     m_messageModel->clear();
     m_seenMessageIds.clear();
@@ -4901,6 +5018,9 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
 
 void ApplicationUI::closeCurrentChat()
 {
+    if (m_messageCacheWriteTimer) {
+        m_messageCacheWriteTimer->stop();
+    }
     if (!m_currentChatId.isEmpty() && m_backend && m_backend->state() != QProcess::NotRunning) {
         writeMessageCacheFromModel(m_messageModel, m_currentChatId);
         const QString command = QString("close %1\n").arg(m_currentChatId);
@@ -5233,7 +5353,11 @@ QString ApplicationUI::clearCachedData()
 
 void ApplicationUI::logUiEvent(const QString &message)
 {
+#ifdef QT_NO_DEBUG
+    Q_UNUSED(message);
+#else
     appendLog(QString::fromLatin1("UI_EVENT %1").arg(message.left(512)));
+#endif
 }
 
 void ApplicationUI::requestUiTick(int delayMs)
@@ -5738,6 +5862,7 @@ void ApplicationUI::handleBackendText(const QString &text)
 
 void ApplicationUI::handleBackendEvents(const QString &text)
 {
+    bool sawMessageAppend = false;
     const QStringList lines = text.split(QLatin1Char('\n'));
     for (int i = 0; i < lines.count(); ++i) {
         const QString line = lines.at(i).trimmed();
@@ -5851,7 +5976,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                                 .arg(fileIdText)
                                 .arg(mediaUpdated)
                                 .arg(mediaSource));
-                        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+                        scheduleMessageCacheWrite();
 #ifdef TGXBB10_DEBUG_LAYOUT
                         appendMessageLayoutLog(QString::fromLatin1("media_ready"), m_currentChatId, m_messageModel);
 #endif
@@ -5906,7 +6031,6 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("downloadp %1\n").arg(photoIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_backend->waitForBytesWritten(50);
                 m_requestedPhotoFileIds.append(photoIdText);
                 appendLog(QString("async send command: downloadp %1 (sender profile)").arg(photoIdText));
             }
@@ -5935,7 +6059,6 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("downloadp %1\n").arg(photoIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_backend->waitForBytesWritten(50);
                 m_requestedPhotoFileIds.append(photoIdText);
                 appendLog(QString("async send command: downloadp %1 (chat photo)").arg(photoIdText));
             }
@@ -6049,6 +6172,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 || line.contains(QString::fromLatin1("\"type\": \"message_new\""));
         bool messageLineChatOk = false;
         const qint64 messageLineChatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &messageLineChatOk);
+        if (liveNewMessage && messageLineChatOk) {
+            maybeNotifyNewMessage(line, QString::number(messageLineChatId));
+        }
         const bool currentMessageLine = isMessageEventLine(line)
                 && messageLineChatOk
                 && QString::number(messageLineChatId) == m_currentChatId;
@@ -6057,7 +6183,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     !liveNewMessage, &m_photoFileSources, &m_mediaFileSources);
             if (appended) {
                 ++m_messageCount;
-                emit messageCountChanged();
+                sawMessageAppend = true;
             }
             bool readMessageOk = false;
             const qint64 readMessageId = jsonIntegerValue(line, QString::fromLatin1("id"), &readMessageOk);
@@ -6073,7 +6199,6 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("download %1\n").arg(mediaFileIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_backend->waitForBytesWritten(50);
                 m_requestedMediaFileIds.append(mediaFileIdText);
                 appendLog(QString("async send command: download %1 (message photo)").arg(mediaFileIdText));
             }
@@ -6084,7 +6209,6 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("downloadp %1\n").arg(senderPhotoIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_backend->waitForBytesWritten(50);
                 m_requestedPhotoFileIds.append(senderPhotoIdText);
                 appendLog(QString("async send command: downloadp %1 (sender photo)").arg(senderPhotoIdText));
             }
@@ -6102,6 +6226,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                         QString::fromLatin1("history_end chat=%1").arg(m_currentChatId));
 #endif
                 if (m_messageCount > 0) {
+                    if (m_messageCacheWriteTimer) {
+                        m_messageCacheWriteTimer->stop();
+                    }
                     writeMessageCacheFromModel(m_messageModel, m_currentChatId);
                     setStatusText(QString("Loaded %1 messages.").arg(m_messageCount));
                     markCurrentChatRead();
@@ -6128,6 +6255,10 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             }
             m_silentChatRefresh = false;
         }
+    }
+
+    if (sawMessageAppend) {
+        emit messageCountChanged();
     }
 }
 

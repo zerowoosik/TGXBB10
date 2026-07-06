@@ -39,7 +39,7 @@ icon-release:
 	@if exist icon-release.png (copy /Y icon-release.png icon.png >NUL && echo using icon-release.png for release package) else (echo WARNING: icon-release.png missing; using existing icon.png for release package)
 
 debug-descriptor:
-	powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = Get-Content -Raw bar-descriptor.xml; $$d = $$d -replace '<id>com\.tgxbb10\.tdlibtest</id>', '<id>com.tgxbb10.tdlibtest.debug</id>'; $$d = $$d -replace '<name>Telegram X BB10</name>', '<name>Telegram X BB10 D</name>'; Set-Content -Encoding UTF8 $(BAR_DEBUG_DESCRIPTOR) $$d"
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = Get-Content -Raw bar-descriptor.xml; $$d = $$d -replace '<id>com\.tgxbb10\.tdlibtest</id>', '<id>com.tgxbb10.tdlibtest.debug</id>'; $$d = $$d -replace '(?<=invoke-target id=\x22)com\.tgxbb10\.tdlibtest(?=\x22)', 'com.tgxbb10.tdlibtest.debug'; $$d = $$d -replace '<name>Telegram X BB10</name>', '<name>Telegram X BB10 D</name>'; Set-Content -Encoding UTF8 $(BAR_DEBUG_DESCRIPTOR) $$d"
 
 debug: qmake
 	$(MAKE) -C arm debug

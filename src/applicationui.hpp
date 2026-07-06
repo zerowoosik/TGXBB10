@@ -161,6 +161,7 @@ private slots:
     void onWakeHeartbeat();
     void onWakeReconnect();
     void onDeferredUiTick();
+    void onMessageCacheFlush();
     void onSmsCodeRequestThreadFinished();
     void onResendAuthCodeThreadFinished();
 private:
@@ -181,6 +182,8 @@ private:
     void setAuthorized(bool authorized);
     void setAuthStateKnown(bool known);
     void autoLogoutCachedUi();
+    void maybeNotifyNewMessage(const QString &line, const QString &chatIdText);
+    void scheduleMessageCacheWrite();
     void setStatusText(const QString &statusText);
     void stopBackendForAuthAction(const QString &reason);
     void setBackendPollInterval(int intervalMs);
@@ -200,6 +203,7 @@ private:
     QNetworkReply* m_wakePollReply;
     QTimer* m_backendPollTimer;
     QTimer* m_autoRefreshTimer;
+    QTimer* m_messageCacheWriteTimer;
     QTimer* m_wakeHeartbeatTimer;
     QTimer* m_wakeReconnectTimer;
     qint64 m_backendEventsOffset;
@@ -207,6 +211,7 @@ private:
     QStringList m_seenMessageIds;
     QStringList m_requestedPhotoFileIds;
     QStringList m_requestedMediaFileIds;
+    QStringList m_notifiedMessageKeys;
     QMap<QString, QString> m_photoFileSources;
     QMap<QString, QString> m_mediaFileSources;
     QMap<QString, QString> m_pendingMediaSavePaths;

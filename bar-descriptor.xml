@@ -56,7 +56,7 @@
 
     <!-- Fourth digit segment of the package version. First three segments are taken from the
          <versionNumber> element.  Must be an integer from 0 to 2^16-1 -->
-    <buildId>9</buildId>
+    <buildId>10</buildId>
 
     <!-- A string value (such as "v1", "2.5", or "Alpha 1") that represents the version of the application, as it should be shown to users. Optional. -->
     <!-- <versionLabel></versionLabel> -->
@@ -105,6 +105,20 @@
     <permission>access_internet</permission>
     <permission>access_shared</permission>
     <permission>access_pimdomain_contacts</permission>
+    <permission>run_when_backgrounded</permission>
+
+    <invoke-target id="com.tgxbb10.tdlibtest">
+        <invoke-target-type>application</invoke-target-type>
+        <invoke-target-name>Telegram X BB10</invoke-target-name>
+        <icon>
+            <image>icon.png</image>
+        </icon>
+        <filter>
+            <action>bb.action.OPEN</action>
+            <mime-type>text/plain</mime-type>
+            <mime-type>application/json</mime-type>
+        </filter>
+    </invoke-target>
     <env var="CASCADES_THEME" value="dark"/>
     <env var="LD_LIBRARY_PATH" value="app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:app/native/gcc9-runtime:app/native/lib:/usr/lib/qt4/lib"/>
 
