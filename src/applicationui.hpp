@@ -72,9 +72,16 @@ public:
     Q_INVOKABLE void startTelegram();
     Q_INVOKABLE void refreshChats();
     Q_INVOKABLE void openChat(const QString &chatId, const QString &title);
+    Q_INVOKABLE void requestContacts();
+    Q_INVOKABLE void openPrivateChat(const QString &userId);
     Q_INVOKABLE void closeCurrentChat();
     Q_INVOKABLE void refreshCurrentChat();
     Q_INVOKABLE QString sendCurrentChatMessage(const QString &text);
+    Q_INVOKABLE QString sendCurrentChatReply(const QString &replyToMessageId, const QString &text);
+    Q_INVOKABLE QString editChatMessage(const QString &messageId, const QString &text);
+    Q_INVOKABLE QString deleteChatMessage(const QString &messageId, bool forAll);
+    Q_INVOKABLE QString forwardChatMessage(const QString &toChatId, const QString &fromChatId, const QString &messageId);
+    Q_INVOKABLE QString copyToClipboard(const QString &text);
     Q_INVOKABLE QString sendCurrentChatPhoto(const QString &pathOrSource, const QString &caption);
     Q_INVOKABLE QString sendCurrentChatPhotoAlbum(const QStringList &pathOrSources, const QString &caption);
     Q_INVOKABLE QString sendCurrentChatFile(const QString &pathOrSource, const QString &caption);
@@ -145,6 +152,7 @@ signals:
     void messageRevisionChanged();
     void uiTickChanged();
     void smsCodeRequestResultChanged();
+    void privateChatReady(const QString &chatId, const QString &title);
 private slots:
     void onSystemLanguageChanged();
     void onBackendStarted();
@@ -198,6 +206,7 @@ private:
     bb::cascades::ArrayDataModel* m_chatModel;
     bb::cascades::ArrayDataModel* m_messageModel;
     bb::cascades::ArrayDataModel* m_mainMenuModel;
+    bb::cascades::ArrayDataModel* m_contactModel;
     QProcess* m_backend;
     QNetworkAccessManager* m_wakeNetwork;
     QNetworkReply* m_wakePollReply;

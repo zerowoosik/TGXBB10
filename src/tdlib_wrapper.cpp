@@ -2248,6 +2248,39 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (extra == "contacts_list" && type == "users") {
+        std::vector<long long> ids = json_ints_from_array(json_array_value(json, "user_ids"));
+        std::string id_list = "[";
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (i > 0) {
+                id_list += ",";
+            }
+            id_list += std::to_string(ids[i]);
+        }
+        id_list += "]";
+        emit_event("{\"type\":\"contacts\",\"user_ids\":" + id_list + "}");
+        for (size_t i = 0; i < ids.size(); ++i) {
+            td_send_json(api, client, "{\"@type\":\"getUser\",\"user_id\":" + std::to_string(ids[i])
+                    + ",\"@extra\":\"contact_user:" + std::to_string(ids[i]) + "\"}");
+        }
+        return;
+    }
+
+    if (extra.compare(0, 13, "contact_user:") == 0 && type == "user") {
+        emit_user_object_event(json);
+        return;
+    }
+
+    if (extra.compare(0, 10, "open_user:") == 0 && type == "chat") {
+        bool ok = false;
+        const long long chat_id = json_integer_value(json, "id", &ok);
+        const std::string title = json_string_value(json, "title");
+        emit_event("{\"type\":\"private_chat\",\"user_id\":" + extra.substr(10)
+                + ",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"title\":\"" + json_escape(title) + "\"}");
+        return;
+    }
+
     if (extra == "chats") {
         std::vector<long long> ids = json_ints_from_array(json_array_value(json, "chat_ids"));
         state->pending_chats = static_cast<int>(ids.size());
@@ -2631,6 +2664,13 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         emit_event("{\"type\":\"chats_begin\"}");
         td_send_json(api, client, "{\"@type\":\"getChats\",\"chat_list\":{\"@type\":\"chatListMain\"},\"limit\":50,\"@extra\":\"chats\"}");
         write_stdout_line("OK chats");
+    } else if (cmd == "contacts") {
+        td_send_json(api, client, "{\"@type\":\"getContacts\",\"@extra\":\"contacts_list\"}");
+        write_stdout_line("OK contacts");
+    } else if (cmd == "open_user" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"createPrivateChat\",\"user_id\":" + parts[1]
+                + ",\"force\":false,\"@extra\":\"open_user:" + parts[1] + "\"}");
+        write_stdout_line("OK open_user");
     } else if (cmd == "resolve" && parts.size() >= 2) {
         td_send_json(api, client, "{\"@type\":\"searchPublicChat\",\"username\":\""
                 + json_escape(parts[1]) + "\",\"@extra\":\"resolve:" + json_escape(parts[1]) + "\"}");

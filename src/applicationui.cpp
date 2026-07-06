@@ -8,6 +8,7 @@
 
 #include <bb/cascades/AbstractPane>
 #include <bb/cascades/Application>
+#include <bb/system/Clipboard>
 #include <bb/cascades/ArrayDataModel>
 #include <bb/cascades/LocaleHandler>
 #include <bb/cascades/QmlDocument>
@@ -3874,6 +3875,7 @@ ApplicationUI::ApplicationUI() :
         m_chatModel(new ArrayDataModel(this)),
         m_messageModel(new ArrayDataModel(this)),
         m_mainMenuModel(new ArrayDataModel(this)),
+        m_contactModel(new ArrayDataModel(this)),
         m_backend(0),
         m_wakeNetwork(new QNetworkAccessManager(this)),
         m_wakePollReply(0),
@@ -3967,6 +3969,7 @@ ApplicationUI::ApplicationUI() :
     qml->setContextProperty("chatModel", m_chatModel);
     qml->setContextProperty("messageModel", m_messageModel);
     qml->setContextProperty("mainMenuModel", m_mainMenuModel);
+    qml->setContextProperty("contactModel", m_contactModel);
 
     if (qml->hasErrors()) {
         const QList<QDeclarativeError> errors = qml->errors();
@@ -4969,6 +4972,31 @@ void ApplicationUI::startTelegram()
     startBackend();
 }
 
+void ApplicationUI::requestContacts()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return;
+    }
+    if (!m_authorized) {
+        return;
+    }
+    m_backend->write("contacts\n");
+    appendLog("async send command: contacts");
+}
+
+void ApplicationUI::openPrivateChat(const QString &userId)
+{
+    const QString trimmed = userId.trimmed();
+    if (trimmed.isEmpty() || !m_backend || m_backend->state() == QProcess::NotRunning
+            || !m_authorized) {
+        return;
+    }
+    const QString command = QString("open_user %1\n").arg(trimmed);
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: open_user %1").arg(trimmed));
+}
+
 void ApplicationUI::refreshChats()
 {
     if (!m_backend || m_backend->state() == QProcess::NotRunning) {
@@ -5085,6 +5113,94 @@ QString ApplicationUI::sendCurrentChatMessage(const QString &text)
 
     appendLog(QString("async send command: send64 %1 <text>").arg(m_currentChatId));
     return QString::fromLatin1("SEND_QUEUED");
+}
+
+QString ApplicationUI::sendCurrentChatReply(const QString &replyToMessageId, const QString &text)
+{
+    const QString replyId = replyToMessageId.trimmed();
+    if (replyId.isEmpty()) {
+        return sendCurrentChatMessage(text);
+    }
+    const QString body = text.trimmed();
+    if (body.isEmpty()) {
+        return QString::fromUtf8("메시지를 먼저 입력해 주세요.");
+    }
+    if (m_currentChatId.isEmpty()) {
+        return QString::fromUtf8("열린 대화방이 없습니다.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+
+    const QByteArray encoded = body.toUtf8().toBase64();
+    const QString command = QString("send64 %1 %2 %3\n")
+            .arg(m_currentChatId, replyId, QString::fromLatin1(encoded.constData()));
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: send64 %1 reply=%2 <text>").arg(m_currentChatId, replyId));
+    return QString::fromLatin1("SEND_QUEUED");
+}
+
+QString ApplicationUI::editChatMessage(const QString &messageId, const QString &text)
+{
+    const QString body = text.trimmed();
+    const QString trimmedId = messageId.trimmed();
+    if (body.isEmpty() || trimmedId.isEmpty()) {
+        return QString::fromUtf8("수정할 내용을 입력해 주세요.");
+    }
+    if (m_currentChatId.isEmpty() || !m_backend || m_backend->state() == QProcess::NotRunning
+            || !m_authorized) {
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+
+    const QByteArray encoded = body.toUtf8().toBase64();
+    const QString command = QString("edit64 %1 %2 %3\n")
+            .arg(m_currentChatId, trimmedId, QString::fromLatin1(encoded.constData()));
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: edit64 %1 %2 <text>").arg(m_currentChatId, trimmedId));
+    return QString::fromLatin1("EDIT_QUEUED");
+}
+
+QString ApplicationUI::deleteChatMessage(const QString &messageId, bool forAll)
+{
+    const QString trimmedId = messageId.trimmed();
+    if (trimmedId.isEmpty() || m_currentChatId.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("삭제할 수 없습니다.");
+    }
+
+    const QString command = QString("delete %1 %2 %3\n")
+            .arg(m_currentChatId, forAll ? QString::fromLatin1("all") : QString::fromLatin1("me"), trimmedId);
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: delete %1 %2").arg(m_currentChatId, trimmedId));
+    return QString::fromLatin1("DELETE_QUEUED");
+}
+
+QString ApplicationUI::forwardChatMessage(const QString &toChatId, const QString &fromChatId,
+        const QString &messageId)
+{
+    const QString to = toChatId.trimmed();
+    const QString from = fromChatId.trimmed();
+    const QString trimmedId = messageId.trimmed();
+    if (to.isEmpty() || from.isEmpty() || trimmedId.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("전달할 수 없습니다.");
+    }
+
+    const QString command = QString("forward %1 %2 %3\n").arg(to, from, trimmedId);
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: forward %1 %2 %3").arg(to, from, trimmedId));
+    return QString::fromLatin1("FORWARD_QUEUED");
+}
+
+QString ApplicationUI::copyToClipboard(const QString &text)
+{
+    if (text.isEmpty()) {
+        return QString::fromUtf8("복사할 내용이 없습니다.");
+    }
+    bb::system::Clipboard clipboard;
+    clipboard.clear();
+    clipboard.insert(QString::fromLatin1("text/plain"), text.toUtf8());
+    return QString::fromUtf8("메시지를 복사했습니다.");
 }
 
 QString ApplicationUI::sendCurrentChatPhoto(const QString &pathOrSource, const QString &caption)
@@ -6014,11 +6130,55 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"contacts\""))) {
+            const int arrayPos = line.indexOf(QString::fromLatin1("\"user_ids\":["));
+            const int arrayEnd = arrayPos >= 0 ? line.indexOf(QLatin1Char(']'), arrayPos) : -1;
+            m_contactModel->clear();
+            if (arrayPos >= 0 && arrayEnd > arrayPos) {
+                const QString idsText = line.mid(arrayPos + 12, arrayEnd - arrayPos - 12);
+                const QStringList ids = idsText.split(QLatin1Char(','), QString::SkipEmptyParts);
+                for (int idIndex = 0; idIndex < ids.count(); ++idIndex) {
+                    const QString userId = ids.at(idIndex).trimmed();
+                    if (userId.isEmpty()) {
+                        continue;
+                    }
+                    QVariantMap row;
+                    row.insert(QString::fromLatin1("userId"), userId);
+                    row.insert(QString::fromLatin1("name"), QString());
+                    m_contactModel->append(QVariant(row));
+                }
+            }
+            appendLog(QString::fromLatin1("contacts received count=%1").arg(m_contactModel->size()));
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"private_chat\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            const QString title = jsonStringValue(line, QString::fromLatin1("title"));
+            if (chatOk && chatId != 0) {
+                emit privateChatReady(QString::number(chatId), title);
+            }
+            continue;
+        }
+
         if (isUserEventLine(line) || isSenderChatEventLine(line)) {
             bool idOk = false;
             const qint64 id = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
             const QString idText = idOk && id != 0 ? QString::number(id) : QString();
             const QString name = jsonStringValue(line, QString::fromLatin1("name"));
+            if (isUserEventLine(line) && !idText.isEmpty() && !name.isEmpty()) {
+                for (int contactIndex = 0; contactIndex < m_contactModel->size(); ++contactIndex) {
+                    QVariantMap contactRow = m_contactModel->value(contactIndex).toMap();
+                    if (contactRow.value(QString::fromLatin1("userId")).toString() == idText) {
+                        if (contactRow.value(QString::fromLatin1("name")).toString() != name) {
+                            contactRow.insert(QString::fromLatin1("name"), name);
+                            m_contactModel->replace(contactIndex, QVariant(contactRow));
+                        }
+                        break;
+                    }
+                }
+            }
             bool photoOk = false;
             const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
             const QString photoIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
@@ -6163,6 +6323,68 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     }
                     appendLog(QString::fromLatin1("message send id reconciled chat=%1 old=%2 new=%3 result=%4")
                             .arg(chatIdText, oldIdText, newIdText).arg(reconciled));
+                }
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"messages_deleted\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            if (chatOk && QString::number(chatId) == m_currentChatId) {
+                const int arrayPos = line.indexOf(QString::fromLatin1("\"message_ids\":["));
+                const int arrayEnd = arrayPos >= 0 ? line.indexOf(QLatin1Char(']'), arrayPos) : -1;
+                if (arrayPos >= 0 && arrayEnd > arrayPos) {
+                    const QString idsText = line.mid(arrayPos + 15, arrayEnd - arrayPos - 15);
+                    const QStringList ids = idsText.split(QLatin1Char(','), QString::SkipEmptyParts);
+                    int removed = 0;
+                    for (int idIndex = 0; idIndex < ids.count(); ++idIndex) {
+                        const QString messageId = ids.at(idIndex).trimmed();
+                        for (int rowIndex = m_messageModel->size() - 1; rowIndex >= 0; --rowIndex) {
+                            const QVariantMap row = m_messageModel->value(rowIndex).toMap();
+                            if (row.value(QString::fromLatin1("messageId")).toString() == messageId) {
+                                m_messageModel->removeAt(rowIndex);
+                                m_seenMessageIds.removeAll(messageId);
+                                ++removed;
+                            }
+                        }
+                    }
+                    if (removed > 0) {
+                        m_messageCount = qMax(0, m_messageCount - removed);
+                        sawMessageAppend = true;
+                        ++m_messageRevision;
+                        emit messageRevisionChanged();
+                        updateMessageGroupMarkers(m_messageModel);
+                        scheduleMessageCacheWrite();
+                        appendLog(QString::fromLatin1("messages deleted from ui chat=%1 count=%2")
+                                .arg(m_currentChatId)
+                                .arg(removed));
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"message_update\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            bool idOk = false;
+            const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+            if (chatOk && idOk && QString::number(chatId) == m_currentChatId) {
+                const QString newText = jsonStringValue(line, QString::fromLatin1("text"));
+                const QString idText = QString::number(messageId);
+                for (int rowIndex = 0; rowIndex < m_messageModel->size(); ++rowIndex) {
+                    QVariantMap row = m_messageModel->value(rowIndex).toMap();
+                    if (row.value(QString::fromLatin1("messageId")).toString() == idText) {
+                        if (row.value(QString::fromLatin1("text")).toString() != newText) {
+                            row.insert(QString::fromLatin1("text"), newText);
+                            m_messageModel->replace(rowIndex, QVariant(row));
+                            ++m_messageRevision;
+                            emit messageRevisionChanged();
+                            scheduleMessageCacheWrite();
+                        }
+                        break;
+                    }
                 }
             }
             continue;

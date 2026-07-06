@@ -70,6 +70,13 @@ Page {
     property string pendingMessageScrollReason: ""
     property int pendingOpenChatScrollPasses: 0
     property string focusedAttachmentMenuAction: "photo"
+    property string replyTargetId: ""
+    property string replyPreview: ""
+    property string editTargetId: ""
+    property string forwardMessageId: ""
+    property string forwardFromChatId: ""
+    property string forwardPreview: ""
+    property string pendingDeleteMessageId: ""
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
@@ -294,6 +301,19 @@ Page {
     function sendCurrentMessage() {
         var text = messageField.text
         var hasText = text.replace(/^\s+|\s+$/g, "").length > 0
+        if (editTargetId.length > 0) {
+            if (!hasText) {
+                return
+            }
+            var editResult = app.editChatMessage(editTargetId, text)
+            if (editResult.indexOf("EDIT_QUEUED") >= 0) {
+                localStatus = ""
+                cancelComposerContext()
+            } else {
+                localStatus = editResult
+            }
+            return
+        }
         var photoCount = pendingPhotoCount()
         var hasAttachment = photoCount > 0 || (pendingAttachmentPath.length > 0 && pendingAttachmentKind.length > 0)
         if (!hasText && !hasAttachment) {
@@ -308,6 +328,8 @@ Page {
                     : (pendingAttachmentKind == "video"
                             ? app.sendCurrentChatVideo(pendingAttachmentPath, text)
                             : app.sendCurrentChatFile(pendingAttachmentPath, text))
+        } else if (replyTargetId.length > 0) {
+            result = app.sendCurrentChatReply(replyTargetId, text)
         } else {
             result = app.sendCurrentChatMessage(text)
         }
@@ -315,6 +337,7 @@ Page {
             localStatus = ""
             focusNextOutgoingMessage = true
             clearPendingAttachment()
+            cancelComposerContext()
             messageField.text = ""
             updateMessageInputLines()
             requestMessageScrollToBottom("send_current_message", 5)
@@ -1156,7 +1179,11 @@ Page {
         if (isPhotoRow(row)) {
             if (row.albumCount && row.albumCount > 1) {
                 if (albumLoadedCount(row) > 0) {
-                    openPhotoThumb(row, 0)
+                    // per-image tap handlers open the touched slot; only fall
+                    // back to the first image when nothing is open yet
+                    if (imageViewerSource.length == 0) {
+                        openPhotoThumb(row, 0)
+                    }
                 } else {
                     downloadAlbumMedia(row)
                     localStatus = ""
@@ -1261,8 +1288,91 @@ Page {
         }
     }
 
+    function messagePreviewText(row) {
+        var t = row && row.text ? ("" + row.text) : ""
+        if (t.length == 0) {
+            if (row && row.mediaType == "photo") {
+                t = "사진"
+            } else if (row && row.mediaType == "video") {
+                t = "동영상"
+            } else if (row && row.mediaType == "document") {
+                t = "파일"
+            } else {
+                t = "메시지"
+            }
+        }
+        return t.length > 60 ? t.substring(0, 60) + "..." : t
+    }
+
+    function beginReplyToMessage(row) {
+        if (!row || !row.messageId) {
+            return
+        }
+        editTargetId = ""
+        replyTargetId = "" + row.messageId
+        replyPreview = messagePreviewText(row)
+        messageField.requestFocus()
+    }
+
+    function beginEditMessage(row) {
+        if (!row || !row.messageId || row.outgoing !== true) {
+            return
+        }
+        replyTargetId = ""
+        replyPreview = ""
+        editTargetId = "" + row.messageId
+        messageField.text = row.text ? row.text : ""
+        updateMessageInputLines()
+        messageField.requestFocus()
+    }
+
+    function cancelComposerContext() {
+        if (editTargetId.length > 0) {
+            messageField.text = ""
+            updateMessageInputLines()
+        }
+        replyTargetId = ""
+        replyPreview = ""
+        editTargetId = ""
+    }
+
+    function copyMessageText(row) {
+        if (!row) {
+            return
+        }
+        localStatus = app.copyToClipboard(row.text ? row.text : "")
+    }
+
+    function beginForwardMessage(row) {
+        if (!row || !row.messageId) {
+            return
+        }
+        forwardMessageId = "" + row.messageId
+        forwardFromChatId = currentChatId
+        forwardPreview = messagePreviewText(row)
+        closeChat()
+    }
+
+    function cancelForward() {
+        forwardMessageId = ""
+        forwardFromChatId = ""
+        forwardPreview = ""
+    }
+
+    function requestDeleteMessage(row) {
+        if (!row || !row.messageId) {
+            return
+        }
+        pendingDeleteMessageId = "" + row.messageId
+        deleteMessageDialog.show()
+    }
+
     function openChatRow(row) {
         if (row && row.chatId && row.chatId.length > 0) {
+            if (forwardMessageId.length > 0 && forwardFromChatId.length > 0) {
+                app.forwardChatMessage(row.chatId, forwardFromChatId, forwardMessageId)
+                cancelForward()
+            }
             focusedChatId = row.chatId
             currentChatId = row.chatId
             currentChatTitle = row.title
@@ -1357,6 +1467,9 @@ Page {
 
     onCreationCompleted: {
         localStatus = ""
+        app.privateChatReady.connect(function(chatId, title) {
+            openChatRow({ chatId: "" + chatId, title: title ? title : "", chatType: "private" })
+        })
     }
 
     onAuthorizedChanged: {
@@ -1399,6 +1512,9 @@ Page {
     onActiveTabChanged: {
         if (activeTab == 1 || activeTab == 2) {
             focusedTopTab = activeTab
+        }
+        if (authorized && activeTab == 0) {
+            app.requestContacts()
         }
         if (authorized && activeTab == 2 && !inChat) {
             app.refreshChats()
@@ -1479,6 +1595,20 @@ Page {
                     app.setContactSyncPreference("deny")
                 }
                 localStatus = ""
+            }
+        },
+        SystemDialog {
+            id: deleteMessageDialog
+            title: "메시지 삭제"
+            body: "이 메시지를 모두에게서 삭제할까요?"
+            confirmButton.label: "삭제"
+            cancelButton.label: "취소"
+
+            onFinished: {
+                if (result == SystemUiResult.ConfirmButtonSelection && pendingDeleteMessageId.length > 0) {
+                    localStatus = app.deleteChatMessage(pendingDeleteMessageId, true)
+                }
+                pendingDeleteMessageId = ""
             }
         },
         SystemDialog {
@@ -1780,7 +1910,9 @@ Page {
                 pressedImageSource: "asset:///icons/more.png"
                 verticalAlignment: VerticalAlignment.Center
                 onClicked: {
-                    if (!inChat) {
+                    if (inChat) {
+                        setScreen("profile")
+                    } else {
                         setScreen("settings")
                     }
                 }
@@ -2629,6 +2761,42 @@ Page {
                 }
 
             Container {
+                visible: forwardMessageId.length > 0
+                background: Color.create("#1b2f55")
+                leftPadding: 14
+                rightPadding: 8
+                topPadding: 7
+                bottomPadding: 7
+                horizontalAlignment: HorizontalAlignment.Fill
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+
+                Label {
+                    verticalAlignment: VerticalAlignment.Center
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    text: "전달할 대화를 선택하세요: " + forwardPreview
+                    multiline: false
+                    textStyle.color: Color.create("#c9d6ef")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+
+                ImageButton {
+                    preferredWidth: 44
+                    preferredHeight: 44
+                    defaultImageSource: "asset:///icons/close.png"
+                    pressedImageSource: "asset:///icons/close.png"
+                    verticalAlignment: VerticalAlignment.Center
+                    onClicked: {
+                        cancelForward()
+                    }
+                }
+            }
+
+            Container {
                 id: mainTopBar
                 background: Color.create("#101010")
                 leftPadding: 18
@@ -3154,22 +3322,81 @@ Page {
                     textStyle.base: pretendardTextStyle.style
                 }
 
-                Button {
-                    text: "주변 사람 찾기"
+                ListView {
+                    topMargin: 14
+                    dataModel: contactModel
                     horizontalAlignment: HorizontalAlignment.Fill
-                }
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
 
-                Button {
-                    text: "친구 초대"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                }
+                    onTriggered: {
+                        var row = dataModel.data(indexPath)
+                        if (row && row.userId) {
+                            app.openPrivateChat(row.userId)
+                        }
+                    }
 
-                Label {
-                    text: "연락처가 없습니다."
-                    multiline: true
-                    textStyle.fontSize: FontSize.XSmall
-                    textStyle.color: Color.create("#898989")
-                    textStyle.base: pretendardTextStyle.style
+                    listItemComponents: [
+                        ListItemComponent {
+                            type: ""
+
+                            CustomListItem {
+                                dividerVisible: true
+                                highlightAppearance: HighlightAppearance.Default
+                                focusPolicy: FocusPolicy.KeyAndTouch
+                                navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                                Container {
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    topPadding: 10
+                                    bottomPadding: 10
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    Container {
+                                        preferredWidth: 46
+                                        minWidth: 46
+                                        maxWidth: 46
+                                        preferredHeight: 46
+                                        minHeight: 46
+                                        maxHeight: 46
+                                        background: Color.create("#3e8bff")
+                                        verticalAlignment: VerticalAlignment.Center
+                                        layout: DockLayout {
+                                        }
+
+                                        Label {
+                                            text: ListItemData.name && ListItemData.name.length > 0
+                                                    ? ListItemData.name.substring(0, 1) : "?"
+                                            horizontalAlignment: HorizontalAlignment.Center
+                                            verticalAlignment: VerticalAlignment.Center
+                                            textStyle.color: Color.White
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontSize: FontSize.Small
+                                        }
+                                    }
+
+                                    Label {
+                                        leftMargin: 14
+                                        verticalAlignment: VerticalAlignment.Center
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+                                        text: ListItemData.name && ListItemData.name.length > 0
+                                                ? ListItemData.name : ("사용자 " + ListItemData.userId)
+                                        multiline: false
+                                        textStyle.color: Color.White
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.Small
+                                    }
+                                }
+                            }
+                        }
+                    ]
                 }
             }
 
@@ -3618,6 +3845,55 @@ Page {
                             focusPolicy: FocusPolicy.KeyAndTouch
                             navigation.focusPolicy: NavigationFocusPolicy.Focusable
 
+                            contextActions: [
+                                ActionSet {
+                                    title: ListItemData.sender ? ListItemData.sender : "메시지"
+                                    subtitle: ListItemData.text ? ListItemData.text : ""
+
+                                    ActionItem {
+                                        title: "답장"
+                                        imageSource: "asset:///icons/compose.png"
+                                        onTriggered: {
+                                            page.beginReplyToMessage(ListItemData)
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: "복사"
+                                        imageSource: "asset:///icons/bookmark.png"
+                                        enabled: ListItemData.text && ListItemData.text.length > 0
+                                        onTriggered: {
+                                            page.copyMessageText(ListItemData)
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: "전달"
+                                        imageSource: "asset:///icons/send.png"
+                                        onTriggered: {
+                                            page.beginForwardMessage(ListItemData)
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: "편집"
+                                        imageSource: "asset:///icons/edit.png"
+                                        enabled: ListItemData.outgoing === true
+                                                && ListItemData.text && ListItemData.text.length > 0
+                                        onTriggered: {
+                                            page.beginEditMessage(ListItemData)
+                                        }
+                                    }
+
+                                    DeleteActionItem {
+                                        title: "삭제"
+                                        onTriggered: {
+                                            page.requestDeleteMessage(ListItemData)
+                                        }
+                                    }
+                                }
+                            ]
+
                             property bool rowFocused: messageRoot.focused
                                     || messageRoot.ListItem.active
                                     || messageRoot.ListItem.selected
@@ -3801,6 +4077,14 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 0)
+                                                            }
+                                                        }
+                                                    ]
+
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -3830,6 +4114,14 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
+
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 1)
+                                                            }
+                                                        }
+                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -3861,6 +4153,14 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 2)
+                                                            }
+                                                        }
+                                                    ]
+
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -3890,6 +4190,14 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
+
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 3)
+                                                            }
+                                                        }
+                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -3921,6 +4229,14 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 4)
+                                                            }
+                                                        }
+                                                    ]
+
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -3950,6 +4266,14 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
+
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 5)
+                                                            }
+                                                        }
+                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -3981,6 +4305,14 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 6)
+                                                            }
+                                                        }
+                                                    ]
+
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4010,6 +4342,14 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
+
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 7)
+                                                            }
+                                                        }
+                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -4041,6 +4381,14 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 8)
+                                                            }
+                                                        }
+                                                    ]
+
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4070,6 +4418,14 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
+
+                                                    gestureHandlers: [
+                                                        TapHandler {
+                                                            onTapped: {
+                                                                page.openPhotoThumb(ListItemData, 9)
+                                                            }
+                                                        }
+                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -4249,6 +4605,50 @@ Page {
                 bottomPadding: 8
                 horizontalAlignment: HorizontalAlignment.Fill
                 layout: StackLayout {
+                }
+
+                Container {
+                    visible: replyTargetId.length > 0 || editTargetId.length > 0
+                    background: Color.create("#151515")
+                    leftPadding: 10
+                    rightPadding: 8
+                    topPadding: 7
+                    bottomPadding: 7
+                    bottomMargin: 6
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+
+                    Container {
+                        preferredWidth: 4
+                        background: Color.create("#3e8bff")
+                        verticalAlignment: VerticalAlignment.Fill
+                    }
+
+                    Label {
+                        leftMargin: 10
+                        verticalAlignment: VerticalAlignment.Center
+                        layoutProperties: StackLayoutProperties {
+                            spaceQuota: 1
+                        }
+                        text: editTargetId.length > 0 ? "메시지 편집 중" : ("답장: " + replyPreview)
+                        multiline: false
+                        textStyle.color: Color.create("#c9d6ef")
+                        textStyle.base: pretendardTextStyle.style
+                        textStyle.fontSize: FontSize.XSmall
+                    }
+
+                    ImageButton {
+                        preferredWidth: 44
+                        preferredHeight: 44
+                        defaultImageSource: "asset:///icons/close.png"
+                        pressedImageSource: "asset:///icons/close.png"
+                        verticalAlignment: VerticalAlignment.Center
+                        onClicked: {
+                            cancelComposerContext()
+                        }
+                    }
                 }
 
                 Container {
