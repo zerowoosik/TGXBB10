@@ -45,7 +45,6 @@ Page {
     property string wakeConnectionStateMirror: app.wakeConnectionState()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
     property int messageInputLines: 1
-    property int groupIncomingBubbleInset: 64
     property int groupIncomingBubbleMaxWidth: 544
     property int directIncomingBubbleMaxWidth: 608
     property int outgoingBubbleMaxWidth: 560
@@ -233,7 +232,12 @@ Page {
             } else if (result.indexOf("_CALL") >= 0) {
                 codeDeliveryText = "전화 통화로 인증 코드를 안내합니다."
             } else if (result.indexOf("_TELEGRAM_MESSAGE") >= 0) {
-                codeDeliveryText = "다른 기기의 텔레그램 앱으로 코드를 보냈습니다."
+                codeDeliveryText = "이 번호는 이미 텔레그램에 가입되어 있어, 로그인된 다른 기기의 텔레그램 앱으로 코드를 보냈습니다."
+                if (result.indexOf("_NO_FALLBACK") >= 0) {
+                    codeDeliveryText += " SMS로는 발송되지 않습니다."
+                }
+            } else if (result.indexOf("_FRAGMENT") >= 0) {
+                codeDeliveryText = "코드가 Fragment(fragment.com)로 발송되었습니다."
             } else {
                 codeDeliveryText = "인증 코드를 요청했습니다."
             }
@@ -347,9 +351,6 @@ Page {
 
     function scrollMessagesToBottom(reason) {
         if (inChat) {
-            app.logUiEvent("MESSAGE_SCROLL_TO_BOTTOM reason=" + (reason ? reason : "direct")
-                    + " count=" + messageCountMirror
-                    + " pending=" + pendingMessageScrollAttempts)
             messageList.scrollToPosition(ScrollPosition.End, ScrollAnimation.None)
         }
     }
@@ -761,10 +762,6 @@ Page {
                 || hasSourceValue(row.albumMediaSource0)
     }
 
-    function albumSlotVisible(row, index) {
-        return albumReadyCount(row) > index
-    }
-
     function albumSource(row, index) {
         if (!row) {
             return ""
@@ -881,13 +878,6 @@ Page {
         return ""
     }
 
-    function photoTotalCount(row) {
-        if (!isPhotoRow(row)) {
-            return 0
-        }
-        return albumCount(row) > 1 ? albumCount(row) : 1
-    }
-
     function photoThumbCount(row) {
         if (!isPhotoRow(row)) {
             return 0
@@ -903,18 +893,6 @@ Page {
 
     function photoThumbVisible(row, index) {
         return photoThumbSource(row, index).length > 0
-    }
-
-    function photoThumbSize(row, index) {
-        return photoThumbVisible(row, index) ? photoThumbPixelSize() : 0
-    }
-
-    function photoThumbImageSize(row, index) {
-        return photoThumbVisible(row, index) ? photoThumbPixelSize() : 0
-    }
-
-    function photoThumbMargin(row, index) {
-        return index > 0 && (index % 4) != 0 && photoThumbVisible(row, index) ? photoThumbGapPixelSize() : 0
     }
 
     function photoThumbPixelSize() {
@@ -977,10 +955,6 @@ Page {
 
     function photoThumbRowHeight(row, firstIndex) {
         return photoThumbRowVisible(row, firstIndex) ? photoThumbPixelSize() : 0
-    }
-
-    function photoThumbRowTopMargin(row, firstIndex) {
-        return photoThumbRowVisible(row, firstIndex) ? photoThumbGapPixelSize() : 0
     }
 
     function photoThumbSource(row, index) {
@@ -1147,32 +1121,6 @@ Page {
             return value
         }
         return value.substring(0, 44) + "..." + value.substring(value.length - 72)
-    }
-
-    function logPhotoThumbBinding(row, index, phase, boundSource) {
-        if (!isPhotoRow(row)) {
-            return
-        }
-        var actual = boundSource ? ("" + boundSource) : ""
-        var expected = photoThumbSource(row, index)
-        var full = photoFullSource(row, index)
-        if (actual.length <= 0 && expected.length <= 0 && index > 0) {
-            return
-        }
-        app.logUiEvent("PHOTO_THUMB_BIND phase=" + phase
-                + " id=" + (row.messageId ? row.messageId : "")
-                + " index=" + index
-                + " visible=" + (photoThumbVisible(row, index) ? "yes" : "no")
-                + " actual=" + (actual.length > 0 ? "yes" : "no")
-                + " expected=" + (expected.length > 0 ? "yes" : "no")
-                + " match=" + (actual == expected ? "yes" : "no")
-                + " full=" + (full.length > 0 ? "yes" : "no")
-                + " album=" + albumCount(row)
-                + " ready=" + albumReadyCount(row)
-                + " thumbs=" + photoThumbCount(row)
-                + " size=" + photoThumbImageSize(row, index)
-                + " gapAfter=" + photoThumbGapSize(row, index)
-                + " src=" + shortLogSource(actual.length > 0 ? actual : expected))
     }
 
     function downloadAlbumMedia(row) {
@@ -3794,12 +3742,6 @@ Page {
 
                                             onCreationCompleted: {
                                                 page.logPhotoLayoutState(ListItemData, "created")
-                                            }
-
-                                            onVisibleChanged: {
-                                                if (visible) {
-                                                    page.logPhotoLayoutState(ListItemData, "visible")
-                                                }
                                             }
 
                                             Container {

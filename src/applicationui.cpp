@@ -1369,15 +1369,26 @@ QString codeDeliverySuffix(const QString &text)
             || text.contains(QString::fromLatin1("authenticationCodeTypeMissedCall"))) {
         return QString::fromLatin1("MISSED_CALL");
     }
+    if (text.contains(QString::fromLatin1("\"delivery\":\"fragment\""))
+            || text.contains(QString::fromLatin1("CODE_INFO type=fragment"))
+            || text.contains(QString::fromLatin1("authenticationCodeTypeFragment"))) {
+        return QString::fromLatin1("FRAGMENT");
+    }
     return QString();
 }
 
 QString codeRequestResult(const QString &base, const QString &text)
 {
     const QString suffix = codeDeliverySuffix(text);
-    return suffix.isEmpty()
+    QString result = suffix.isEmpty()
             ? base
             : base + QString::fromLatin1("_") + suffix;
+    if (!suffix.isEmpty()
+            && (text.contains(QString::fromLatin1("next=none"))
+                    || text.contains(QString::fromLatin1("\"next_delivery\":\"none\"")))) {
+        result += QString::fromLatin1("_NO_FALLBACK");
+    }
+    return result;
 }
 
 int jsonValueOffset(const QString &line, const QString &key)
@@ -4864,7 +4875,7 @@ QString ApplicationUI::sendCurrentChatPhotoAlbum(const QStringList &pathOrSource
     }
 
     QStringList encodedPaths;
-    const int maxAlbumPhotos = qMin(pathOrSources.size(), 10);
+    const int maxAlbumPhotos = qMin(pathOrSources.size(), kMaxAlbumItems);
     for (int i = 0; i < maxAlbumPhotos; ++i) {
         const QString path = localPathFromPathOrSource(pathOrSources.at(i));
         const QFileInfo fileInfo(path);

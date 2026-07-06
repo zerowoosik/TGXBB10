@@ -1661,7 +1661,34 @@ std::string make_tdlib_parameters()
     return json;
 }
 
-void emit_auth_state(const std::string &state_type)
+std::string code_delivery_name(const std::string &code_type_json)
+{
+    const std::string t = json_string_value(code_type_json, "@type");
+    if (t == "authenticationCodeTypeTelegramMessage") {
+        return "telegram_message";
+    }
+    if (t == "authenticationCodeTypeSms") {
+        return "sms";
+    }
+    if (t == "authenticationCodeTypeCall") {
+        return "call";
+    }
+    if (t == "authenticationCodeTypeFlashCall") {
+        return "flash_call";
+    }
+    if (t == "authenticationCodeTypeMissedCall") {
+        return "missed_call";
+    }
+    if (t == "authenticationCodeTypeFragment") {
+        return "fragment";
+    }
+    if (t.empty()) {
+        return "";
+    }
+    return "other";
+}
+
+void emit_auth_state(const std::string &state_type, const std::string &state_json)
 {
     const std::string state = type_suffix(state_type);
     emit_event("{\"type\":\"auth_state\",\"state\":\"" + json_escape(state) + "\",\"raw_state\":\"" + json_escape(state_type) + "\"}");
@@ -1669,10 +1696,27 @@ void emit_auth_state(const std::string &state_type)
 
     if (state == "WaitTdlibParameters") {
         emit_event("{\"type\":\"need\",\"what\":\"tdlib_parameters\"}");
+    } else if (state == "WaitCode") {
+        const std::string code_info = json_object_value(state_json, "code_info");
+        std::string delivery = code_delivery_name(json_object_value(code_info, "type"));
+        std::string next_delivery = code_delivery_name(json_object_value(code_info, "next_type"));
+        long long timeout = json_integer_value(code_info, "timeout");
+        if (delivery.empty()) {
+            delivery = "unknown";
+        }
+        if (next_delivery.empty()) {
+            next_delivery = "none";
+        }
+        if (timeout < 0) {
+            timeout = 0;
+        }
+        emit_event("{\"type\":\"need\",\"what\":\"code\",\"delivery\":\"" + delivery
+                + "\",\"next_delivery\":\"" + next_delivery
+                + "\",\"timeout\":" + std::to_string(timeout) + "}");
+        write_stdout_line("CODE_INFO type=" + delivery + " next=" + next_delivery
+                + " timeout=" + std::to_string(timeout));
     } else if (state == "WaitPhoneNumber") {
         emit_event("{\"type\":\"need\",\"what\":\"phone\"}");
-    } else if (state == "WaitCode") {
-        emit_event("{\"type\":\"need\",\"what\":\"code\"}");
     } else if (state == "WaitPassword") {
         emit_event("{\"type\":\"need\",\"what\":\"password\"}");
     }
@@ -1830,9 +1874,10 @@ bool send_tdlib_parameters(TdApi *api, void *client, WrapperState *state)
     return true;
 }
 
-void handle_auth_state(TdApi *api, void *client, WrapperState *state, const std::string &state_type)
+void handle_auth_state(TdApi *api, void *client, WrapperState *state, const std::string &state_type,
+        const std::string &state_json)
 {
-    emit_auth_state(state_type);
+    emit_auth_state(state_type, state_json);
     const std::string state_name = type_suffix(state_type);
     if (state) {
         state->auth_state_name = state_name;
@@ -2036,12 +2081,12 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
 
     if (type == "updateAuthorizationState") {
         std::string auth = json_object_value(json, "authorization_state");
-        handle_auth_state(api, client, state, json_string_value(auth, "@type"));
+        handle_auth_state(api, client, state, json_string_value(auth, "@type"), auth);
         return;
     }
 
     if (type == "authorizationStateReady" || type.compare(0, 18, "authorizationState") == 0) {
-        handle_auth_state(api, client, state, type);
+        handle_auth_state(api, client, state, type, json);
         return;
     }
 
@@ -2163,7 +2208,7 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
     }
 
     if (extra == "state") {
-        handle_auth_state(api, client, state, type);
+        handle_auth_state(api, client, state, type, json);
         return;
     }
 
