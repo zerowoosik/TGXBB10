@@ -43,10 +43,15 @@
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 
+#include <signal.h>
+#include <unistd.h>
+
 using namespace bb::cascades;
 
 namespace {
 const char *kLogDir = "/accounts/1000/shared/misc/TGXBB10";
+const char *kAppPidFilePath = "/accounts/1000/shared/misc/TGXBB10/tgxbb10_app.pid";
+const char *kWrapperPidFilePath = "/accounts/1000/shared/misc/TGXBB10/tdlib_wrapper.pid";
 const char *kLogPath = "/accounts/1000/shared/misc/TGXBB10/tdlib_smoke.log";
 const char *kExportLogDir = "/accounts/1000/shared/documents";
 const char *kExportLogPath = "/accounts/1000/shared/documents/tdlib_smoke.log";
@@ -1302,6 +1307,68 @@ bool packageFilesReady(QStringList *report)
 
     return QFile::exists(wrapperPath) && QFile::exists(backendPath) && QFile::exists(tdlibPath) && QFile::exists(zlibPath)
             && QFile::exists(gcc9TdlibPath) && QFile::exists(gcc9StdlibPath);
+}
+
+qint64 readPidFromFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return 0;
+    }
+    bool ok = false;
+    const qint64 pid = QString::fromLatin1(file.readAll()).trimmed().toLongLong(&ok);
+    return ok && pid > 1 ? pid : 0;
+}
+
+void writePidToFile(const QString &path, qint64 pid)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        return;
+    }
+    QTextStream stream(&file);
+    stream << pid << "\n";
+    stream.flush();
+}
+
+QString processExecutablePath(qint64 pid)
+{
+    QFile file(QString::fromLatin1("/proc/%1/exefile").arg(pid));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    return QString::fromLatin1(file.readAll()).trimmed();
+}
+
+void reapStaleProcessFromPidFile(const QString &pidFilePath, const QStringList &exeTokens)
+{
+    const qint64 pid = readPidFromFile(pidFilePath);
+    if (pid <= 1 || pid == static_cast<qint64>(getpid())) {
+        return;
+    }
+    if (::kill(static_cast<pid_t>(pid), 0) != 0) {
+        QFile::remove(pidFilePath);
+        return;
+    }
+
+    const QString exePath = processExecutablePath(pid);
+    bool matched = false;
+    for (int i = 0; i < exeTokens.count(); ++i) {
+        if (exePath.contains(exeTokens.at(i))) {
+            matched = true;
+            break;
+        }
+    }
+    if (!matched) {
+        appendLog(QString::fromLatin1("stale pid %1 not reaped, exe mismatch: %2")
+                .arg(pid)
+                .arg(exePath.isEmpty() ? QString::fromLatin1("(unreadable)") : exePath));
+        return;
+    }
+
+    appendLog(QString::fromLatin1("reaping stale process pid=%1 exe=%2").arg(pid).arg(exePath));
+    ::kill(static_cast<pid_t>(pid), SIGKILL);
+    QFile::remove(pidFilePath);
 }
 
 void stopBackend(QProcess *backend)
@@ -3828,6 +3895,14 @@ ApplicationUI::ApplicationUI() :
         m_messageRevision(0),
         m_uiTick(0)
 {
+    // a previous app instance (or its backend) still running would hold the
+    // TDLib database lock and break every auth request in this instance
+    reapStaleProcessFromPidFile(QString::fromLatin1(kAppPidFilePath),
+            QStringList() << QString::fromLatin1("TGXBB10"));
+    reapStaleProcessFromPidFile(QString::fromLatin1(kWrapperPidFilePath),
+            QStringList() << QString::fromLatin1("tdlib_wrapper") << QString::fromLatin1("td_backend"));
+    writePidToFile(QString::fromLatin1(kAppPidFilePath), static_cast<qint64>(getpid()));
+
     m_pTranslator = new QTranslator(this);
     m_pLocaleHandler = new LocaleHandler(this);
 
@@ -3933,6 +4008,9 @@ ApplicationUI::~ApplicationUI()
             }
         }
     }
+
+    QFile::remove(QString::fromLatin1(kWrapperPidFilePath));
+    QFile::remove(QString::fromLatin1(kAppPidFilePath));
 }
 
 void ApplicationUI::onSystemLanguageChanged()
@@ -5429,6 +5507,9 @@ void ApplicationUI::onBackendStarted()
     if (!m_backend) {
         return;
     }
+
+    writePidToFile(QString::fromLatin1(kWrapperPidFilePath),
+            static_cast<qint64>(m_backend->pid()));
 
     m_backend->write("state\n");
     m_backend->write("params\n");

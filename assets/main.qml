@@ -234,9 +234,9 @@ Page {
             } else if (result.indexOf("_CALL") >= 0) {
                 codeDeliveryText = "전화 통화로 인증 코드를 안내합니다."
             } else if (result.indexOf("_TELEGRAM_MESSAGE") >= 0) {
-                codeDeliveryText = "이 번호는 이미 텔레그램에 가입되어 있어, 로그인된 다른 기기의 텔레그램 앱으로 코드를 보냈습니다."
+                codeDeliveryText = "텔레그램이 인증 코드를 SMS 대신 텔레그램 앱 메시지로 보냈습니다. 이 번호로 로그인된 기기가 있다면 그 기기의 텔레그램 앱에서 확인해 주세요."
                 if (result.indexOf("_NO_FALLBACK") >= 0) {
-                    codeDeliveryText += " SMS로는 발송되지 않습니다."
+                    codeDeliveryText += " 로그인된 기기가 없다면 이 방법으로는 코드를 받을 수 없으니, 공식 텔레그램 앱에서 먼저 가입 또는 로그인해 주세요."
                 }
             } else if (result.indexOf("_FRAGMENT") >= 0) {
                 codeDeliveryText = "코드가 Fragment(fragment.com)로 발송되었습니다."
