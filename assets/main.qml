@@ -12,18 +12,21 @@ Page {
     id: page
 
     property bool authorized: app.authorized
+    property bool canShowCachedMain: app.hasCachedChats && !authorized
+    property bool mainAvailable: authorized || canShowCachedMain
     property string screen: "main"
     property bool inChat: screen == "chat"
     property string previousScreen: "main"
     property int activeTab: 2
     property int chatFolder: 0
     property bool showMainMenu: false
-    property string nativeActionMode: ""
     property string currentChatId: ""
     property string currentChatTitle: ""
     property string currentChatType: ""
     property bool currentChatGroup: false
     property string focusedChatId: ""
+    property string focusedMessageId: ""
+    property bool attachmentMenuOpen: false
     property string localStatus: ""
     property string searchQuery: ""
     property string authScreen: "welcome"
@@ -36,6 +39,8 @@ Page {
     property string codeDeliveryText: "다른 기기의 텔레그램 앱으로 코드를 보냈습니다."
     property string smsCodeRequestResultMirror: app.smsCodeRequestResult
     property int messageCountMirror: app.messageCount
+    property int messageRevisionMirror: app.messageRevision
+    property int uiTickMirror: app.uiTick
     property string notificationModeMirror: app.notificationMode()
     property string wakeConnectionStateMirror: app.wakeConnectionState()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
@@ -47,67 +52,35 @@ Page {
     property string imageViewerSource: ""
     property real imageViewerZoom: 1.0
     property real imageViewerPinchBaseZoom: 1.0
+    property real imageViewerPivotX: 360
+    property real imageViewerPivotY: 360
+    property real imageViewerLastLoggedZoom: 1.0
+    property int imageViewerPinchLogTick: 0
+    property string pendingMediaSaveFileId: ""
     property string pendingMediaSaveSource: ""
     property string pendingMediaSaveLocalPath: ""
     property string pendingMediaSaveName: "telegram-file"
+    property string pendingAttachmentCaption: ""
+    property string pendingAttachmentPath: ""
+    property string pendingAttachmentKind: ""
+    property string pendingAttachmentName: ""
+    property variant pendingPhotoPaths: []
+    property bool focusNextOutgoingMessage: false
+    property bool scrollNextMessageModelChange: false
+    property int pendingMessageScrollAttempts: 0
+    property string pendingMessageScrollReason: ""
+    property int pendingOpenChatScrollPasses: 0
+    property string focusedAttachmentMenuAction: "photo"
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
-
-    actions: [
-        ActionItem {
-            title: page.nativeActionTitle(0)
-            imageSource: page.nativeActionIcon(0)
-            enabled: page.hasNativeActionSlot(0)
-            ActionBar.placement: ActionBarPlacement.Signature
-            onTriggered: {
-                page.activateNativeAction(0)
-            }
-        },
-        ActionItem {
-            title: page.nativeActionTitle(1)
-            imageSource: page.nativeActionIcon(1)
-            enabled: page.hasNativeActionSlot(1)
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: {
-                page.activateNativeAction(1)
-            }
-        },
-        ActionItem {
-            title: page.nativeActionTitle(2)
-            imageSource: page.nativeActionIcon(2)
-            enabled: page.hasNativeActionSlot(2)
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: {
-                page.activateNativeAction(2)
-            }
-        },
-        ActionItem {
-            title: page.nativeActionTitle(3)
-            imageSource: page.nativeActionIcon(3)
-            enabled: page.hasNativeActionSlot(3)
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: {
-                page.activateNativeAction(3)
-            }
-        },
-        ActionItem {
-            title: page.nativeActionTitle(4)
-            imageSource: page.nativeActionIcon(4)
-            enabled: page.hasNativeActionSlot(4)
-            ActionBar.placement: ActionBarPlacement.InOverflow
-            onTriggered: {
-                page.activateNativeAction(4)
-            }
-        }
-    ]
 
     function setScreen(nextScreen) {
         if (screen != nextScreen) {
             previousScreen = screen
         }
-        nativeActionMode = ""
         showMainMenu = false
+        attachmentMenuOpen = false
         screen = nextScreen
         if (screen == "main") {
             activeTab = 2
@@ -157,6 +130,12 @@ Page {
             currentChatTitle = ""
             currentChatType = ""
             currentChatGroup = false
+            focusedMessageId = ""
+            attachmentMenuOpen = false
+            pendingMessageScrollAttempts = 0
+            pendingOpenChatScrollPasses = 0
+            scrollNextMessageModelChange = false
+            clearPendingAttachment()
             messageField.text = ""
             updateMessageInputLines()
             setScreen("main")
@@ -165,7 +144,19 @@ Page {
     }
 
     function navigateBack() {
-        if (!authorized) {
+        if (imageViewerSource && imageViewerSource.length > 0) {
+            closeImageViewer()
+            return
+        }
+        if (attachmentMenuOpen) {
+            closeAttachmentMenu()
+            return
+        }
+        if (showMainMenu) {
+            closeMainMenu(true)
+        } else if (inChat) {
+            closeChat()
+        } else if (!authorized) {
             if (authScreen == "country") {
                 authScreen = "phone"
             } else if (authScreen == "code") {
@@ -174,12 +165,7 @@ Page {
                 authScreen = "welcome"
             }
             localStatus = ""
-        } else if (showMainMenu) {
-            closeMainMenu(true)
-        } else if (inChat) {
-            closeChat()
         } else if (screen != "main") {
-            nativeActionMode = ""
             showMainMenu = false
             if (previousScreen == "chat" && currentChatId.length > 0) {
                 screen = "chat"
@@ -301,14 +287,34 @@ Page {
 
     function sendCurrentMessage() {
         var text = messageField.text
-        if (text.replace(/^\s+|\s+$/g, "").length == 0) {
+        var hasText = text.replace(/^\s+|\s+$/g, "").length > 0
+        var photoCount = pendingPhotoCount()
+        var hasAttachment = photoCount > 0 || (pendingAttachmentPath.length > 0 && pendingAttachmentKind.length > 0)
+        if (!hasText && !hasAttachment) {
             return
         }
-        localStatus = app.sendCurrentChatMessage(text)
-        if (localStatus.indexOf("Sending") >= 0 || localStatus.indexOf("전송") >= 0) {
+        var result = ""
+        if (photoCount > 0) {
+            result = sendQueuedPhotos(text)
+        } else if (hasAttachment) {
+            result = pendingAttachmentKind == "photo"
+                    ? app.sendCurrentChatPhoto(pendingAttachmentPath, text)
+                    : (pendingAttachmentKind == "video"
+                            ? app.sendCurrentChatVideo(pendingAttachmentPath, text)
+                            : app.sendCurrentChatFile(pendingAttachmentPath, text))
+        } else {
+            result = app.sendCurrentChatMessage(text)
+        }
+        if (result.indexOf("Sending") >= 0 || result.indexOf("전송") >= 0 || result.indexOf("SEND_QUEUED") >= 0) {
+            localStatus = ""
+            focusNextOutgoingMessage = true
+            clearPendingAttachment()
             messageField.text = ""
             updateMessageInputLines()
-            scrollMessagesToBottom()
+            requestMessageScrollToBottom("send_current_message", 5)
+        } else {
+            localStatus = result
+            app.logUiEvent("send_current_message_failed result=" + result)
         }
     }
 
@@ -339,10 +345,62 @@ Page {
         return currentChatGroup ? groupIncomingBubbleMaxWidth : directIncomingBubbleMaxWidth
     }
 
-    function scrollMessagesToBottom() {
+    function scrollMessagesToBottom(reason) {
         if (inChat) {
+            app.logUiEvent("MESSAGE_SCROLL_TO_BOTTOM reason=" + (reason ? reason : "direct")
+                    + " count=" + messageCountMirror
+                    + " pending=" + pendingMessageScrollAttempts)
             messageList.scrollToPosition(ScrollPosition.End, ScrollAnimation.None)
         }
+    }
+
+    function requestMessageScrollToBottom(reason, attempts) {
+        if (!inChat) {
+            return
+        }
+        var count = attempts && attempts > 0 ? attempts : 4
+        if (count > pendingMessageScrollAttempts) {
+            pendingMessageScrollAttempts = count
+        }
+        pendingMessageScrollReason = reason ? reason : "unknown"
+        scrollNextMessageModelChange = true
+        app.logUiEvent("MESSAGE_SCROLL_REQUEST reason=" + pendingMessageScrollReason
+                + " attempts=" + pendingMessageScrollAttempts
+                + " count=" + messageCountMirror)
+        scrollMessagesToBottom("request:" + pendingMessageScrollReason)
+        app.requestUiTick(80)
+    }
+
+    function runPendingMessageScroll() {
+        if (!inChat) {
+            pendingMessageScrollAttempts = 0
+            scrollNextMessageModelChange = false
+            return
+        }
+        if (pendingMessageScrollAttempts <= 0) {
+            return
+        }
+        scrollMessagesToBottom("tick:" + pendingMessageScrollReason + ":" + pendingMessageScrollAttempts)
+        pendingMessageScrollAttempts = pendingMessageScrollAttempts - 1
+        if (pendingMessageScrollAttempts > 0) {
+            app.requestUiTick(120)
+        } else {
+            scrollNextMessageModelChange = false
+            app.logUiEvent("MESSAGE_SCROLL_DONE reason=" + pendingMessageScrollReason
+                    + " count=" + messageCountMirror)
+        }
+    }
+
+    function focusLatestOutgoingMessage() {
+        if (!inChat) {
+            return
+        }
+        var messageId = app.latestOutgoingMessageId()
+        if (messageId && messageId.length > 0) {
+            focusedMessageId = messageId
+        }
+        messageList.requestFocus()
+        requestMessageScrollToBottom("focus_latest_outgoing", 5)
     }
 
     function openImageViewer(source, fileId) {
@@ -350,6 +408,10 @@ Page {
             imageViewerSource = source
             imageViewerZoom = 1.0
             imageViewerPinchBaseZoom = 1.0
+            imageViewerPivotX = 360
+            imageViewerPivotY = 360
+            imageViewerLastLoggedZoom = 1.0
+            imageViewerPinchLogTick = 0
             imageViewerSheet.open()
             return
         }
@@ -365,6 +427,227 @@ Page {
         imageViewerSource = ""
         imageViewerZoom = 1.0
         imageViewerPinchBaseZoom = 1.0
+        imageViewerPivotX = 360
+        imageViewerPivotY = 360
+        imageViewerLastLoggedZoom = 1.0
+        imageViewerPinchLogTick = 0
+    }
+
+    function openAttachmentMenu() {
+        if (!inChat || currentChatId.length <= 0) {
+            app.logUiEvent("attachment_menu_ignored_no_chat")
+            return
+        }
+        attachmentMenuOpen = true
+    }
+
+    function closeAttachmentMenu() {
+        attachmentMenuOpen = false
+    }
+
+    function pickAttachmentPhoto() {
+        closeAttachmentMenu()
+        attachmentPhotoPicker.open()
+    }
+
+    function pickAttachmentFile() {
+        closeAttachmentMenu()
+        attachmentFilePicker.open()
+    }
+
+    function pickAttachmentVideo() {
+        closeAttachmentMenu()
+        attachmentVideoPicker.open()
+    }
+
+    function activateAttachmentMenuAction(action) {
+        if (!attachmentMenuOpen) {
+            return
+        }
+        focusedAttachmentMenuAction = action
+        if (action == "photo") {
+            pickAttachmentPhoto()
+        } else if (action == "file") {
+            pickAttachmentFile()
+        } else if (action == "video") {
+            pickAttachmentVideo()
+        }
+    }
+
+    function localFileImageSource(path) {
+        if (!path || path.length <= 0) {
+            return ""
+        }
+        if (path.indexOf("asset:///") == 0 || path.indexOf("file://") == 0) {
+            return path
+        }
+        return "file://" + path
+    }
+
+    function pendingPhotoCount() {
+        return pendingPhotoPaths ? pendingPhotoPaths.length : 0
+    }
+
+    function hasPendingAttachment() {
+        return pendingPhotoCount() > 0 || pendingAttachmentPath.length > 0
+    }
+
+    function pendingAttachmentPreviewSource() {
+        if (pendingPhotoCount() > 0) {
+            return localFileImageSource(pendingPhotoPaths[0])
+        }
+        if (pendingAttachmentKind == "video") {
+            return "asset:///icons/video.png"
+        }
+        return "asset:///icons/paperclip.png"
+    }
+
+    function pendingAttachmentTitle() {
+        var count = pendingPhotoCount()
+        if (count > 0) {
+            return count == 1 ? "사진" : ("사진 " + count + "장")
+        }
+        return attachmentKindLabel(pendingAttachmentKind)
+    }
+
+    function pendingAttachmentSubtitle() {
+        if (pendingPhotoCount() > 0) {
+            return "전송 대기 중"
+        }
+        return pendingAttachmentName.length > 0 ? pendingAttachmentName : pendingAttachmentPath
+    }
+
+    function queuePhotoAttachments(selectedFiles) {
+        var paths = []
+        if (selectedFiles && selectedFiles.length !== undefined) {
+            for (var i = 0; i < selectedFiles.length; ++i) {
+                var path = selectedFiles[i]
+                if (path && path.length > 0) {
+                    paths.push(path)
+                }
+            }
+        }
+        if (paths.length <= 0) {
+            app.logUiEvent("photo_attachment_picker_empty")
+            return
+        }
+        pendingPhotoPaths = paths
+        pendingAttachmentPath = ""
+        pendingAttachmentKind = "photo"
+        pendingAttachmentName = paths.length == 1 ? attachmentFileName(paths[0]) : ("사진 " + paths.length + "장")
+        localStatus = ""
+        app.logUiEvent("photo_attachments_queued count=" + paths.length)
+    }
+
+    function sendQueuedPhotos(caption) {
+        var count = pendingPhotoCount()
+        if (count <= 0) {
+            return "SEND_QUEUED"
+        }
+        if (count > 1) {
+            return app.sendCurrentChatPhotoAlbum(pendingPhotoPaths, caption)
+        }
+        var result = "SEND_QUEUED"
+        for (var i = 0; i < count; ++i) {
+            var photoCaption = i == 0 ? caption : ""
+            result = app.sendCurrentChatPhoto(pendingPhotoPaths[i], photoCaption)
+            if (!(result.indexOf("Sending") >= 0 || result.indexOf("전송") >= 0 || result.indexOf("SEND_QUEUED") >= 0)) {
+                return result
+            }
+        }
+        return "SEND_QUEUED"
+    }
+
+    function handleAttachmentPicked(path, kind) {
+        if (!path || path.length <= 0) {
+            app.logUiEvent("attachment_picker_empty kind=" + kind)
+            return
+        }
+        pendingPhotoPaths = []
+        pendingAttachmentPath = path
+        pendingAttachmentKind = kind
+        pendingAttachmentName = attachmentFileName(path)
+        localStatus = ""
+        app.logUiEvent("attachment_queued kind=" + kind + " name=" + pendingAttachmentName)
+    }
+
+    function clearPendingAttachment() {
+        pendingAttachmentCaption = ""
+        pendingAttachmentPath = ""
+        pendingAttachmentKind = ""
+        pendingAttachmentName = ""
+        pendingPhotoPaths = []
+    }
+
+    function attachmentKindLabel(kind) {
+        if (kind == "photo") {
+            return "사진"
+        }
+        if (kind == "video") {
+            return "동영상"
+        }
+        return "파일"
+    }
+
+    function attachmentFileName(path) {
+        var value = path ? path : ""
+        var slash = value.lastIndexOf("/")
+        var backslash = value.lastIndexOf("\\")
+        var index = slash > backslash ? slash : backslash
+        if (index >= 0 && index + 1 < value.length) {
+            return value.substring(index + 1)
+        }
+        return value.length > 0 ? value : attachmentKindLabel(pendingAttachmentKind)
+    }
+
+    function focusAttachmentMenuAction(action) {
+        focusedAttachmentMenuAction = action
+        if (action == "file") {
+            attachmentFileMenuItem.requestFocus()
+        } else if (action == "video") {
+            attachmentVideoMenuItem.requestFocus()
+        } else {
+            attachmentPhotoMenuItem.requestFocus()
+        }
+    }
+
+    function moveAttachmentMenuFocus(delta) {
+        var actions = [ "photo", "file", "video" ]
+        var current = actions.indexOf(focusedAttachmentMenuAction)
+        if (current < 0) {
+            current = 0
+        }
+        var next = current + delta
+        if (next < 0) {
+            next = actions.length - 1
+        } else if (next >= actions.length) {
+            next = 0
+        }
+        focusAttachmentMenuAction(actions[next])
+    }
+
+    function handleAttachmentMenuKey(key) {
+        if (isUpKey(key)) {
+            moveAttachmentMenuFocus(-1)
+            return true
+        }
+        if (isDownKey(key)) {
+            moveAttachmentMenuFocus(1)
+            return true
+        }
+        if (isBackKey(key)) {
+            closeAttachmentMenu()
+            return true
+        }
+        return false
+    }
+
+    function handleAttachmentMenuConfirmKey(key) {
+        if (isConfirmKey(key)) {
+            activateAttachmentMenuAction(focusedAttachmentMenuAction)
+            return true
+        }
+        return false
     }
 
     function setImageViewerZoom(zoom) {
@@ -381,20 +664,30 @@ Page {
         return imageViewerZoom <= 1.0 ? 720 : 720 * imageViewerZoom
     }
 
+    function imageViewerPivotCoordinate(value) {
+        var zoom = imageViewerZoom > 0 ? imageViewerZoom : 1.0
+        var coordinate = value / zoom
+        if (coordinate < 0) {
+            return 0
+        }
+        if (coordinate > 720) {
+            return 720
+        }
+        return coordinate
+    }
+
     function saveDocumentMedia(fileId, source, localPath, fileName) {
-        if (source && source.length > 0) {
-            pendingMediaSaveSource = source
-            pendingMediaSaveLocalPath = localPath ? localPath : ""
-            pendingMediaSaveName = fileName && fileName.length > 0 ? fileName : "telegram-file"
-            mediaSavePicker.defaultSaveFileNames = [ pendingMediaSaveName ]
-            mediaSavePicker.directories = [ "/accounts/1000/shared/downloads", "/accounts/1000/shared/documents", "/accounts/1000/shared/misc" ]
-            mediaSavePicker.open()
+        if ((!fileId || fileId.length <= 0) && (!source || source.length <= 0)) {
+            localStatus = "저장할 파일 정보가 없습니다."
             return
         }
-        localStatus = app.downloadMediaFile(fileId ? fileId : "")
-        if (fileId && fileId.length > 0) {
-            localStatus = localStatus + " 완료되면 다시 눌러 저장 위치를 선택하세요."
-        }
+        pendingMediaSaveFileId = fileId ? fileId : ""
+        pendingMediaSaveSource = source ? source : ""
+        pendingMediaSaveLocalPath = localPath ? localPath : ""
+        pendingMediaSaveName = fileName && fileName.length > 0 ? fileName : "telegram-file"
+        mediaSavePicker.defaultSaveFileNames = [ pendingMediaSaveName ]
+        mediaSavePicker.directories = [ "/accounts/1000/shared/downloads", "/accounts/1000/shared/documents", "/accounts/1000/shared/misc" ]
+        mediaSavePicker.open()
     }
 
     function downloadMediaFile(fileId, source) {
@@ -403,6 +696,502 @@ Page {
             return
         }
         localStatus = app.downloadMediaFile(fileId ? fileId : "")
+    }
+
+    function albumCount(row) {
+        return row && row.albumCount ? row.albumCount : 0
+    }
+
+    function albumReadyCount(row) {
+        if (!row) {
+            return 0
+        }
+        var count = 0
+        if (albumSource(row, 0).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 1).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 2).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 3).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 4).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 5).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 6).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 7).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 8).length > 0) {
+            ++count
+        }
+        if (albumSource(row, 9).length > 0) {
+            ++count
+        }
+        return count
+    }
+
+    function albumLoadedCount(row) {
+        return albumReadyCount(row)
+    }
+
+    function hasSourceValue(value) {
+        return value && ("" + value).length > 0
+    }
+
+    function isPhotoRow(row) {
+        if (!row) {
+            return false
+        }
+        return row.mediaType == "photo"
+                || (row.photoThumbCount && row.photoThumbCount > 0)
+                || hasSourceValue(row.mediaDisplaySource)
+                || hasSourceValue(row.mediaSource)
+                || albumCount(row) > 0
+                || hasSourceValue(row.albumDisplaySource0)
+                || hasSourceValue(row.albumMediaSource0)
+    }
+
+    function albumSlotVisible(row, index) {
+        return albumReadyCount(row) > index
+    }
+
+    function albumSource(row, index) {
+        if (!row) {
+            return ""
+        }
+        var display = ""
+        if (index == 0) {
+            display = row.albumDisplaySource0 ? row.albumDisplaySource0 : ""
+        } else if (index == 1) {
+            display = row.albumDisplaySource1 ? row.albumDisplaySource1 : ""
+        } else if (index == 2) {
+            display = row.albumDisplaySource2 ? row.albumDisplaySource2 : ""
+        } else if (index == 3) {
+            display = row.albumDisplaySource3 ? row.albumDisplaySource3 : ""
+        } else if (index == 4) {
+            display = row.albumDisplaySource4 ? row.albumDisplaySource4 : ""
+        } else if (index == 5) {
+            display = row.albumDisplaySource5 ? row.albumDisplaySource5 : ""
+        } else if (index == 6) {
+            display = row.albumDisplaySource6 ? row.albumDisplaySource6 : ""
+        } else if (index == 7) {
+            display = row.albumDisplaySource7 ? row.albumDisplaySource7 : ""
+        } else if (index == 8) {
+            display = row.albumDisplaySource8 ? row.albumDisplaySource8 : ""
+        } else if (index == 9) {
+            display = row.albumDisplaySource9 ? row.albumDisplaySource9 : ""
+        }
+        if (display.length > 0) {
+            return display
+        }
+        return albumOriginalSource(row, index)
+    }
+
+    function albumOriginalSource(row, index) {
+        if (!row) {
+            return ""
+        }
+        if (index == 0) {
+            return row.albumMediaSource0 ? row.albumMediaSource0 : ""
+        } else if (index == 1) {
+            return row.albumMediaSource1 ? row.albumMediaSource1 : ""
+        } else if (index == 2) {
+            return row.albumMediaSource2 ? row.albumMediaSource2 : ""
+        } else if (index == 3) {
+            return row.albumMediaSource3 ? row.albumMediaSource3 : ""
+        } else if (index == 4) {
+            return row.albumMediaSource4 ? row.albumMediaSource4 : ""
+        } else if (index == 5) {
+            return row.albumMediaSource5 ? row.albumMediaSource5 : ""
+        } else if (index == 6) {
+            return row.albumMediaSource6 ? row.albumMediaSource6 : ""
+        } else if (index == 7) {
+            return row.albumMediaSource7 ? row.albumMediaSource7 : ""
+        } else if (index == 8) {
+            return row.albumMediaSource8 ? row.albumMediaSource8 : ""
+        } else if (index == 9) {
+            return row.albumMediaSource9 ? row.albumMediaSource9 : ""
+        }
+        return ""
+    }
+
+    function albumFileId(row, index) {
+        if (!row) {
+            return ""
+        }
+        if (index == 0 && row.albumDisplayFileId0) {
+            return row.albumDisplayFileId0
+        } else if (index == 1 && row.albumDisplayFileId1) {
+            return row.albumDisplayFileId1
+        } else if (index == 2 && row.albumDisplayFileId2) {
+            return row.albumDisplayFileId2
+        } else if (index == 3 && row.albumDisplayFileId3) {
+            return row.albumDisplayFileId3
+        } else if (index == 4 && row.albumDisplayFileId4) {
+            return row.albumDisplayFileId4
+        } else if (index == 5 && row.albumDisplayFileId5) {
+            return row.albumDisplayFileId5
+        } else if (index == 6 && row.albumDisplayFileId6) {
+            return row.albumDisplayFileId6
+        } else if (index == 7 && row.albumDisplayFileId7) {
+            return row.albumDisplayFileId7
+        } else if (index == 8 && row.albumDisplayFileId8) {
+            return row.albumDisplayFileId8
+        } else if (index == 9 && row.albumDisplayFileId9) {
+            return row.albumDisplayFileId9
+        }
+        return albumRawFileId(row, index)
+    }
+
+    function albumRawFileId(row, index) {
+        if (!row) {
+            return ""
+        }
+        if (index == 0) {
+            return row.albumFileId0 ? row.albumFileId0 : ""
+        } else if (index == 1) {
+            return row.albumFileId1 ? row.albumFileId1 : ""
+        } else if (index == 2) {
+            return row.albumFileId2 ? row.albumFileId2 : ""
+        } else if (index == 3) {
+            return row.albumFileId3 ? row.albumFileId3 : ""
+        } else if (index == 4) {
+            return row.albumFileId4 ? row.albumFileId4 : ""
+        } else if (index == 5) {
+            return row.albumFileId5 ? row.albumFileId5 : ""
+        } else if (index == 6) {
+            return row.albumFileId6 ? row.albumFileId6 : ""
+        } else if (index == 7) {
+            return row.albumFileId7 ? row.albumFileId7 : ""
+        } else if (index == 8) {
+            return row.albumFileId8 ? row.albumFileId8 : ""
+        } else if (index == 9) {
+            return row.albumFileId9 ? row.albumFileId9 : ""
+        }
+        return ""
+    }
+
+    function photoTotalCount(row) {
+        if (!isPhotoRow(row)) {
+            return 0
+        }
+        return albumCount(row) > 1 ? albumCount(row) : 1
+    }
+
+    function photoThumbCount(row) {
+        if (!isPhotoRow(row)) {
+            return 0
+        }
+        if (row.photoThumbCount && row.photoThumbCount > 0) {
+            return row.photoThumbCount
+        }
+        if (albumCount(row) > 1) {
+            return albumReadyCount(row)
+        }
+        return photoThumbSource(row, 0).length > 0 ? 1 : 0
+    }
+
+    function photoThumbVisible(row, index) {
+        return photoThumbSource(row, index).length > 0
+    }
+
+    function photoThumbSize(row, index) {
+        return photoThumbVisible(row, index) ? photoThumbPixelSize() : 0
+    }
+
+    function photoThumbImageSize(row, index) {
+        return photoThumbVisible(row, index) ? photoThumbPixelSize() : 0
+    }
+
+    function photoThumbMargin(row, index) {
+        return index > 0 && (index % 4) != 0 && photoThumbVisible(row, index) ? photoThumbGapPixelSize() : 0
+    }
+
+    function photoThumbPixelSize() {
+        return 90
+    }
+
+    function photoThumbGapPixelSize() {
+        return 15
+    }
+
+    function photoThumbGapVisible(row, index) {
+        return photoThumbVisible(row, index) && photoThumbVisible(row, index + 1)
+    }
+
+    function photoThumbGapSize(row, index) {
+        return photoThumbGapVisible(row, index) ? photoThumbGapPixelSize() : 0
+    }
+
+    function photoThumbRowWidth(row, firstIndex) {
+        if (!photoThumbRowVisible(row, firstIndex)) {
+            return 0
+        }
+        var remaining = photoThumbCount(row) - firstIndex
+        if (remaining > 4) {
+            remaining = 4
+        }
+        if (remaining < 1) {
+            return 0
+        }
+        return (remaining * photoThumbPixelSize()) + ((remaining - 1) * photoThumbGapPixelSize())
+    }
+
+    function photoThumbGridWidth(row) {
+        var width = photoThumbRowWidth(row, 0)
+        var row2 = photoThumbRowWidth(row, 4)
+        var row3 = photoThumbRowWidth(row, 8)
+        if (row2 > width) {
+            width = row2
+        }
+        if (row3 > width) {
+            width = row3
+        }
+        return width
+    }
+
+    function messageTextWidth(row) {
+        var maxContentWidth = messageBubbleMaxWidth(row && row.outgoing) - 32
+        if (isPhotoRow(row) && photoThumbCount(row) > 0) {
+            var photoWidth = photoThumbGridWidth(row)
+            if (photoWidth > 0) {
+                return photoWidth > maxContentWidth ? maxContentWidth : photoWidth
+            }
+        }
+        return maxContentWidth
+    }
+
+    function photoThumbRowVisible(row, firstIndex) {
+        return photoThumbVisible(row, firstIndex)
+    }
+
+    function photoThumbRowHeight(row, firstIndex) {
+        return photoThumbRowVisible(row, firstIndex) ? photoThumbPixelSize() : 0
+    }
+
+    function photoThumbRowTopMargin(row, firstIndex) {
+        return photoThumbRowVisible(row, firstIndex) ? photoThumbGapPixelSize() : 0
+    }
+
+    function photoThumbSource(row, index) {
+        if (!isPhotoRow(row)) {
+            return ""
+        }
+        if (index == 0 && row.photoThumbSource0 && row.photoThumbSource0.length > 0) {
+            return row.photoThumbSource0
+        } else if (index == 1 && row.photoThumbSource1 && row.photoThumbSource1.length > 0) {
+            return row.photoThumbSource1
+        } else if (index == 2 && row.photoThumbSource2 && row.photoThumbSource2.length > 0) {
+            return row.photoThumbSource2
+        } else if (index == 3 && row.photoThumbSource3 && row.photoThumbSource3.length > 0) {
+            return row.photoThumbSource3
+        } else if (index == 4 && row.photoThumbSource4 && row.photoThumbSource4.length > 0) {
+            return row.photoThumbSource4
+        } else if (index == 5 && row.photoThumbSource5 && row.photoThumbSource5.length > 0) {
+            return row.photoThumbSource5
+        } else if (index == 6 && row.photoThumbSource6 && row.photoThumbSource6.length > 0) {
+            return row.photoThumbSource6
+        } else if (index == 7 && row.photoThumbSource7 && row.photoThumbSource7.length > 0) {
+            return row.photoThumbSource7
+        } else if (index == 8 && row.photoThumbSource8 && row.photoThumbSource8.length > 0) {
+            return row.photoThumbSource8
+        } else if (index == 9 && row.photoThumbSource9 && row.photoThumbSource9.length > 0) {
+            return row.photoThumbSource9
+        }
+        if (albumCount(row) > 1) {
+            return albumSource(row, index)
+        }
+        if (index == 0 && row.mediaDisplaySource && row.mediaDisplaySource.length > 0) {
+            return row.mediaDisplaySource
+        }
+        return index == 0 && row.mediaSource ? row.mediaSource : ""
+    }
+
+    function photoFullSource(row, index) {
+        if (!isPhotoRow(row)) {
+            return ""
+        }
+        if (index == 0 && row.photoThumbFullSource0 && row.photoThumbFullSource0.length > 0) {
+            return row.photoThumbFullSource0
+        } else if (index == 1 && row.photoThumbFullSource1 && row.photoThumbFullSource1.length > 0) {
+            return row.photoThumbFullSource1
+        } else if (index == 2 && row.photoThumbFullSource2 && row.photoThumbFullSource2.length > 0) {
+            return row.photoThumbFullSource2
+        } else if (index == 3 && row.photoThumbFullSource3 && row.photoThumbFullSource3.length > 0) {
+            return row.photoThumbFullSource3
+        } else if (index == 4 && row.photoThumbFullSource4 && row.photoThumbFullSource4.length > 0) {
+            return row.photoThumbFullSource4
+        } else if (index == 5 && row.photoThumbFullSource5 && row.photoThumbFullSource5.length > 0) {
+            return row.photoThumbFullSource5
+        } else if (index == 6 && row.photoThumbFullSource6 && row.photoThumbFullSource6.length > 0) {
+            return row.photoThumbFullSource6
+        } else if (index == 7 && row.photoThumbFullSource7 && row.photoThumbFullSource7.length > 0) {
+            return row.photoThumbFullSource7
+        } else if (index == 8 && row.photoThumbFullSource8 && row.photoThumbFullSource8.length > 0) {
+            return row.photoThumbFullSource8
+        } else if (index == 9 && row.photoThumbFullSource9 && row.photoThumbFullSource9.length > 0) {
+            return row.photoThumbFullSource9
+        }
+        if (albumCount(row) > 1) {
+            var original = albumOriginalSource(row, index)
+            return original && original.length > 0 ? original : albumSource(row, index)
+        }
+        if (index == 0 && row.mediaSource && row.mediaSource.length > 0) {
+            return row.mediaSource
+        }
+        return photoThumbSource(row, index)
+    }
+
+    function photoThumbFileId(row, index) {
+        if (!isPhotoRow(row)) {
+            return ""
+        }
+        if (index == 0 && row.photoThumbFileId0) {
+            return row.photoThumbFileId0
+        } else if (index == 1 && row.photoThumbFileId1) {
+            return row.photoThumbFileId1
+        } else if (index == 2 && row.photoThumbFileId2) {
+            return row.photoThumbFileId2
+        } else if (index == 3 && row.photoThumbFileId3) {
+            return row.photoThumbFileId3
+        } else if (index == 4 && row.photoThumbFileId4) {
+            return row.photoThumbFileId4
+        } else if (index == 5 && row.photoThumbFileId5) {
+            return row.photoThumbFileId5
+        } else if (index == 6 && row.photoThumbFileId6) {
+            return row.photoThumbFileId6
+        } else if (index == 7 && row.photoThumbFileId7) {
+            return row.photoThumbFileId7
+        } else if (index == 8 && row.photoThumbFileId8) {
+            return row.photoThumbFileId8
+        } else if (index == 9 && row.photoThumbFileId9) {
+            return row.photoThumbFileId9
+        }
+        if (albumCount(row) > 1) {
+            return albumFileId(row, index)
+        }
+        return index == 0 && row.fileId ? row.fileId : ""
+    }
+
+    function openPhotoThumb(row, index) {
+        var source = photoFullSource(row, index)
+        var fileId = photoThumbFileId(row, index)
+        app.logUiEvent("photo_open id=" + (row && row.messageId ? row.messageId : "")
+                + " index=" + index
+                + " full=" + ((source && source.length > 0) ? "yes" : "no")
+                + " file=" + ((fileId && fileId.length > 0) ? fileId : ""))
+        openImageViewer(source, fileId)
+    }
+
+    function logPhotoLayoutState(row, phase) {
+        if (!isPhotoRow(row)) {
+            return
+        }
+        var thumbs = photoThumbCount(row)
+        app.logUiEvent("PHOTO_LAYOUT_STATE phase=" + phase
+                + " type=" + (row.mediaType ? row.mediaType : "")
+                + " id=" + (row.messageId ? row.messageId : "")
+                + " album=" + albumCount(row)
+                + " ready=" + albumReadyCount(row)
+                + " thumbs=" + thumbs
+                + " placeholder=no"
+                + " slot0=" + (photoThumbVisible(row, 0) ? "yes" : "no")
+                + " slot1=" + (photoThumbVisible(row, 1) ? "yes" : "no")
+                + " slot2=" + (photoThumbVisible(row, 2) ? "yes" : "no")
+                + " src0=" + (photoThumbSource(row, 0).length > 0 ? "yes" : "no")
+                + " src1=" + (photoThumbSource(row, 1).length > 0 ? "yes" : "no")
+                + " src2=" + (photoThumbSource(row, 2).length > 0 ? "yes" : "no")
+                + " gap0=" + photoThumbGapSize(row, 0)
+                + " gap1=" + photoThumbGapSize(row, 1)
+                + " gridw=" + photoThumbGridWidth(row)
+                + " row0h=" + photoThumbRowHeight(row, 0)
+                + " textw=" + messageTextWidth(row))
+    }
+
+    function logPhotoRowDelegateState(row, phase) {
+        if (!isPhotoRow(row)) {
+            return
+        }
+        app.logUiEvent("PHOTO_ROW_DELEGATE phase=" + phase
+                + " id=" + (row.messageId ? row.messageId : "")
+                + " type=" + (row.mediaType ? row.mediaType : "")
+                + " textLen=" + (row.text ? row.text.length : 0)
+                + " album=" + albumCount(row)
+                + " ready=" + albumReadyCount(row)
+                + " thumbs=" + photoThumbCount(row)
+                + " mediaSrc=" + (hasSourceValue(row.mediaSource) ? "yes" : "no")
+                + " display=" + (hasSourceValue(row.mediaDisplaySource) ? "yes" : "no")
+                + " a0=" + (hasSourceValue(row.albumDisplaySource0) ? "yes" : "no")
+                + " a1=" + (hasSourceValue(row.albumDisplaySource1) ? "yes" : "no")
+                + " m0=" + (hasSourceValue(row.albumMediaSource0) ? "yes" : "no")
+                + " m1=" + (hasSourceValue(row.albumMediaSource1) ? "yes" : "no")
+                + " slot0=" + (photoThumbVisible(row, 0) ? "yes" : "no")
+                + " slot1=" + (photoThumbVisible(row, 1) ? "yes" : "no")
+                + " src0=" + shortLogSource(photoThumbSource(row, 0))
+                + " src1=" + shortLogSource(photoThumbSource(row, 1)))
+    }
+
+    function shortLogSource(source) {
+        var value = source ? ("" + source) : ""
+        if (value.length <= 120) {
+            return value
+        }
+        return value.substring(0, 44) + "..." + value.substring(value.length - 72)
+    }
+
+    function logPhotoThumbBinding(row, index, phase, boundSource) {
+        if (!isPhotoRow(row)) {
+            return
+        }
+        var actual = boundSource ? ("" + boundSource) : ""
+        var expected = photoThumbSource(row, index)
+        var full = photoFullSource(row, index)
+        if (actual.length <= 0 && expected.length <= 0 && index > 0) {
+            return
+        }
+        app.logUiEvent("PHOTO_THUMB_BIND phase=" + phase
+                + " id=" + (row.messageId ? row.messageId : "")
+                + " index=" + index
+                + " visible=" + (photoThumbVisible(row, index) ? "yes" : "no")
+                + " actual=" + (actual.length > 0 ? "yes" : "no")
+                + " expected=" + (expected.length > 0 ? "yes" : "no")
+                + " match=" + (actual == expected ? "yes" : "no")
+                + " full=" + (full.length > 0 ? "yes" : "no")
+                + " album=" + albumCount(row)
+                + " ready=" + albumReadyCount(row)
+                + " thumbs=" + photoThumbCount(row)
+                + " size=" + photoThumbImageSize(row, index)
+                + " gapAfter=" + photoThumbGapSize(row, index)
+                + " src=" + shortLogSource(actual.length > 0 ? actual : expected))
+    }
+
+    function downloadAlbumMedia(row) {
+        if (!row) {
+            return
+        }
+        var requested = 0
+        var count = albumCount(row)
+        if (count > 10) {
+            count = 10
+        }
+        for (var i = 0; i < count; ++i) {
+            var fileId = albumRawFileId(row, i)
+            if (fileId && fileId.length > 0) {
+                app.downloadMediaFile(fileId)
+                ++requested
+            }
+        }
+        app.logUiEvent("album_download_requested count=" + requested)
     }
 
     function openLocalMediaFile(source, localPath) {
@@ -414,8 +1203,17 @@ Page {
         if (!row || !row.mediaType || row.mediaType.length <= 0) {
             return
         }
-        if (row.mediaType == "photo") {
-            openImageViewer(row.mediaSource ? row.mediaSource : "", row.fileId ? row.fileId : "")
+        if (isPhotoRow(row)) {
+            if (row.albumCount && row.albumCount > 1) {
+                if (albumLoadedCount(row) > 0) {
+                    openPhotoThumb(row, 0)
+                } else {
+                    downloadAlbumMedia(row)
+                    localStatus = ""
+                }
+            } else {
+                openPhotoThumb(row, 0)
+            }
         } else if (row.mediaType == "document") {
             saveDocumentMedia(row.fileId ? row.fileId : "", row.mediaSource ? row.mediaSource : "",
                     row.mediaLocalPath ? row.mediaLocalPath : "", row.fileName ? row.fileName : "")
@@ -431,13 +1229,14 @@ Page {
     function logoutSession() {
         var result = app.logout()
         authScreen = "welcome"
-        nativeActionMode = ""
         showMainMenu = false
         currentChatId = ""
         currentChatTitle = ""
         currentChatType = ""
         currentChatGroup = false
         focusedChatId = ""
+        focusedMessageId = ""
+        attachmentMenuOpen = false
         searchQuery = ""
         activeTab = 2
         chatFolder = 0
@@ -456,6 +1255,18 @@ Page {
     function isConfirmKey(key) {
         return key == 10 || key == 13 || key == 32
                 || key == 16777220 || key == 16777221 || key == 16842752
+    }
+
+    function isUpKey(key) {
+        return key == 16777235 || key == 16842754
+    }
+
+    function isDownKey(key) {
+        return key == 16777237 || key == 16842756
+    }
+
+    function isBackKey(key) {
+        return key == 27 || key == 16777219
     }
 
     function activateTopTab(tab) {
@@ -481,6 +1292,23 @@ Page {
         }
     }
 
+    function focusMessage(indexPath, model) {
+        if (indexPath.length > 0) {
+            var row = model.data(indexPath)
+            if (row && row.messageId) {
+                focusedMessageId = row.messageId
+            }
+        }
+    }
+
+    function focusMessageInList(indexPath, view, model) {
+        if (indexPath.length > 0) {
+            view.clearSelection()
+            view.select(indexPath, true)
+            focusMessage(indexPath, model)
+        }
+    }
+
     function openChatRow(row) {
         if (row && row.chatId && row.chatId.length > 0) {
             focusedChatId = row.chatId
@@ -488,10 +1316,16 @@ Page {
             currentChatTitle = row.title
             currentChatType = row.chatType ? row.chatType : ""
             currentChatGroup = currentChatType.indexOf("group") >= 0 || currentChatType.indexOf("channel") >= 0
-            nativeActionMode = ""
+            focusedMessageId = ""
+            attachmentMenuOpen = false
+            clearPendingAttachment()
             showMainMenu = false
             screen = "chat"
             localStatus = ""
+            scrollNextMessageModelChange = true
+            pendingOpenChatScrollPasses = 3
+            requestMessageScrollToBottom("open_chat", 8)
+            app.logUiEvent((authorized ? "open_chat_online" : "open_chat_cached_first") + " chat=" + row.chatId)
             app.openChat(row.chatId, row.title)
         }
     }
@@ -505,7 +1339,6 @@ Page {
             return
         }
         clearChatFocus()
-        nativeActionMode = ""
         showMainMenu = true
     }
 
@@ -535,118 +1368,6 @@ Page {
             localStatus = "친구 초대 기능은 준비 중입니다."
         } else if (row.action == "help") {
             localStatus = "도움말은 아직 준비 중입니다."
-        }
-    }
-
-    function openChatActionMenu() {
-        if (!authorized || !inChat) {
-            return
-        }
-        showMainMenu = false
-        nativeActionMode = "chat"
-        openActionMenu()
-    }
-
-    function openComposeMenu() {
-        if (!authorized || screen != "main" || activeTab != 2) {
-            return
-        }
-        showMainMenu = false
-        nativeActionMode = "compose"
-        clearChatFocus()
-        openActionMenu()
-    }
-
-    function activateChatActionByName(action) {
-        if (action == "search") {
-            setScreen("search")
-        } else if (action == "mute") {
-            localStatus = app.runCurrentChatAction("mute")
-        } else if (action == "report") {
-            localStatus = "신고 기능은 준비 중입니다."
-        } else if (action == "leave") {
-            localStatus = app.runCurrentChatAction("leave")
-            closeChat()
-        } else if (action == "pinned") {
-            localStatus = "고정된 메시지는 준비 중입니다."
-        }
-    }
-
-    function hasNativeActionSlot(slot) {
-        if (!authorized || slot < 0) {
-            return false
-        }
-        if (nativeActionMode == "compose") {
-            return screen == "main" && activeTab == 2 && slot < 5
-        }
-        if (nativeActionMode == "chat") {
-            return inChat && slot < 5
-        }
-        return false
-    }
-
-    function nativeActionTitle(slot) {
-        if (nativeActionMode == "compose") {
-            var composeTitles = [ "새 대화", "새 그룹", "새 비밀 대화", "새 채널", "연락처" ]
-            return slot < composeTitles.length ? composeTitles[slot] : ""
-        }
-        if (nativeActionMode == "chat") {
-            var chatTitles = [ "검색", "알림 끄기", "고정된 메시지", "신고", "그룹 나가기" ]
-            return slot < chatTitles.length ? chatTitles[slot] : ""
-        }
-        return ""
-    }
-
-    function nativeActionIcon(slot) {
-        if (nativeActionMode == "compose") {
-            var composeIcons = [
-                "asset:///icons/compose.png",
-                "asset:///icons/user.png",
-                "asset:///icons/lock.png",
-                "asset:///icons/add.png",
-                "asset:///icons/contacts.png"
-            ]
-            return slot < composeIcons.length ? composeIcons[slot] : "asset:///icons/info.png"
-        }
-        if (nativeActionMode == "chat") {
-            var chatIcons = [
-                "asset:///icons/search.png",
-                "asset:///icons/mute.png",
-                "asset:///icons/bookmark.png",
-                "asset:///icons/info.png",
-                "asset:///icons/close.png"
-            ]
-            return slot < chatIcons.length ? chatIcons[slot] : "asset:///icons/info.png"
-        }
-        return "asset:///icons/info.png"
-    }
-
-    function activateNativeAction(slot) {
-        if (!hasNativeActionSlot(slot)) {
-            return
-        }
-        var mode = nativeActionMode
-        nativeActionMode = ""
-        if (mode == "chat") {
-            var chatActions = [ "search", "mute", "pinned", "report", "leave" ]
-            activateChatActionByName(chatActions[slot])
-            return
-        }
-
-        if (mode != "compose") {
-            return
-        }
-        if (slot == 0) {
-            activateTopTab(0)
-            localStatus = "연락처에서 새 대화를 시작해 주세요."
-        } else if (slot == 1) {
-            localStatus = "새 그룹 기능은 준비 중입니다."
-        } else if (slot == 2) {
-            localStatus = "새 비밀 대화 기능은 준비 중입니다."
-        } else if (slot == 3) {
-            localStatus = "새 채널 기능은 준비 중입니다."
-        } else if (slot == 4) {
-            activateTopTab(0)
         }
     }
 
@@ -688,8 +1409,15 @@ Page {
 
     onAuthorizedChanged: {
         if (authorized) {
-            setScreen("main")
             app.refreshChats()
+            if (inChat && currentChatId.length > 0) {
+                scrollNextMessageModelChange = true
+                pendingOpenChatScrollPasses = 3
+                requestMessageScrollToBottom("authorized_open_chat", 8)
+                app.openChat(currentChatId, currentChatTitle)
+            } else {
+                setScreen("main")
+            }
             maybeShowContactPrompt()
         }
     }
@@ -704,7 +1432,23 @@ Page {
     }
 
     onMessageCountMirrorChanged: {
-        scrollMessagesToBottom()
+        if (focusNextOutgoingMessage) {
+            focusLatestOutgoingMessage()
+            focusNextOutgoingMessage = false
+        } else if (scrollNextMessageModelChange) {
+            requestMessageScrollToBottom("message_count", 6)
+        }
+    }
+
+    onMessageRevisionMirrorChanged: {
+        if (inChat && pendingOpenChatScrollPasses > 0) {
+            pendingOpenChatScrollPasses = pendingOpenChatScrollPasses - 1
+            requestMessageScrollToBottom("message_revision", 8)
+        }
+    }
+
+    onUiTickMirrorChanged: {
+        runPendingMessageScroll()
     }
 
     onSmsCodeRequestResultMirrorChanged: {
@@ -731,8 +1475,6 @@ Page {
             onTriggered: {
                 if (screen == "main") {
                     openMainMenu()
-                } else if (inChat) {
-                    openChatActionMenu()
                 }
             }
         }
@@ -765,6 +1507,22 @@ Page {
                 localStatus = ""
             }
         },
+        SystemDialog {
+            id: clearCachedDataDialog
+            title: "저장된 데이터 삭제"
+            body: "기기에 저장된 채팅 목록, 메시지 캐시, 프로필 사진 캐시를 삭제할까요?"
+            confirmButton.label: "삭제"
+            cancelButton.label: "취소"
+
+            onFinished: {
+                if (result == SystemUiResult.ConfirmButtonSelection) {
+                    app.logUiEvent("clear_cached_data_confirmed")
+                    localStatus = app.clearCachedData()
+                } else {
+                    app.logUiEvent("clear_cached_data_cancelled")
+                }
+            }
+        },
         Sheet {
             id: imageViewerSheet
 
@@ -772,10 +1530,28 @@ Page {
                 page.imageViewerSource = ""
                 page.imageViewerZoom = 1.0
                 page.imageViewerPinchBaseZoom = 1.0
+                page.imageViewerPivotX = 360
+                page.imageViewerPivotY = 360
+                page.imageViewerLastLoggedZoom = 1.0
+                page.imageViewerPinchLogTick = 0
             }
 
             content: Page {
                 actionBarVisibility: ChromeVisibility.Hidden
+                shortcuts: [
+                    Shortcut {
+                        key: "Escape"
+                        onTriggered: {
+                            page.closeImageViewer()
+                        }
+                    },
+                    DeviceShortcut {
+                        type: DeviceShortcuts.BackTap
+                        onTriggered: {
+                            page.closeImageViewer()
+                        }
+                    }
+                ]
 
                 Container {
                     background: Color.Black
@@ -785,32 +1561,31 @@ Page {
                     }
 
                     ScrollView {
+                        id: imageViewerScrollView
+                        implicitLayoutAnimationsEnabled: false
                         horizontalAlignment: HorizontalAlignment.Fill
                         verticalAlignment: VerticalAlignment.Fill
                         scrollViewProperties {
                             scrollMode: ScrollMode.Both
+                            pinchToZoomEnabled: true
+                            minContentScale: 1.0
+                            maxContentScale: 5.0
                         }
 
                         Container {
-                            preferredWidth: page.imageViewerSize()
-                            preferredHeight: page.imageViewerSize()
+                            implicitLayoutAnimationsEnabled: false
+                            preferredWidth: 720
+                            preferredHeight: 720
                             minWidth: 720
                             minHeight: 720
                             layout: DockLayout {
                             }
-                            gestureHandlers: [
-                                PinchHandler {
-                                    onPinchStarted: {
-                                        page.imageViewerPinchBaseZoom = page.imageViewerZoom
-                                    }
-                                    onPinchUpdated: {
-                                        page.setImageViewerZoom(page.imageViewerPinchBaseZoom * event.pinchRatio)
-                                    }
-                                }
-                            ]
 
                             ImageView {
+                                implicitLayoutAnimationsEnabled: false
                                 imageSource: page.imageViewerSource
+                                preferredWidth: 720
+                                preferredHeight: 720
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 verticalAlignment: VerticalAlignment.Fill
                                 scalingMethod: ScalingMethod.AspectFit
@@ -850,6 +1625,60 @@ Page {
             }
         },
         FilePicker {
+            id: attachmentPhotoPicker
+            mode: FilePickerMode.PickerMultiple
+            type: FileType.Picture
+            title: "사진 선택"
+            directories: [ "/accounts/1000/shared/camera", "/accounts/1000/shared/photos", "/accounts/1000/shared/downloads" ]
+
+            onFileSelected: {
+                if (selectedFiles && selectedFiles.length > 0) {
+                    page.queuePhotoAttachments(selectedFiles)
+                }
+            }
+
+            onCanceled: {
+                page.pendingAttachmentCaption = ""
+                page.localStatus = ""
+            }
+        },
+        FilePicker {
+            id: attachmentFilePicker
+            mode: FilePickerMode.Picker
+            type: FileType.Other
+            title: "파일 선택"
+            directories: [ "/accounts/1000/shared/downloads", "/accounts/1000/shared/documents", "/accounts/1000/shared/misc" ]
+
+            onFileSelected: {
+                if (selectedFiles && selectedFiles.length > 0) {
+                    page.handleAttachmentPicked(selectedFiles[0], "file")
+                }
+            }
+
+            onCanceled: {
+                page.pendingAttachmentCaption = ""
+                page.localStatus = ""
+            }
+        },
+        FilePicker {
+            id: attachmentVideoPicker
+            mode: FilePickerMode.Picker
+            type: FileType.Other
+            title: "동영상 선택"
+            directories: [ "/accounts/1000/shared/videos", "/accounts/1000/shared/camera", "/accounts/1000/shared/downloads" ]
+
+            onFileSelected: {
+                if (selectedFiles && selectedFiles.length > 0) {
+                    page.handleAttachmentPicked(selectedFiles[0], "video")
+                }
+            }
+
+            onCanceled: {
+                page.pendingAttachmentCaption = ""
+                page.localStatus = ""
+            }
+        },
+        FilePicker {
             id: mediaSavePicker
             mode: FilePickerMode.Saver
             type: FileType.Other
@@ -861,13 +1690,21 @@ Page {
                 if (selectedFiles && selectedFiles.length > 0) {
                     var sourcePath = page.pendingMediaSaveLocalPath && page.pendingMediaSaveLocalPath.length > 0
                             ? page.pendingMediaSaveLocalPath : page.pendingMediaSaveSource
-                    page.localStatus = app.copyMediaFileTo(sourcePath, selectedFiles[0])
+                    if (page.pendingMediaSaveFileId && page.pendingMediaSaveFileId.length > 0) {
+                        page.localStatus = app.downloadMediaFileTo(page.pendingMediaSaveFileId, selectedFiles[0])
+                    } else if (sourcePath && sourcePath.length > 0) {
+                        page.localStatus = app.copyMediaFileTo(sourcePath, selectedFiles[0])
+                    } else {
+                        page.localStatus = "저장할 파일 정보가 없습니다."
+                    }
                 }
+                page.pendingMediaSaveFileId = ""
                 page.pendingMediaSaveSource = ""
                 page.pendingMediaSaveLocalPath = ""
             }
 
             onCanceled: {
+                page.pendingMediaSaveFileId = ""
                 page.pendingMediaSaveSource = ""
                 page.pendingMediaSaveLocalPath = ""
                 page.localStatus = "저장을 취소했습니다."
@@ -884,7 +1721,8 @@ Page {
 
         Container {
             id: header
-            visible: authorized && screen != "main"
+            visible: mainAvailable && screen != "main"
+            enabled: !page.attachmentMenuOpen
             background: Color.create("#101010")
             horizontalAlignment: HorizontalAlignment.Fill
             leftPadding: 10
@@ -968,9 +1806,7 @@ Page {
                 pressedImageSource: "asset:///icons/more.png"
                 verticalAlignment: VerticalAlignment.Center
                 onClicked: {
-                    if (inChat) {
-                        openChatActionMenu()
-                    } else {
+                    if (!inChat) {
                         setScreen("settings")
                     }
                 }
@@ -979,7 +1815,7 @@ Page {
 
         Container {
             id: authCheckingPane
-            visible: !authorized && !app.authStateKnown
+            visible: !mainAvailable && !authorized && !app.authStateKnown
             background: Color.create("#111111")
             leftPadding: 30
             rightPadding: 30
@@ -1024,7 +1860,7 @@ Page {
 
         Container {
             id: welcomePane
-            visible: !authorized && app.authStateKnown && authScreen == "welcome"
+            visible: !mainAvailable && !authorized && app.authStateKnown && authScreen == "welcome"
             background: Color.create("#111111")
             leftPadding: 30
             rightPadding: 30
@@ -1089,7 +1925,7 @@ Page {
 
         Container {
             id: phonePane
-            visible: !authorized && app.authStateKnown && authScreen == "phone"
+            visible: !mainAvailable && !authorized && app.authStateKnown && authScreen == "phone"
             background: Color.create("#111111")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
@@ -1242,7 +2078,7 @@ Page {
 
         Container {
             id: countryPane
-            visible: !authorized && app.authStateKnown && authScreen == "country"
+            visible: !mainAvailable && !authorized && app.authStateKnown && authScreen == "country"
             background: Color.create("#111111")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
@@ -1679,7 +2515,7 @@ Page {
 
         Container {
             id: codePane
-            visible: !authorized && app.authStateKnown && authScreen == "code"
+            visible: !mainAvailable && !authorized && app.authStateKnown && authScreen == "code"
             background: Color.create("#111111")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
@@ -1788,7 +2624,7 @@ Page {
 
         Container {
             id: mainPane
-            visible: authorized && screen == "main"
+            visible: mainAvailable && screen == "main"
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
             layoutProperties: StackLayoutProperties {
@@ -2077,6 +2913,7 @@ Page {
                     id: chatList
                     property string focusedChatId: page.focusedChatId
                     property int folder: page.chatFolder
+                    implicitLayoutAnimationsEnabled: false
                     function focusIndexPath(indexPath) {
                         page.focusChatInList(indexPath, chatList, dataModel)
                     }
@@ -2110,6 +2947,7 @@ Page {
                                 id: itemRoot
                                 dividerVisible: false
                                 highlightAppearance: HighlightAppearance.None
+                                implicitLayoutAnimationsEnabled: false
                                 focusPolicy: FocusPolicy.KeyAndTouch
                                 navigation.focusPolicy: NavigationFocusPolicy.Focusable
 
@@ -2124,6 +2962,8 @@ Page {
 
                                 visible: rowVisible
                                 preferredHeight: rowVisible ? 112 : 0
+                                minHeight: rowVisible ? 112 : 0
+                                maxHeight: rowVisible ? 112 : 0
                                 onFocusedChanged: {
                                     if (focused && rowVisible) {
                                         itemRoot.ListItem.view.focusIndexPath(itemRoot.ListItem.indexPath)
@@ -2131,6 +2971,7 @@ Page {
                                 }
 
                                 Container {
+                                    implicitLayoutAnimationsEnabled: false
                                     background: itemRoot.rowFocused ? Color.create("#1d1d1d") : Color.create("#090909")
                                     horizontalAlignment: HorizontalAlignment.Fill
                                     topPadding: 0
@@ -2163,7 +3004,11 @@ Page {
 
                                         Container {
                                             preferredWidth: 86
+                                            minWidth: 86
+                                            maxWidth: 86
                                             preferredHeight: 86
+                                            minHeight: 86
+                                            maxHeight: 86
                                             leftMargin: 12
                                             verticalAlignment: VerticalAlignment.Center
                                             clipContentToBounds: true
@@ -2171,6 +3016,7 @@ Page {
                                             }
 
                                             ImageView {
+                                                implicitLayoutAnimationsEnabled: false
                                                 preferredWidth: 86
                                                 preferredHeight: 86
                                                 imageSource: (ListItemData.avatarSource && ListItemData.avatarSource.length > 0)
@@ -2220,9 +3066,10 @@ Page {
                                                     }
                                                 }
 
-                                                ImageView {
-                                                    visible: ListItemData.muted
-                                                    imageSource: "asset:///icons/mute.png"
+                                            ImageView {
+                                                visible: ListItemData.muted
+                                                implicitLayoutAnimationsEnabled: false
+                                                imageSource: "asset:///icons/mute.png"
                                                     preferredWidth: 42
                                                     preferredHeight: 42
                                                     verticalAlignment: VerticalAlignment.Center
@@ -2254,6 +3101,7 @@ Page {
 
                                             ImageView {
                                                 visible: ListItemData.lastOutgoing
+                                                implicitLayoutAnimationsEnabled: false
                                                 imageSource: "asset:///icons/check_double.png"
                                                 preferredWidth: 58
                                                 preferredHeight: 34
@@ -2392,7 +3240,8 @@ Page {
                     defaultImageSource: "asset:///icons/compose.png"
                     pressedImageSource: "asset:///icons/compose.png"
                     onClicked: {
-                        openComposeMenu()
+                        activateTopTab(0)
+                        localStatus = "연락처에서 새 대화를 시작해 주세요."
                     }
                 }
             }
@@ -2718,7 +3567,7 @@ Page {
 
         Container {
             id: chatPane
-            visible: authorized && screen == "chat"
+            visible: mainAvailable && screen == "chat"
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
             layoutProperties: StackLayoutProperties {
@@ -2729,6 +3578,7 @@ Page {
 
             Container {
                 id: chatContent
+                enabled: !page.attachmentMenuOpen
                 horizontalAlignment: HorizontalAlignment.Fill
                 verticalAlignment: VerticalAlignment.Fill
                 layout: StackLayout {
@@ -2736,8 +3586,13 @@ Page {
 
             ListView {
                 id: messageList
+                property string focusedMessageId: page.focusedMessageId
+                function focusIndexPath(indexPath) {
+                    page.focusMessageInList(indexPath, messageList, dataModel)
+                }
                 dataModel: messageModel
                 stickToEdgePolicy: ListViewStickToEdgePolicy.End
+                focusPolicy: FocusPolicy.KeyAndTouch
                 horizontalAlignment: HorizontalAlignment.Fill
                 verticalAlignment: VerticalAlignment.Fill
                 layoutProperties: StackLayoutProperties {
@@ -2745,10 +3600,23 @@ Page {
                 }
 
                 onCreationCompleted: {
-                    page.scrollMessagesToBottom()
+                    page.requestMessageScrollToBottom("list_created", 4)
+                }
+
+                onActivationChanged: {
+                    if (active) {
+                        focusIndexPath(indexPath)
+                    }
+                }
+
+                onSelectionChanged: {
+                    if (selected) {
+                        page.focusMessage(indexPath, dataModel)
+                    }
                 }
 
                 onTriggered: {
+                    focusIndexPath(indexPath)
                     page.handleMessageMediaAction(dataModel.data(indexPath))
                 }
 
@@ -2763,8 +3631,23 @@ Page {
                             focusPolicy: FocusPolicy.KeyAndTouch
                             navigation.focusPolicy: NavigationFocusPolicy.Focusable
 
+                            property bool rowFocused: messageRoot.focused
+                                    || messageRoot.ListItem.active
+                                    || messageRoot.ListItem.selected
+                                    || ListItemData.messageId == messageRoot.ListItem.view.focusedMessageId
+
+                            onFocusedChanged: {
+                                if (focused) {
+                                    messageRoot.ListItem.view.focusIndexPath(messageRoot.ListItem.indexPath)
+                                }
+                            }
+
+                            onCreationCompleted: {
+                                page.logPhotoRowDelegateState(ListItemData, "root_created")
+                            }
+
                             Container {
-                                background: Color.create("#050505")
+                                background: messageRoot.rowFocused ? Color.create("#0d0d0d") : Color.create("#050505")
                                 leftPadding: ListItemData.outgoing ? 98 : 14
                                 rightPadding: ListItemData.outgoing ? 14 : 98
                                 topPadding: 6
@@ -2824,7 +3707,18 @@ Page {
                                 }
 
                                 Container {
-                                    background: ListItemData.outgoing ? Color.create("#2f6dff") : Color.create("#101010")
+                                    visible: messageRoot.rowFocused && ListItemData.outgoing === true
+                                    preferredWidth: 6
+                                    minWidth: 6
+                                    maxWidth: 6
+                                    background: Color.White
+                                    verticalAlignment: VerticalAlignment.Fill
+                                }
+
+                                Container {
+                                    background: messageRoot.rowFocused
+                                            ? (ListItemData.outgoing ? Color.create("#263b66") : Color.create("#1c1c1c"))
+                                            : (ListItemData.outgoing ? Color.create("#1b2f55") : Color.create("#101010"))
                                     leftPadding: 16
                                     rightPadding: 16
                                     topPadding: 10
@@ -2832,6 +3726,8 @@ Page {
                                     horizontalAlignment: ListItemData.outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
                                     verticalAlignment: VerticalAlignment.Center
                                     maxWidth: page.messageBubbleMaxWidth(ListItemData.outgoing)
+                                    layout: StackLayout {
+                                    }
 
                                         Label {
                                             visible: ListItemData.showSenderName && ListItemData.sender && ListItemData.sender.length > 0
@@ -2851,7 +3747,7 @@ Page {
                                             rightPadding: 9
                                             topPadding: 6
                                             bottomPadding: 6
-                                            background: ListItemData.outgoing ? Color.create("#2459d6") : Color.create("#241a22")
+                                            background: ListItemData.outgoing ? Color.create("#172847") : Color.create("#241a22")
                                             horizontalAlignment: HorizontalAlignment.Fill
                                             layout: StackLayout {
                                                 orientation: LayoutOrientation.LeftToRight
@@ -2889,41 +3785,323 @@ Page {
                                         }
 
                                         Container {
-                                            visible: ListItemData.mediaType == "photo"
+                                            visible: ListItemData.photoThumbCount && ListItemData.photoThumbCount > 0
                                             topMargin: 4
                                             bottomMargin: ListItemData.text && ListItemData.text.length > 0 ? 8 : 2
-                                            horizontalAlignment: HorizontalAlignment.Fill
-                                            minHeight: 180
-                                            preferredHeight: 300
-                                            layout: DockLayout {
+                                            horizontalAlignment: HorizontalAlignment.Left
+                                            layout: StackLayout {
                                             }
 
-                                            ImageView {
-                                                visible: ListItemData.mediaSource && ListItemData.mediaSource.length > 0
-                                                imageSource: ListItemData.mediaSource
-                                                horizontalAlignment: HorizontalAlignment.Fill
-                                                verticalAlignment: VerticalAlignment.Fill
-                                                scalingMethod: ScalingMethod.AspectFit
+                                            onCreationCompleted: {
+                                                page.logPhotoLayoutState(ListItemData, "created")
+                                            }
+
+                                            onVisibleChanged: {
+                                                if (visible) {
+                                                    page.logPhotoLayoutState(ListItemData, "visible")
+                                                }
                                             }
 
                                             Container {
-                                                visible: !(ListItemData.mediaSource && ListItemData.mediaSource.length > 0)
-                                                background: Color.create(ListItemData.outgoing ? "#255bd3" : "#1c1c1c")
-                                                horizontalAlignment: HorizontalAlignment.Fill
-                                                verticalAlignment: VerticalAlignment.Fill
-                                                layout: DockLayout {
+                                                visible: ListItemData.photoThumbSource0 && ListItemData.photoThumbSource0.length > 0
+                                                layout: StackLayout {
+                                                    orientation: LayoutOrientation.LeftToRight
                                                 }
 
-                                                Label {
-                                                    text: "사진"
-                                                    horizontalAlignment: HorizontalAlignment.Center
-                                                    verticalAlignment: VerticalAlignment.Center
-                                                    textStyle.color: Color.create("#a8a8a8")
-                                                    textStyle.base: pretendardTextStyle.style
-                                                    textStyle.fontSize: FontSize.Small
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource0 && ListItemData.photoThumbSource0.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource0 ? ListItemData.photoThumbSource0 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource1 && ListItemData.photoThumbSource1.length > 0
+                                                    preferredWidth: 15
+                                                    minWidth: 15
+                                                    maxWidth: 15
+                                                    preferredHeight: 90
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource1 && ListItemData.photoThumbSource1.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource1 ? ListItemData.photoThumbSource1 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource2 && ListItemData.photoThumbSource2.length > 0
+                                                    preferredWidth: 15
+                                                    minWidth: 15
+                                                    maxWidth: 15
+                                                    preferredHeight: 90
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource2 && ListItemData.photoThumbSource2.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource2 ? ListItemData.photoThumbSource2 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource3 && ListItemData.photoThumbSource3.length > 0
+                                                    preferredWidth: 15
+                                                    minWidth: 15
+                                                    maxWidth: 15
+                                                    preferredHeight: 90
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource3 && ListItemData.photoThumbSource3.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource3 ? ListItemData.photoThumbSource3 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+                                            }
+
+                                            Container {
+                                                visible: ListItemData.photoThumbSource4 && ListItemData.photoThumbSource4.length > 0
+                                                topMargin: 15
+                                                layout: StackLayout {
+                                                    orientation: LayoutOrientation.LeftToRight
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource4 && ListItemData.photoThumbSource4.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource4 ? ListItemData.photoThumbSource4 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource5 && ListItemData.photoThumbSource5.length > 0
+                                                    preferredWidth: 15
+                                                    minWidth: 15
+                                                    maxWidth: 15
+                                                    preferredHeight: 90
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource5 && ListItemData.photoThumbSource5.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource5 ? ListItemData.photoThumbSource5 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource6 && ListItemData.photoThumbSource6.length > 0
+                                                    preferredWidth: 15
+                                                    minWidth: 15
+                                                    maxWidth: 15
+                                                    preferredHeight: 90
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource6 && ListItemData.photoThumbSource6.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource6 ? ListItemData.photoThumbSource6 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource7 && ListItemData.photoThumbSource7.length > 0
+                                                    preferredWidth: 15
+                                                    minWidth: 15
+                                                    maxWidth: 15
+                                                    preferredHeight: 90
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource7 && ListItemData.photoThumbSource7.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource7 ? ListItemData.photoThumbSource7 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+                                            }
+
+                                            Container {
+                                                visible: ListItemData.photoThumbSource8 && ListItemData.photoThumbSource8.length > 0
+                                                topMargin: 15
+                                                layout: StackLayout {
+                                                    orientation: LayoutOrientation.LeftToRight
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource8 && ListItemData.photoThumbSource8.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource8 ? ListItemData.photoThumbSource8 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource9 && ListItemData.photoThumbSource9.length > 0
+                                                    preferredWidth: 15
+                                                    minWidth: 15
+                                                    maxWidth: 15
+                                                    preferredHeight: 90
+                                                }
+
+                                                Container {
+                                                    visible: ListItemData.photoThumbSource9 && ListItemData.photoThumbSource9.length > 0
+                                                    preferredWidth: 90
+                                                    minWidth: 90
+                                                    maxWidth: 90
+                                                    preferredHeight: 90
+                                                    minHeight: 90
+                                                    maxHeight: 90
+                                                    clipContentToBounds: true
+                                                    layout: DockLayout {
+                                                    }
+
+                                                    ImageView {
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        imageSource: ListItemData.photoThumbSource9 ? ListItemData.photoThumbSource9 : ""
+                                                        scalingMethod: ScalingMethod.AspectFill
+                                                    }
                                                 }
                                             }
                                         }
+
 
                                         Container {
                                             visible: ListItemData.mediaType == "document"
@@ -2941,7 +4119,7 @@ Page {
                                                 preferredHeight: 56
                                                 minWidth: 56
                                                 maxWidth: 56
-                                                background: Color.create("#3e8bff")
+                                                background: Color.create(ListItemData.outgoing ? "#274a78" : "#3e8bff")
                                                 verticalAlignment: VerticalAlignment.Center
                                                 layout: DockLayout {
                                                 }
@@ -2966,7 +4144,7 @@ Page {
                                                 Label {
                                                     text: ListItemData.fileName && ListItemData.fileName.length > 0 ? ListItemData.fileName : "파일"
                                                     multiline: false
-                                                    textStyle.color: Color.create("#3e8bff")
+                                                    textStyle.color: Color.create(ListItemData.outgoing ? "#d9e6ff" : "#3e8bff")
                                                     textStyle.base: pretendardTextStyle.style
                                                     textStyle.fontSize: FontSize.Small
                                                 }
@@ -3043,6 +4221,8 @@ Page {
 
                                         Label {
                                             visible: ListItemData.text && ListItemData.text.length > 0
+                                            preferredWidth: page.messageTextWidth(ListItemData)
+                                            maxWidth: page.messageTextWidth(ListItemData)
                                             text: ListItemData.text
                                             multiline: true
                                             textStyle.color: Color.White
@@ -3053,10 +4233,19 @@ Page {
                                         Label {
                                             text: ListItemData.dateText
                                             horizontalAlignment: HorizontalAlignment.Right
-                                            textStyle.color: ListItemData.outgoing ? Color.create("#d9e6ff") : Color.create("#8f8f8f")
+                                            textStyle.color: ListItemData.outgoing ? Color.create("#c9d6ef") : Color.create("#8f8f8f")
                                             textStyle.base: pretendardTextStyle.style
                                             textStyle.fontSize: FontSize.XXSmall
                                         }
+                                }
+
+                                Container {
+                                    visible: messageRoot.rowFocused && ListItemData.outgoing !== true
+                                    preferredWidth: 6
+                                    minWidth: 6
+                                    maxWidth: 6
+                                    background: Color.White
+                                    verticalAlignment: VerticalAlignment.Fill
                                 }
 
                                 Container {
@@ -3082,6 +4271,83 @@ Page {
                 }
 
                 Container {
+                    visible: page.hasPendingAttachment()
+                    background: Color.create("#151515")
+                    leftPadding: 10
+                    rightPadding: 8
+                    topPadding: 7
+                    bottomPadding: 7
+                    bottomMargin: 6
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+
+                    ImageView {
+                        preferredWidth: 52
+                        preferredHeight: 52
+                        imageSource: page.pendingAttachmentPreviewSource()
+                        verticalAlignment: VerticalAlignment.Center
+                        scalingMethod: ScalingMethod.AspectFill
+                    }
+
+                    Container {
+                        visible: page.pendingPhotoCount() > 1
+                        preferredWidth: 34
+                        preferredHeight: 26
+                        leftMargin: 6
+                        verticalAlignment: VerticalAlignment.Center
+                        background: Color.create("#cc000000")
+                        layout: DockLayout {
+                        }
+
+                        Label {
+                            text: "+" + (page.pendingPhotoCount() - 1)
+                            horizontalAlignment: HorizontalAlignment.Center
+                            verticalAlignment: VerticalAlignment.Center
+                            textStyle.color: Color.White
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XXSmall
+                        }
+                    }
+
+                    Container {
+                        leftMargin: 10
+                        verticalAlignment: VerticalAlignment.Center
+                        layoutProperties: StackLayoutProperties {
+                            spaceQuota: 1
+                        }
+
+                        Label {
+                            text: page.pendingAttachmentTitle()
+                            textStyle.color: Color.White
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XXSmall
+                            multiline: false
+                        }
+
+                        Label {
+                            text: page.pendingAttachmentSubtitle()
+                            textStyle.color: Color.create("#9a9a9a")
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XXSmall
+                            multiline: false
+                        }
+                    }
+
+                    ImageButton {
+                        preferredWidth: 38
+                        preferredHeight: 38
+                        defaultImageSource: "asset:///icons/close.png"
+                        pressedImageSource: "asset:///icons/close.png"
+                        verticalAlignment: VerticalAlignment.Center
+                        onClicked: {
+                            page.clearPendingAttachment()
+                        }
+                    }
+                }
+
+                Container {
                     layout: StackLayout {
                         orientation: LayoutOrientation.LeftToRight
                     }
@@ -3100,11 +4366,11 @@ Page {
                     ImageButton {
                         preferredWidth: 50
                         preferredHeight: 50
-                        defaultImageSource: "asset:///icons/file.png"
-                        pressedImageSource: "asset:///icons/file.png"
+                        defaultImageSource: "asset:///icons/paperclip.png"
+                        pressedImageSource: "asset:///icons/paperclip.png"
                         verticalAlignment: VerticalAlignment.Center
                         onClicked: {
-                            localStatus = "첨부 기능은 준비 중입니다."
+                            page.openAttachmentMenu()
                         }
                     }
 
@@ -3165,6 +4431,337 @@ Page {
                 }
             }
 
+            }
+
+            Container {
+                id: attachmentMenuOverlay
+                visible: page.attachmentMenuOpen
+                focusPolicy: FocusPolicy.None
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+                layout: DockLayout {
+                }
+                onVisibleChanged: {
+                    if (visible) {
+                        page.focusAttachmentMenuAction("photo")
+                    }
+                }
+
+                Container {
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    background: Color.create("#000000")
+                    opacity: 0.35
+                    onTouch: {
+                        if (event.touchType == TouchType.Up) {
+                            page.closeAttachmentMenu()
+                        }
+                    }
+                }
+
+                Container {
+                    background: Color.create("#050505")
+                    horizontalAlignment: HorizontalAlignment.Left
+                    verticalAlignment: VerticalAlignment.Bottom
+                    leftMargin: 12
+                    bottomMargin: 84
+                    preferredWidth: 328
+                    maxWidth: 328
+                    leftPadding: 0
+                    rightPadding: 0
+                    topPadding: 8
+                    bottomPadding: 8
+                    layout: StackLayout {
+                    }
+
+                    Container {
+                        id: attachmentPhotoMenuItem
+                        property bool rowFocused: attachmentPhotoMenuItem.focused
+                        preferredHeight: 76
+                        background: Color.create("#050505")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        focusPolicy: FocusPolicy.KeyAndTouch
+                        navigation.focusPolicy: NavigationFocusPolicy.Focusable
+                        leftPadding: 0
+                        rightPadding: 18
+                        topPadding: 8
+                        bottomPadding: 8
+                        layout: StackLayout {
+                            orientation: LayoutOrientation.LeftToRight
+                        }
+
+                        Container {
+                            preferredWidth: 0
+                            background: Color.Transparent
+                            verticalAlignment: VerticalAlignment.Fill
+                        }
+
+                        ImageView {
+                            preferredWidth: 42
+                            preferredHeight: 42
+                            leftMargin: 18
+                            imageSource: "asset:///icons/photo.png"
+                            verticalAlignment: VerticalAlignment.Center
+                        }
+
+                        Container {
+                            leftMargin: 16
+                            verticalAlignment: VerticalAlignment.Center
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+
+                            Label {
+                                text: "사진"
+                                textStyle.color: Color.White
+                                textStyle.base: pretendardTextStyle.style
+                                textStyle.fontWeight: FontWeight.Normal
+                                textStyle.fontSize: FontSize.Small
+                                multiline: false
+                            }
+                        }
+
+                        onTouch: {
+                            if (event.touchType == TouchType.Up) {
+                                page.focusAttachmentMenuAction("photo")
+                                page.activateAttachmentMenuAction("photo")
+                            }
+                        }
+                        onFocusedChanged: {
+                            if (focused) {
+                                page.focusedAttachmentMenuAction = "photo"
+                            }
+                        }
+                        gestureHandlers: [
+                            TapHandler {
+                                onTapped: {
+                                    page.focusAttachmentMenuAction("photo")
+                                    page.activateAttachmentMenuAction("photo")
+                                }
+                            }
+                        ]
+                        shortcuts: [
+                            Shortcut {
+                                key: "Enter"
+                                onTriggered: {
+                                    page.activateAttachmentMenuAction("photo")
+                                }
+                            },
+                            Shortcut {
+                                key: "Space"
+                                onTriggered: {
+                                    page.activateAttachmentMenuAction("photo")
+                                }
+                            }
+                        ]
+                        keyListeners: [
+                            KeyListener {
+                                onKeyPressed: {
+                                    if (page.handleAttachmentMenuKey(event.key)) {
+                                        event.accepted = true
+                                    }
+                                }
+                                onKeyReleased: {
+                                    if (page.handleAttachmentMenuConfirmKey(event.key)) {
+                                        event.accepted = true
+                                    }
+                                }
+                            }
+                        ]
+                    }
+
+                    Container {
+                        id: attachmentFileMenuItem
+                        property bool rowFocused: attachmentFileMenuItem.focused
+                        preferredHeight: 76
+                        background: Color.create("#050505")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        focusPolicy: FocusPolicy.KeyAndTouch
+                        navigation.focusPolicy: NavigationFocusPolicy.Focusable
+                        leftPadding: 0
+                        rightPadding: 18
+                        topPadding: 8
+                        bottomPadding: 8
+                        layout: StackLayout {
+                            orientation: LayoutOrientation.LeftToRight
+                        }
+
+                        Container {
+                            preferredWidth: 0
+                            background: Color.Transparent
+                            verticalAlignment: VerticalAlignment.Fill
+                        }
+
+                        ImageView {
+                            preferredWidth: 42
+                            preferredHeight: 42
+                            leftMargin: 18
+                            imageSource: "asset:///icons/paperclip.png"
+                            verticalAlignment: VerticalAlignment.Center
+                        }
+
+                        Container {
+                            leftMargin: 16
+                            verticalAlignment: VerticalAlignment.Center
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+
+                            Label {
+                                text: "파일"
+                                textStyle.color: Color.White
+                                textStyle.base: pretendardTextStyle.style
+                                textStyle.fontWeight: FontWeight.Normal
+                                textStyle.fontSize: FontSize.Small
+                                multiline: false
+                            }
+                        }
+
+                        onTouch: {
+                            if (event.touchType == TouchType.Up) {
+                                page.focusAttachmentMenuAction("file")
+                                page.activateAttachmentMenuAction("file")
+                            }
+                        }
+                        onFocusedChanged: {
+                            if (focused) {
+                                page.focusedAttachmentMenuAction = "file"
+                            }
+                        }
+                        gestureHandlers: [
+                            TapHandler {
+                                onTapped: {
+                                    page.focusAttachmentMenuAction("file")
+                                    page.activateAttachmentMenuAction("file")
+                                }
+                            }
+                        ]
+                        shortcuts: [
+                            Shortcut {
+                                key: "Enter"
+                                onTriggered: {
+                                    page.activateAttachmentMenuAction("file")
+                                }
+                            },
+                            Shortcut {
+                                key: "Space"
+                                onTriggered: {
+                                    page.activateAttachmentMenuAction("file")
+                                }
+                            }
+                        ]
+                        keyListeners: [
+                            KeyListener {
+                                onKeyPressed: {
+                                    if (page.handleAttachmentMenuKey(event.key)) {
+                                        event.accepted = true
+                                    }
+                                }
+                                onKeyReleased: {
+                                    if (page.handleAttachmentMenuConfirmKey(event.key)) {
+                                        event.accepted = true
+                                    }
+                                }
+                            }
+                        ]
+                    }
+
+                    Container {
+                        id: attachmentVideoMenuItem
+                        property bool rowFocused: attachmentVideoMenuItem.focused
+                        preferredHeight: 76
+                        background: Color.create("#050505")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        focusPolicy: FocusPolicy.KeyAndTouch
+                        navigation.focusPolicy: NavigationFocusPolicy.Focusable
+                        leftPadding: 0
+                        rightPadding: 18
+                        topPadding: 8
+                        bottomPadding: 8
+                        layout: StackLayout {
+                            orientation: LayoutOrientation.LeftToRight
+                        }
+
+                        Container {
+                            preferredWidth: 0
+                            background: Color.Transparent
+                            verticalAlignment: VerticalAlignment.Fill
+                        }
+
+                        ImageView {
+                            preferredWidth: 42
+                            preferredHeight: 42
+                            leftMargin: 18
+                            imageSource: "asset:///icons/video.png"
+                            verticalAlignment: VerticalAlignment.Center
+                        }
+
+                        Container {
+                            leftMargin: 16
+                            verticalAlignment: VerticalAlignment.Center
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+
+                            Label {
+                                text: "동영상"
+                                textStyle.color: Color.White
+                                textStyle.base: pretendardTextStyle.style
+                                textStyle.fontWeight: FontWeight.Normal
+                                textStyle.fontSize: FontSize.Small
+                                multiline: false
+                            }
+                        }
+
+                        onTouch: {
+                            if (event.touchType == TouchType.Up) {
+                                page.focusAttachmentMenuAction("video")
+                                page.activateAttachmentMenuAction("video")
+                            }
+                        }
+                        onFocusedChanged: {
+                            if (focused) {
+                                page.focusedAttachmentMenuAction = "video"
+                            }
+                        }
+                        gestureHandlers: [
+                            TapHandler {
+                                onTapped: {
+                                    page.focusAttachmentMenuAction("video")
+                                    page.activateAttachmentMenuAction("video")
+                                }
+                            }
+                        ]
+                        shortcuts: [
+                            Shortcut {
+                                key: "Enter"
+                                onTriggered: {
+                                    page.activateAttachmentMenuAction("video")
+                                }
+                            },
+                            Shortcut {
+                                key: "Space"
+                                onTriggered: {
+                                    page.activateAttachmentMenuAction("video")
+                                }
+                            }
+                        ]
+                        keyListeners: [
+                            KeyListener {
+                                onKeyPressed: {
+                                    if (page.handleAttachmentMenuKey(event.key)) {
+                                        event.accepted = true
+                                    }
+                                }
+                                onKeyReleased: {
+                                    if (page.handleAttachmentMenuConfirmKey(event.key)) {
+                                        event.accepted = true
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
             }
 
         }
@@ -3447,6 +5044,15 @@ Page {
                         }
 
                         Button {
+                            text: "저장된 대화 데이터 삭제"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                app.logUiEvent("clear_cached_data_requested")
+                                clearCachedDataDialog.show()
+                            }
+                        }
+
+                        Button {
                             text: "로그아웃"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
@@ -3482,7 +5088,7 @@ Page {
         }
 
         Container {
-            visible: page.localStatus.length > 0
+            visible: false
             background: Color.create("#050505")
             leftPadding: 16
             rightPadding: 16

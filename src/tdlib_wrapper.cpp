@@ -703,6 +703,30 @@ std::string reaction_type_emoji_json(const std::string &emoji)
     return "{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"" + json_escape(emoji) + "\"}";
 }
 
+std::string input_file_local_json(const std::string &path)
+{
+    return "{\"@type\":\"inputFileLocal\",\"path\":\"" + json_escape(path) + "\"}";
+}
+
+std::string input_photo_local_json(const std::string &path)
+{
+    return "{\"@type\":\"inputPhoto\",\"photo\":" + input_file_local_json(path)
+            + ",\"thumbnail\":null,\"video\":null,\"added_sticker_file_ids\":[],\"width\":0,\"height\":0}";
+}
+
+std::string input_document_local_json(const std::string &path)
+{
+    return "{\"@type\":\"inputDocument\",\"document\":" + input_file_local_json(path)
+            + ",\"thumbnail\":null,\"disable_content_type_detection\":false}";
+}
+
+std::string input_video_local_json(const std::string &path)
+{
+    return "{\"@type\":\"inputVideo\",\"video\":" + input_file_local_json(path)
+            + ",\"thumbnail\":null,\"cover\":null,\"start_timestamp\":0,\"added_sticker_file_ids\":[]"
+            + ",\"duration\":0,\"width\":0,\"height\":0,\"supports_streaming\":true}";
+}
+
 void parse_optional_reply_arg(const std::vector<std::string> &parts, size_t first_payload_index,
         long long *reply_id, size_t *payload_index)
 {
@@ -829,6 +853,28 @@ long long file_id_from_file_object(const std::string &object)
     return 0;
 }
 
+std::string file_local_path_from_file_object(const std::string &object)
+{
+    std::string local = json_object_value(object, "local");
+    std::string path = json_string_value(local, "path");
+    if (!path.empty()) {
+        return path;
+    }
+
+    const char *keys[] = { "file", "document", "voice", "video", "animation", "thumbnail" };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        std::string file = json_object_value(object, keys[i]);
+        if (file.empty()) {
+            continue;
+        }
+        path = file_local_path_from_file_object(file);
+        if (!path.empty()) {
+            return path;
+        }
+    }
+    return std::string();
+}
+
 long long file_size_from_file_object(const std::string &object)
 {
     bool ok = false;
@@ -850,6 +896,27 @@ long long file_size_from_file_object(const std::string &object)
         }
     }
     return 0;
+}
+
+std::string best_photo_local_path(const std::string &photo)
+{
+    std::string best_path;
+    int best_area = -1;
+    std::vector<std::string> sizes = json_objects_from_array(json_array_value(photo, "sizes"));
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        bool ok_w = false;
+        bool ok_h = false;
+        const int width = static_cast<int>(json_integer_value(sizes[i], "width", &ok_w));
+        const int height = static_cast<int>(json_integer_value(sizes[i], "height", &ok_h));
+        const int area = ok_w && ok_h ? width * height : 0;
+        std::string file = json_object_value(sizes[i], "photo");
+        const std::string path = file.empty() ? std::string() : file_local_path_from_file_object(file);
+        if (!path.empty() && area >= best_area) {
+            best_area = area;
+            best_path = path;
+        }
+    }
+    return best_path;
 }
 
 long long best_photo_file_id(const std::string &photo)
@@ -908,6 +975,16 @@ std::string preview_document_file_name(const std::string &preview)
 long long preview_document_file_size(const std::string &preview)
 {
     return preview.empty() ? 0 : file_size_from_file_object(json_object_value(preview, "document"));
+}
+
+std::string preview_photo_local_path(const std::string &preview)
+{
+    return preview.empty() ? std::string() : best_photo_local_path(json_object_value(preview, "photo"));
+}
+
+std::string preview_document_local_path(const std::string &preview)
+{
+    return preview.empty() ? std::string() : file_local_path_from_file_object(json_object_value(preview, "document"));
 }
 
 long long message_file_id(const std::string &message)
@@ -982,6 +1059,44 @@ long long message_file_size(const std::string &message)
     return 0;
 }
 
+std::string message_media_local_path(const std::string &message)
+{
+    std::string content = json_object_value(message, "content");
+    const std::string type = json_string_value(content, "@type");
+    if (type == "messagePhoto") {
+        return best_photo_local_path(json_object_value(content, "photo"));
+    }
+    if (type == "messageDocument") {
+        return file_local_path_from_file_object(json_object_value(content, "document"));
+    }
+    if (type == "messageVoiceNote") {
+        return file_local_path_from_file_object(json_object_value(content, "voice_note"));
+    }
+    if (type == "messageVideoNote") {
+        return file_local_path_from_file_object(json_object_value(content, "video_note"));
+    }
+    if (type == "messageVideo") {
+        return file_local_path_from_file_object(json_object_value(content, "video"));
+    }
+    if (type == "messageAnimation") {
+        return file_local_path_from_file_object(json_object_value(content, "animation"));
+    }
+    if (type == "messageText") {
+        const std::string preview = message_link_preview_object(content);
+        std::string path = preview_photo_local_path(preview);
+        if (!path.empty()) {
+            return path;
+        }
+        return preview_document_local_path(preview);
+    }
+    return std::string();
+}
+
+std::string local_media_source_for_path(const std::string &path)
+{
+    return path.empty() ? std::string() : "file://" + path;
+}
+
 std::string message_media_type(const std::string &message, const std::string &content_type)
 {
     if (content_type == "messagePhoto") {
@@ -1050,6 +1165,9 @@ std::string make_message_event(const std::string &message, const char *event_typ
     const std::string file_name = message_file_name(message);
     const long long file_size = message_file_size(message);
     const std::string media_type = message_media_type(message, content_type);
+    const std::string media_local_path = message_media_local_path(message);
+    bool album_ok = false;
+    const long long media_album_id = json_integer_value(message, "media_album_id", &album_ok);
 
     std::string out = "{\"type\":\"";
     out += event_type;
@@ -1109,6 +1227,17 @@ std::string make_message_event(const std::string &message, const char *event_typ
         out += ",\"media_type\":\"";
         out += media_type;
         out += "\"";
+    }
+    if (!media_local_path.empty()) {
+        out += ",\"media_source\":\"";
+        out += json_escape(local_media_source_for_path(media_local_path));
+        out += "\",\"media_local_path\":\"";
+        out += json_escape(media_local_path);
+        out += "\"";
+    }
+    if (album_ok && media_album_id != 0) {
+        out += ",\"media_album_id\":";
+        out += std::to_string(media_album_id);
     }
     out += "}";
     return out;
@@ -1223,6 +1352,22 @@ std::vector<std::string> split_words(const std::string &line)
             ++pos;
         }
         out.push_back(line.substr(start, pos - start));
+    }
+    return out;
+}
+
+std::vector<std::string> split_char(const std::string &text, char separator)
+{
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t pos = text.find(separator, start);
+        const size_t end = pos == std::string::npos ? text.size() : pos;
+        out.push_back(text.substr(start, end - start));
+        if (pos == std::string::npos) {
+            break;
+        }
+        start = pos + 1;
     }
     return out;
 }
@@ -2177,6 +2322,18 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (extra.compare(0, 10, "sendalbum:") == 0 && type == "messages") {
+        const std::vector<std::string> messages = json_objects_from_array(json_array_value(json, "messages"));
+        emit_event("{\"type\":\"send_album_ok\",\"chat_id\":" + extra.substr(10)
+                + ",\"count\":" + std::to_string(messages.size()) + "}");
+        for (size_t i = 0; i < messages.size(); ++i) {
+            request_sender_details_for_message(api, client, messages[i]);
+            request_reply_preview_for_message(api, client, messages[i]);
+            emit_event(make_message_event(messages[i], "message_new"));
+        }
+        return;
+    }
+
     if (extra.compare(0, 9, "download:") == 0 && type == "file") {
         emit_file_event(json);
         return;
@@ -2502,6 +2659,84 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + formatted_text_json(body) + ",\"disable_web_page_preview\":false,\"clear_draft\":false}"
                 + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
         write_stdout_line("OK send");
+    } else if (cmd == "sendphoto64" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        long long reply_id = 0;
+        size_t path_index = 2;
+        parse_optional_reply_arg(parts, 2, &reply_id, &path_index);
+        if (path_index >= parts.size()) {
+            write_stdout_line("ERR usage sendphoto64 <chat_id> [reply_to_message_id] <base64_utf8_path> [base64_utf8_caption]");
+            return;
+        }
+        std::string path;
+        std::string caption;
+        if (!base64_decode(parts[path_index], &path)) {
+            write_stdout_line("ERR sendphoto64 bad_base64_path");
+            return;
+        }
+        if (path_index + 1 < parts.size() && !base64_decode(parts[path_index + 1], &caption)) {
+            write_stdout_line("ERR sendphoto64 bad_base64_caption");
+            return;
+        }
+        if (!file_exists(path)) {
+            write_stdout_line("ERR sendphoto64 no_such_file");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"message_thread_id\":0,\"reply_to\":" + reply_to_json(reply_id)
+                + ",\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessagePhoto\",\"photo\":"
+                + input_photo_local_json(path) + ",\"caption\":" + formatted_text_json(caption)
+                + ",\"show_caption_above_media\":false,\"self_destruct_type\":null,\"has_spoiler\":false}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK sendphoto64");
+    } else if (cmd == "sendphotoalbum64" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const std::vector<std::string> encoded_paths = split_char(parts[2], ',');
+        std::vector<std::string> paths;
+        for (size_t i = 0; i < encoded_paths.size() && i < 10; ++i) {
+            if (encoded_paths[i].empty()) {
+                continue;
+            }
+            std::string path;
+            if (!base64_decode(encoded_paths[i], &path)) {
+                write_stdout_line("ERR sendphotoalbum64 bad_base64_path");
+                return;
+            }
+            if (!file_exists(path)) {
+                write_stdout_line("ERR sendphotoalbum64 no_such_file");
+                return;
+            }
+            paths.push_back(path);
+        }
+        if (paths.size() < 2) {
+            write_stdout_line("ERR sendphotoalbum64 need_2_to_10_photos");
+            return;
+        }
+        std::string caption;
+        if (parts.size() >= 4 && !base64_decode(parts[3], &caption)) {
+            write_stdout_line("ERR sendphotoalbum64 bad_base64_caption");
+            return;
+        }
+
+        std::string contents = "[";
+        for (size_t i = 0; i < paths.size(); ++i) {
+            if (i > 0) {
+                contents += ",";
+            }
+            contents += "{\"@type\":\"inputMessagePhoto\",\"photo\":";
+            contents += input_photo_local_json(paths[i]);
+            contents += ",\"caption\":";
+            contents += formatted_text_json(i == 0 ? caption : "");
+            contents += ",\"show_caption_above_media\":false,\"self_destruct_type\":null,\"has_spoiler\":false}";
+        }
+        contents += "]";
+
+        td_send_json(api, client, "{\"@type\":\"sendMessageAlbum\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"topic_id\":null,\"message_thread_id\":0,\"reply_to\":null,\"options\":null"
+                + ",\"input_message_contents\":" + contents
+                + ",\"@extra\":\"sendalbum:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK sendphotoalbum64");
     } else if (cmd == "sendfile64" && parts.size() >= 3) {
         const long long chat_id = atoll(parts[1].c_str());
         long long reply_id = 0;
@@ -2528,11 +2763,41 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         td_send_json(api, client, "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
                 + ",\"message_thread_id\":0,\"reply_to\":" + reply_to_json(reply_id)
                 + ",\"options\":null,\"reply_markup\":null"
-                + ",\"input_message_content\":{\"@type\":\"inputMessageDocument\",\"document\":{\"@type\":\"inputFileLocal\",\"path\":\""
-                + json_escape(path) + "\"},\"thumbnail\":null,\"disable_content_type_detection\":false,\"caption\":"
-                + formatted_text_json(caption) + "}"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageDocument\",\"document\":"
+                + input_document_local_json(path) + ",\"caption\":" + formatted_text_json(caption) + "}"
                 + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
         write_stdout_line("OK sendfile64");
+    } else if (cmd == "sendvideo64" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        long long reply_id = 0;
+        size_t path_index = 2;
+        parse_optional_reply_arg(parts, 2, &reply_id, &path_index);
+        if (path_index >= parts.size()) {
+            write_stdout_line("ERR usage sendvideo64 <chat_id> [reply_to_message_id] <base64_utf8_path> [base64_utf8_caption]");
+            return;
+        }
+        std::string path;
+        std::string caption;
+        if (!base64_decode(parts[path_index], &path)) {
+            write_stdout_line("ERR sendvideo64 bad_base64_path");
+            return;
+        }
+        if (path_index + 1 < parts.size() && !base64_decode(parts[path_index + 1], &caption)) {
+            write_stdout_line("ERR sendvideo64 bad_base64_caption");
+            return;
+        }
+        if (!file_exists(path)) {
+            write_stdout_line("ERR sendvideo64 no_such_file");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"message_thread_id\":0,\"reply_to\":" + reply_to_json(reply_id)
+                + ",\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageVideo\",\"video\":"
+                + input_video_local_json(path) + ",\"caption\":" + formatted_text_json(caption)
+                + ",\"show_caption_above_media\":false,\"self_destruct_type\":null,\"has_spoiler\":false}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK sendvideo64");
     } else if (cmd == "sendvoice64" && (parts.size() == 4 || parts.size() == 5)) {
         const long long chat_id = atoll(parts[1].c_str());
         long long reply_id = 0;

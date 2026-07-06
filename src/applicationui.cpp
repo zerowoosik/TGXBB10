@@ -17,6 +17,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QCryptographicHash>
+#include <QList>
 #include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -33,6 +34,7 @@
 #include <QVariant>
 #include <QVariantMap>
 
+#include <QtDeclarative/QDeclarativeError>
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 
@@ -62,6 +64,12 @@ const char *kTbbxApiEnvPath = "/accounts/1000/shared/misc/bb10-telegram-client/t
 const char *kContactSyncPreferencePath = "/accounts/1000/shared/misc/TGXBB10/contact_sync.pref";
 const char *kDefaultApiId = "37717856";
 const char *kDefaultApiHash = "60a867a49f1d55632f85afcb24b591e1";
+const int kBackendPollActiveMs = 300;
+const int kBackendPollIdleMs = 1500;
+const int kBackendPollBackgroundMs = 5000;
+const int kBackendPollIdleThreshold = 10;
+const int kMaxAlbumItems = 10;
+const int kMediaThumbSize = 96;
 const char *kNotificationSettingsOrg = "TGXBB10";
 const char *kNotificationSettingsApp = "TelegramXBB10";
 const char *kNotificationModeKey = "notifications/mode";
@@ -91,6 +99,8 @@ const int kDefaultDedupWindowDays = 14;
 const int kDefaultDedupMaxEntries = 2000;
 const int kWakeBackoffSeconds[] = { 5, 30, 120, 300 };
 const int kAvatarSize = 86;
+
+QString photoThumbSourceKey(int index);
 
 void appendMenuItem(ArrayDataModel *model, const char *title, const char *subtitle,
         const char *icon, const char *action)
@@ -183,9 +193,53 @@ private:
     QString m_result;
 };
 
+bool ensureAppDataDir(QString *error)
+{
+    const QString path = QString::fromLatin1(kLogDir);
+    QDir dir;
+    if (!dir.mkpath(path)) {
+        if (error) {
+            *error = QString::fromLatin1("mkpath failed: ") + path;
+        }
+        return false;
+    }
+
+    QFileInfo info(path);
+    if (!info.exists() || !info.isDir()) {
+        if (error) {
+            *error = QString::fromLatin1("not a directory: ") + path;
+        }
+        return false;
+    }
+
+    return true;
+}
+
+bool verifyAppDataDirWritable(QString *error)
+{
+    if (!ensureAppDataDir(error)) {
+        return false;
+    }
+
+    const QString probePath = QDir(QString::fromLatin1(kLogDir)).absoluteFilePath(QString::fromLatin1(".write_probe"));
+    QFile probe(probePath);
+    if (!probe.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (error) {
+            *error = QString::fromLatin1("write probe failed: ") + probe.errorString();
+        }
+        return false;
+    }
+    probe.write("ok\n");
+    probe.flush();
+    probe.close();
+    QFile::remove(probePath);
+    return true;
+}
+
 void ensureLogDir()
 {
-    QDir().mkpath(QString::fromLatin1(kLogDir));
+    QString ignoredError;
+    ensureAppDataDir(&ignoredError);
     QDir().mkpath(QString::fromLatin1(kExportLogDir));
 }
 
@@ -1048,7 +1102,9 @@ QString maskedDeviceId(const QString &deviceId)
 
 bool writeApiEnvFile(const QString &apiId, const QString &apiHash, QString *error)
 {
-    QDir().mkpath(QString::fromLatin1(kLogDir));
+    if (!verifyAppDataDirWritable(error)) {
+        return false;
+    }
 
     QFile file(QString::fromLatin1(kTgxApiEnvPath));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
@@ -1586,6 +1642,45 @@ QString debugBoolText(bool value)
     return value ? QString::fromLatin1("yes") : QString::fromLatin1("no");
 }
 
+QString debugLocalPathFromSource(const QString &source)
+{
+    const QString value = source.trimmed();
+    if (value.isEmpty()) {
+        return QString();
+    }
+    const QUrl sourceUrl(value);
+    if (sourceUrl.scheme() == QString::fromLatin1("file")) {
+        const QString path = sourceUrl.toLocalFile();
+        return path.isEmpty() ? value.mid(7) : path;
+    }
+    return value;
+}
+
+QString debugPathTail(const QString &path)
+{
+    QString value = path;
+    value.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    if (value.isEmpty()) {
+        return QString::fromLatin1("-");
+    }
+    const int maxLen = 96;
+    if (value.length() <= maxLen) {
+        return value;
+    }
+    return QString::fromLatin1("...") + value.right(maxLen);
+}
+
+QString debugSourcePath(const QVariantMap &row, const QString &key)
+{
+    return debugPathTail(debugLocalPathFromSource(row.value(key).toString()));
+}
+
+QString debugSourceExists(const QVariantMap &row, const QString &key)
+{
+    const QString path = debugLocalPathFromSource(row.value(key).toString());
+    return debugBoolText(!path.isEmpty() && QFileInfo(path).exists());
+}
+
 void appendMessageLayoutLog(ArrayDataModel *model, const QString &reason)
 {
     appendLog(QString::fromLatin1("MSG_LAYOUT_BEGIN reason=%1 rows=%2")
@@ -1600,7 +1695,7 @@ void appendMessageLayoutLog(ArrayDataModel *model, const QString &reason)
         const QVariantMap row = model->value(i).toMap();
         QString sender = row.value(QString::fromLatin1("sender")).toString();
         sender.replace(QLatin1Char('\n'), QLatin1Char(' '));
-        appendLog(QString::fromLatin1("MSG_LAYOUT row=%1 id=%2 date=%3 out=%4 senderKey=%5 sender=\"%6\" showName=%7 showAvatar=%8 photoId=%9 avatarSource=%10")
+        appendLog(QString::fromLatin1("MSG_LAYOUT row=%1 id=%2 date=%3 out=%4 senderKey=%5 sender=\"%6\" showName=%7 showAvatar=%8 photoId=%9 avatarSource=%10 media=%11 file=%12 source=%13 sourceExists=%14 sourcePath=%15 display=%16 displayExists=%17 displayPath=%18 album=%19 ready=%20 thumbs=%21 t0=%22 t0Exists=%23 t0Path=%24 t1=%25 t1Exists=%26 t1Path=%27 a0=%28 a0Exists=%29 a0Path=%30 a1=%31 a1Exists=%32 a1Path=%33")
                 .arg(i)
                 .arg(row.value(QString::fromLatin1("messageId")).toString())
                 .arg(row.value(QString::fromLatin1("dateValue")).toLongLong())
@@ -1610,7 +1705,30 @@ void appendMessageLayoutLog(ArrayDataModel *model, const QString &reason)
                 .arg(debugBoolText(row.value(QString::fromLatin1("showSenderName")).toBool()))
                 .arg(debugBoolText(row.value(QString::fromLatin1("showSenderAvatar")).toBool()))
                 .arg(row.value(QString::fromLatin1("senderPhotoSmallId")).toString())
-                .arg(debugBoolText(!row.value(QString::fromLatin1("senderAvatarSource")).toString().isEmpty())));
+                .arg(debugBoolText(!row.value(QString::fromLatin1("senderAvatarSource")).toString().isEmpty()))
+                .arg(row.value(QString::fromLatin1("mediaType")).toString())
+                .arg(row.value(QString::fromLatin1("fileId")).toString())
+                .arg(debugBoolText(!row.value(QString::fromLatin1("mediaSource")).toString().isEmpty()))
+                .arg(debugSourceExists(row, QString::fromLatin1("mediaSource")))
+                .arg(debugSourcePath(row, QString::fromLatin1("mediaSource")))
+                .arg(debugBoolText(!row.value(QString::fromLatin1("mediaDisplaySource")).toString().isEmpty()))
+                .arg(debugSourceExists(row, QString::fromLatin1("mediaDisplaySource")))
+                .arg(debugSourcePath(row, QString::fromLatin1("mediaDisplaySource")))
+                .arg(row.value(QString::fromLatin1("albumCount")).toInt())
+                .arg(row.value(QString::fromLatin1("albumReadyCount")).toInt())
+                .arg(row.value(QString::fromLatin1("photoThumbCount")).toInt())
+                .arg(debugBoolText(!row.value(photoThumbSourceKey(0)).toString().isEmpty()))
+                .arg(debugSourceExists(row, photoThumbSourceKey(0)))
+                .arg(debugSourcePath(row, photoThumbSourceKey(0)))
+                .arg(debugBoolText(!row.value(photoThumbSourceKey(1)).toString().isEmpty()))
+                .arg(debugSourceExists(row, photoThumbSourceKey(1)))
+                .arg(debugSourcePath(row, photoThumbSourceKey(1)))
+                .arg(debugBoolText(!row.value(QString::fromLatin1("albumDisplaySource0")).toString().isEmpty()))
+                .arg(debugSourceExists(row, QString::fromLatin1("albumDisplaySource0")))
+                .arg(debugSourcePath(row, QString::fromLatin1("albumDisplaySource0")))
+                .arg(debugBoolText(!row.value(QString::fromLatin1("albumDisplaySource1")).toString().isEmpty()))
+                .arg(debugSourceExists(row, QString::fromLatin1("albumDisplaySource1")))
+                .arg(debugSourcePath(row, QString::fromLatin1("albumDisplaySource1"))));
     }
     appendLog(QString::fromLatin1("MSG_LAYOUT_END"));
 }
@@ -1820,6 +1938,615 @@ bool localPathExistsFromSource(const QString &source)
     return !path.isEmpty() && QFileInfo(path).exists();
 }
 
+QString mediaThumbnailSourceForPath(const QString &path)
+{
+    if (path.isEmpty() || !QFileInfo(path).exists()) {
+        return QString();
+    }
+
+    const QFileInfo sourceInfo(path);
+    const QString seed = path + QString::fromLatin1(":")
+            + QString::number(sourceInfo.lastModified().toTime_t())
+            + QString::fromLatin1(":") + QString::number(kMediaThumbSize);
+    const QByteArray digest = QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Md5).toHex();
+    const QString cacheDirPath = QString::fromLatin1(kLogDir) + QString::fromLatin1("/media-thumbs");
+    QDir().mkpath(cacheDirPath);
+    const QString thumbPath = cacheDirPath + QLatin1Char('/') + QString::fromLatin1(digest.constData())
+            + QString::fromLatin1(".png");
+    const QFileInfo thumbInfo(thumbPath);
+    if (thumbInfo.exists() && thumbInfo.lastModified() >= sourceInfo.lastModified()) {
+#ifndef QT_NO_DEBUG
+        appendLog(QString::fromLatin1("media thumbnail cache hit source=%1 target=%2 bytes=%3")
+                .arg(path)
+                .arg(thumbPath)
+                .arg(thumbInfo.size()));
+#endif
+        return QString::fromLatin1("file://") + thumbPath;
+    }
+
+    const QImage source(path);
+    if (source.isNull()) {
+        appendLog(QString::fromLatin1("media thumbnail decode failed path=%1").arg(path));
+        return QString::fromLatin1("file://") + path;
+    }
+
+    const QImage thumb = source.scaled(kMediaThumbSize, kMediaThumbSize,
+            Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (thumb.isNull()) {
+        appendLog(QString::fromLatin1("media thumbnail scale failed path=%1").arg(path));
+        return QString::fromLatin1("file://") + path;
+    }
+    if (!thumb.save(thumbPath, "PNG")) {
+        appendLog(QString::fromLatin1("media thumbnail save failed source=%1 target=%2")
+                .arg(path, thumbPath));
+        return QString::fromLatin1("file://") + path;
+    }
+
+    appendLog(QString::fromLatin1("media thumbnail ready source=%1 target=%2 size=%3x%4")
+            .arg(path)
+            .arg(thumbPath)
+            .arg(source.width())
+            .arg(source.height()));
+    return QString::fromLatin1("file://") + thumbPath;
+}
+
+QString mediaThumbnailSourceForSource(const QString &source)
+{
+    const QString path = localPathFromPathOrSource(source);
+    return mediaThumbnailSourceForPath(path);
+}
+
+QString albumMessageIdKey(int index)
+{
+    return QString::fromLatin1("albumMessageId%1").arg(index);
+}
+
+QString albumFileIdKey(int index)
+{
+    return QString::fromLatin1("albumFileId%1").arg(index);
+}
+
+QString albumMediaSourceKey(int index)
+{
+    return QString::fromLatin1("albumMediaSource%1").arg(index);
+}
+
+QString albumMediaLocalPathKey(int index)
+{
+    return QString::fromLatin1("albumMediaLocalPath%1").arg(index);
+}
+
+QString albumDisplaySourceKey(int index)
+{
+    return QString::fromLatin1("albumDisplaySource%1").arg(index);
+}
+
+QString albumDisplayFileIdKey(int index)
+{
+    return QString::fromLatin1("albumDisplayFileId%1").arg(index);
+}
+
+QString albumDisplayLocalPathKey(int index)
+{
+    return QString::fromLatin1("albumDisplayLocalPath%1").arg(index);
+}
+
+QString albumDisplayFullSourceKey(int index)
+{
+    return QString::fromLatin1("albumDisplayFullSource%1").arg(index);
+}
+
+QString photoThumbSourceKey(int index)
+{
+    return QString::fromLatin1("photoThumbSource%1").arg(index);
+}
+
+QString photoThumbFullSourceKey(int index)
+{
+    return QString::fromLatin1("photoThumbFullSource%1").arg(index);
+}
+
+QString photoThumbFileIdKey(int index)
+{
+    return QString::fromLatin1("photoThumbFileId%1").arg(index);
+}
+
+QString albumEventMessageIdKey(int index)
+{
+    return QString::fromLatin1("album_message_id_%1").arg(index);
+}
+
+QString albumEventFileIdKey(int index)
+{
+    return QString::fromLatin1("album_file_id_%1").arg(index);
+}
+
+QString albumEventMediaSourceKey(int index)
+{
+    return QString::fromLatin1("album_media_source_%1").arg(index);
+}
+
+QString albumEventMediaLocalPathKey(int index)
+{
+    return QString::fromLatin1("album_media_local_path_%1").arg(index);
+}
+
+struct AlbumSlotValue {
+    QString messageId;
+    QString fileId;
+    QString mediaSource;
+    QString mediaLocalPath;
+};
+
+int normalizedAlbumCount(const QVariantMap &row)
+{
+    int count = row.value(QString::fromLatin1("albumCount")).toInt();
+    if (count < 0) {
+        return 0;
+    }
+    if (count > kMaxAlbumItems) {
+        return kMaxAlbumItems;
+    }
+    return count;
+}
+
+bool isPhotoAlbumRow(const QVariantMap &row)
+{
+    return row.value(QString::fromLatin1("mediaType")).toString() == QString::fromLatin1("photo")
+            && !row.value(QString::fromLatin1("mediaAlbumId")).toString().trimmed().isEmpty();
+}
+
+bool isEmptyAlbumSlot(const AlbumSlotValue &slot)
+{
+    return slot.messageId.trimmed().isEmpty()
+            && slot.fileId.trimmed().isEmpty()
+            && slot.mediaSource.trimmed().isEmpty()
+            && slot.mediaLocalPath.trimmed().isEmpty();
+}
+
+QString albumSlotDedupKey(const AlbumSlotValue &slot)
+{
+    if (!slot.messageId.trimmed().isEmpty()) {
+        return QString::fromLatin1("m:") + slot.messageId.trimmed();
+    }
+    if (!slot.fileId.trimmed().isEmpty()) {
+        return QString::fromLatin1("f:") + slot.fileId.trimmed();
+    }
+    if (!slot.mediaSource.trimmed().isEmpty()) {
+        return QString::fromLatin1("s:") + slot.mediaSource.trimmed();
+    }
+    return QString();
+}
+
+bool isFallbackPollutedAlbumSlot(const QVariantMap &row, int index)
+{
+    if (index <= 0) {
+        return false;
+    }
+
+    const QString primaryMessageId = row.value(QString::fromLatin1("messageId")).toString().trimmed();
+    const QString slotMessageId = row.value(albumMessageIdKey(index)).toString().trimmed();
+    if (primaryMessageId.isEmpty() || slotMessageId != primaryMessageId) {
+        return false;
+    }
+
+    const QString primaryFileId = row.value(QString::fromLatin1("fileId")).toString().trimmed();
+    const QString slotFileId = row.value(albumFileIdKey(index)).toString().trimmed();
+    if (!primaryFileId.isEmpty() && slotFileId == primaryFileId) {
+        return false;
+    }
+
+    const QString primarySource = row.value(QString::fromLatin1("mediaSource")).toString().trimmed();
+    const QString slotSource = row.value(albumMediaSourceKey(index)).toString().trimmed();
+    if (!primarySource.isEmpty() && slotSource == primarySource) {
+        return false;
+    }
+
+    return true;
+}
+
+void refreshPhotoThumbFields(QVariantMap *row)
+{
+    if (!row) {
+        return;
+    }
+
+    int thumbCount = 0;
+    const bool photo = row->value(QString::fromLatin1("mediaType")).toString() == QString::fromLatin1("photo");
+    const int readyCount = row->value(QString::fromLatin1("albumReadyCount")).toInt();
+    const int albumCount = normalizedAlbumCount(*row);
+
+    if (photo && albumCount > 1) {
+        for (int i = 0; i < readyCount && thumbCount < kMaxAlbumItems; ++i) {
+            const QString source = row->value(albumDisplaySourceKey(i)).toString().trimmed();
+            if (source.isEmpty()) {
+                continue;
+            }
+            QString fullSource = row->value(albumDisplayFullSourceKey(i)).toString().trimmed();
+            if (fullSource.isEmpty()) {
+                fullSource = source;
+            }
+            row->insert(photoThumbSourceKey(thumbCount), source);
+            row->insert(photoThumbFullSourceKey(thumbCount), fullSource);
+            row->insert(photoThumbFileIdKey(thumbCount), row->value(albumDisplayFileIdKey(i)).toString());
+            ++thumbCount;
+        }
+    } else if (photo) {
+        const QString source = row->value(QString::fromLatin1("mediaDisplaySource")).toString().trimmed();
+        if (!source.isEmpty()) {
+            const QString fullSource = row->value(QString::fromLatin1("mediaSource")).toString().trimmed();
+            row->insert(photoThumbSourceKey(thumbCount), source);
+            row->insert(photoThumbFullSourceKey(thumbCount), fullSource.isEmpty() ? source : fullSource);
+            row->insert(photoThumbFileIdKey(thumbCount), row->value(QString::fromLatin1("fileId")).toString());
+            ++thumbCount;
+        }
+    }
+
+    row->insert(QString::fromLatin1("photoThumbCount"), thumbCount);
+    for (int i = thumbCount; i < kMaxAlbumItems; ++i) {
+        row->insert(photoThumbSourceKey(i), QString());
+        row->insert(photoThumbFullSourceKey(i), QString());
+        row->insert(photoThumbFileIdKey(i), QString());
+    }
+}
+
+void clearAlbumSlot(QVariantMap *row, int index)
+{
+    if (!row || index < 0 || index >= kMaxAlbumItems) {
+        return;
+    }
+    row->insert(albumMessageIdKey(index), QString());
+    row->insert(albumFileIdKey(index), QString());
+    row->insert(albumMediaSourceKey(index), QString());
+    row->insert(albumMediaLocalPathKey(index), QString());
+}
+
+void refreshAlbumDisplayFields(QVariantMap *row)
+{
+    if (!row) {
+        return;
+    }
+
+    const QString mediaSource = row->value(QString::fromLatin1("mediaSource")).toString().trimmed();
+    if (row->value(QString::fromLatin1("mediaType")).toString() == QString::fromLatin1("photo")
+            && !mediaSource.isEmpty()
+            && localPathExistsFromSource(mediaSource)) {
+        row->insert(QString::fromLatin1("mediaDisplaySource"),
+                mediaThumbnailSourceForSource(mediaSource));
+    } else {
+        row->insert(QString::fromLatin1("mediaDisplaySource"), QString());
+    }
+
+    int ready = 0;
+    const int count = normalizedAlbumCount(*row);
+    for (int i = 0; i < count && ready < kMaxAlbumItems; ++i) {
+        const QString source = row->value(albumMediaSourceKey(i)).toString().trimmed();
+        if (source.isEmpty() || !localPathExistsFromSource(source)) {
+            continue;
+        }
+
+        const QString displaySource = mediaThumbnailSourceForSource(source);
+        if (displaySource.isEmpty()) {
+            continue;
+        }
+
+        row->insert(albumDisplaySourceKey(ready), displaySource);
+        row->insert(albumDisplayFileIdKey(ready), row->value(albumFileIdKey(i)).toString());
+        row->insert(albumDisplayLocalPathKey(ready), row->value(albumMediaLocalPathKey(i)).toString());
+        row->insert(albumDisplayFullSourceKey(ready), source);
+        ++ready;
+    }
+
+    row->insert(QString::fromLatin1("albumReadyCount"), ready);
+    for (int i = ready; i < kMaxAlbumItems; ++i) {
+        row->insert(albumDisplaySourceKey(i), QString());
+        row->insert(albumDisplayFileIdKey(i), QString());
+        row->insert(albumDisplayLocalPathKey(i), QString());
+        row->insert(albumDisplayFullSourceKey(i), QString());
+    }
+    refreshPhotoThumbFields(row);
+}
+
+void setAlbumSlot(QVariantMap *row, int index, const QString &messageId, const QString &fileId,
+        const QString &mediaSource, const QString &mediaLocalPath)
+{
+    if (!row || index < 0 || index >= kMaxAlbumItems) {
+        return;
+    }
+    row->insert(albumMessageIdKey(index), messageId);
+    row->insert(albumFileIdKey(index), fileId);
+    row->insert(albumMediaSourceKey(index), mediaSource);
+    row->insert(albumMediaLocalPathKey(index), mediaLocalPath);
+}
+
+bool compactAlbumSlots(QVariantMap *row)
+{
+    if (!row) {
+        return false;
+    }
+
+    const int originalCount = normalizedAlbumCount(*row);
+    if (originalCount <= 0) {
+        refreshAlbumDisplayFields(row);
+        return false;
+    }
+
+    QList<AlbumSlotValue> kept;
+    QStringList seen;
+    bool changed = false;
+    for (int i = 0; i < originalCount; ++i) {
+        AlbumSlotValue slot;
+        slot.messageId = row->value(albumMessageIdKey(i)).toString();
+        slot.fileId = row->value(albumFileIdKey(i)).toString();
+        slot.mediaSource = row->value(albumMediaSourceKey(i)).toString();
+        slot.mediaLocalPath = row->value(albumMediaLocalPathKey(i)).toString();
+
+        if (isEmptyAlbumSlot(slot)) {
+            changed = true;
+            continue;
+        }
+        if (isFallbackPollutedAlbumSlot(*row, i)) {
+            appendLog(QString::fromLatin1("album polluted slot pruned: row=%1 slot=%2 file=%3 source=%4")
+                    .arg(row->value(QString::fromLatin1("messageId")).toString())
+                    .arg(i)
+                    .arg(slot.fileId)
+                    .arg(slot.mediaSource));
+            changed = true;
+            continue;
+        }
+
+        const QString dedupKey = albumSlotDedupKey(slot);
+        if (!dedupKey.isEmpty() && seen.contains(dedupKey)) {
+            changed = true;
+            continue;
+        }
+        if (!dedupKey.isEmpty()) {
+            seen.append(dedupKey);
+        }
+        kept.append(slot);
+    }
+
+    if (kept.isEmpty() && isPhotoAlbumRow(*row)) {
+        AlbumSlotValue slot;
+        slot.messageId = row->value(QString::fromLatin1("messageId")).toString();
+        slot.fileId = row->value(QString::fromLatin1("fileId")).toString();
+        slot.mediaSource = row->value(QString::fromLatin1("mediaSource")).toString();
+        slot.mediaLocalPath = row->value(QString::fromLatin1("mediaLocalPath")).toString();
+        if (!isEmptyAlbumSlot(slot)) {
+            kept.append(slot);
+        }
+    }
+
+    const int newCount = kept.size() < kMaxAlbumItems ? kept.size() : kMaxAlbumItems;
+    if (newCount != originalCount) {
+        changed = true;
+    }
+    row->insert(QString::fromLatin1("albumCount"), newCount);
+    for (int i = 0; i < kMaxAlbumItems; ++i) {
+        if (i < newCount) {
+            const AlbumSlotValue &slot = kept.at(i);
+            const bool slotChanged = row->value(albumMessageIdKey(i)).toString() != slot.messageId
+                    || row->value(albumFileIdKey(i)).toString() != slot.fileId
+                    || row->value(albumMediaSourceKey(i)).toString() != slot.mediaSource
+                    || row->value(albumMediaLocalPathKey(i)).toString() != slot.mediaLocalPath;
+            setAlbumSlot(row, i, slot.messageId, slot.fileId, slot.mediaSource, slot.mediaLocalPath);
+            changed = changed || slotChanged;
+        } else {
+            AlbumSlotValue existing;
+            existing.messageId = row->value(albumMessageIdKey(i)).toString();
+            existing.fileId = row->value(albumFileIdKey(i)).toString();
+            existing.mediaSource = row->value(albumMediaSourceKey(i)).toString();
+            existing.mediaLocalPath = row->value(albumMediaLocalPathKey(i)).toString();
+            if (!isEmptyAlbumSlot(existing)) {
+                changed = true;
+            }
+            clearAlbumSlot(row, i);
+        }
+    }
+
+    refreshAlbumDisplayFields(row);
+    return changed;
+}
+
+bool updateAlbumSlot(QVariantMap *row, int index, const QString &messageId, const QString &fileId,
+        const QString &mediaSource, const QString &mediaLocalPath)
+{
+    if (!row || index < 0 || index >= kMaxAlbumItems) {
+        return false;
+    }
+
+    bool changed = false;
+    if (!messageId.isEmpty() && row->value(albumMessageIdKey(index)).toString() != messageId) {
+        row->insert(albumMessageIdKey(index), messageId);
+        changed = true;
+    }
+    if (!fileId.isEmpty() && row->value(albumFileIdKey(index)).toString() != fileId) {
+        row->insert(albumFileIdKey(index), fileId);
+        changed = true;
+    }
+    if (!mediaSource.isEmpty() && row->value(albumMediaSourceKey(index)).toString() != mediaSource) {
+        row->insert(albumMediaSourceKey(index), mediaSource);
+        changed = true;
+    }
+    if (!mediaLocalPath.isEmpty()
+            && row->value(albumMediaLocalPathKey(index)).toString() != mediaLocalPath) {
+        row->insert(albumMediaLocalPathKey(index), mediaLocalPath);
+        changed = true;
+    }
+    return changed;
+}
+
+int albumSlotIndexForMessage(const QVariantMap &row, const QString &messageId, const QString &fileId)
+{
+    const int count = normalizedAlbumCount(row);
+    for (int i = 0; i < count; ++i) {
+        if (!messageId.isEmpty() && row.value(albumMessageIdKey(i)).toString() == messageId) {
+            return i;
+        }
+        if (!fileId.isEmpty() && row.value(albumFileIdKey(i)).toString() == fileId) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool updateAlbumSlotMediaSource(QVariantMap *row, const QString &fileId,
+        const QString &source, const QString &localPath)
+{
+    if (!row || fileId.isEmpty() || source.isEmpty()) {
+        return false;
+    }
+
+    bool changed = false;
+    const int count = normalizedAlbumCount(*row);
+    for (int i = 0; i < count; ++i) {
+        if (row->value(albumFileIdKey(i)).toString() != fileId) {
+            continue;
+        }
+        if (row->value(albumMediaSourceKey(i)).toString() != source) {
+            row->insert(albumMediaSourceKey(i), source);
+            changed = true;
+        }
+        if (!localPath.isEmpty()
+                && row->value(albumMediaLocalPathKey(i)).toString() != localPath) {
+            row->insert(albumMediaLocalPathKey(i), localPath);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+void appendSeenMessageId(QStringList *seenIds, const QString &messageId)
+{
+    if (!seenIds || messageId.trimmed().isEmpty() || seenIds->contains(messageId)) {
+        return;
+    }
+    seenIds->append(messageId);
+}
+
+void appendSeenMessageIdsForRow(QStringList *seenIds, const QVariantMap &row)
+{
+    appendSeenMessageId(seenIds, row.value(QString::fromLatin1("messageId")).toString());
+    const int count = normalizedAlbumCount(row);
+    for (int i = 0; i < count; ++i) {
+        appendSeenMessageId(seenIds, row.value(albumMessageIdKey(i)).toString());
+    }
+}
+
+void initializeAlbumFields(QVariantMap *row)
+{
+    if (!row) {
+        return;
+    }
+    if (!isPhotoAlbumRow(*row)) {
+        row->insert(QString::fromLatin1("albumCount"), 0);
+        refreshAlbumDisplayFields(row);
+        return;
+    }
+
+    row->insert(QString::fromLatin1("albumCount"), 1);
+    setAlbumSlot(row, 0,
+            row->value(QString::fromLatin1("messageId")).toString(),
+            row->value(QString::fromLatin1("fileId")).toString(),
+            row->value(QString::fromLatin1("mediaSource")).toString(),
+            row->value(QString::fromLatin1("mediaLocalPath")).toString());
+    refreshAlbumDisplayFields(row);
+}
+
+void readCachedAlbumFields(QVariantMap *row, const QString &line)
+{
+    if (!row) {
+        return;
+    }
+
+    bool countOk = false;
+    int count = static_cast<int>(jsonIntegerValue(line, QString::fromLatin1("album_count"), &countOk));
+    if (!countOk || count <= 0) {
+        initializeAlbumFields(row);
+        return;
+    }
+    if (count > kMaxAlbumItems) {
+        count = kMaxAlbumItems;
+    }
+
+    row->insert(QString::fromLatin1("albumCount"), count);
+    for (int i = 0; i < count; ++i) {
+        bool messageOk = false;
+        const qint64 slotMessageId = jsonIntegerValue(line, albumEventMessageIdKey(i), &messageOk);
+        bool fileOk = false;
+        const qint64 slotFileId = jsonIntegerValue(line, albumEventFileIdKey(i), &fileOk);
+        QString messageId = messageOk ? QString::number(slotMessageId) : QString();
+        QString fileId = fileOk && slotFileId > 0 ? QString::number(slotFileId) : QString();
+        QString source = jsonStringValue(line, albumEventMediaSourceKey(i));
+        QString localPath = jsonStringValue(line, albumEventMediaLocalPathKey(i));
+        if (i == 0) {
+            if (messageId.isEmpty()) {
+                messageId = row->value(QString::fromLatin1("messageId")).toString();
+            }
+            if (fileId.isEmpty()) {
+                fileId = row->value(QString::fromLatin1("fileId")).toString();
+            }
+            if (source.isEmpty()) {
+                source = row->value(QString::fromLatin1("mediaSource")).toString();
+            }
+            if (localPath.isEmpty()) {
+                localPath = row->value(QString::fromLatin1("mediaLocalPath")).toString();
+            }
+        }
+        setAlbumSlot(row, i, messageId, fileId, source, localPath);
+    }
+    compactAlbumSlots(row);
+}
+
+bool mergePhotoAlbumRow(ArrayDataModel *model, const QVariantMap &incoming)
+{
+    if (!model || !isPhotoAlbumRow(incoming)) {
+        return false;
+    }
+
+    const QString chatId = incoming.value(QString::fromLatin1("chatId")).toString();
+    const QString albumId = incoming.value(QString::fromLatin1("mediaAlbumId")).toString();
+    const QString messageId = incoming.value(QString::fromLatin1("messageId")).toString();
+    const QString fileId = incoming.value(QString::fromLatin1("fileId")).toString();
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() != chatId
+                || row.value(QString::fromLatin1("mediaAlbumId")).toString() != albumId) {
+            continue;
+        }
+
+        bool changed = compactAlbumSlots(&row);
+        int count = normalizedAlbumCount(row);
+        int slot = albumSlotIndexForMessage(row, messageId, fileId);
+        if (slot < 0 && count < kMaxAlbumItems) {
+            slot = count;
+            ++count;
+            row.insert(QString::fromLatin1("albumCount"), count);
+            changed = true;
+        }
+        if (slot >= 0) {
+            changed = updateAlbumSlot(&row, slot, messageId, fileId,
+                    incoming.value(QString::fromLatin1("mediaSource")).toString(),
+                    incoming.value(QString::fromLatin1("mediaLocalPath")).toString()) || changed;
+        }
+
+        const QString incomingText = incoming.value(QString::fromLatin1("text")).toString();
+        if (!incomingText.trimmed().isEmpty()
+                && row.value(QString::fromLatin1("text")).toString().trimmed().isEmpty()) {
+            row.insert(QString::fromLatin1("text"), incomingText);
+            changed = true;
+        }
+
+        if (changed) {
+            compactAlbumSlots(&row);
+            model->replace(i, QVariant(row));
+            updateMessageGroupMarkers(model);
+        }
+        return true;
+    }
+    return false;
+}
+
 void loadAvatarSourceCache(QMap<QString, QString> *photoFileSources)
 {
     if (!photoFileSources) {
@@ -1875,6 +2602,58 @@ void writeAvatarSourceCache(const QMap<QString, QString> &photoFileSources)
     appendLog(QString::fromLatin1("avatar source cache write count=%1").arg(written));
 }
 
+int removeFileIfPresent(const QString &path)
+{
+    if (path.trimmed().isEmpty() || !QFileInfo(path).exists()) {
+        return 0;
+    }
+    return QFile::remove(path) ? 1 : 0;
+}
+
+int removeFilesMatching(const QString &dirPath, const QStringList &filters)
+{
+    QDir dir(dirPath);
+    if (!dir.exists()) {
+        return 0;
+    }
+
+    int removed = 0;
+    const QFileInfoList files = dir.entryInfoList(filters, QDir::Files | QDir::Hidden | QDir::NoSymLinks);
+    for (int i = 0; i < files.size(); ++i) {
+        if (QFile::remove(files.at(i).absoluteFilePath())) {
+            ++removed;
+        }
+    }
+    return removed;
+}
+
+int removeDirectoryTree(const QString &path)
+{
+    QDir dir(path);
+    if (!dir.exists()) {
+        return 0;
+    }
+
+    int removed = 0;
+    const QFileInfoList entries = dir.entryInfoList(QDir::NoDotAndDotDot
+            | QDir::Files | QDir::Dirs | QDir::Hidden | QDir::System);
+    for (int i = 0; i < entries.size(); ++i) {
+        const QFileInfo entry = entries.at(i);
+        if (entry.isDir()) {
+            removed += removeDirectoryTree(entry.absoluteFilePath());
+            if (QDir().rmdir(entry.absoluteFilePath())) {
+                ++removed;
+            }
+        } else if (QFile::remove(entry.absoluteFilePath())) {
+            ++removed;
+        }
+    }
+    if (QDir().rmdir(path)) {
+        ++removed;
+    }
+    return removed;
+}
+
 QString fileSizeText(qint64 bytes)
 {
     if (bytes <= 0) {
@@ -1915,6 +2694,45 @@ void updateChatAvatarSource(ArrayDataModel *model, const QString &photoSmallId, 
     }
 }
 
+int updateChatUnreadText(ArrayDataModel *model, const QString &chatId, const QString &unreadText)
+{
+    if (!model || chatId.isEmpty()) {
+        return 0;
+    }
+
+    int updated = 0;
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() != chatId
+                || row.value(QString::fromLatin1("unreadText")).toString() == unreadText) {
+            continue;
+        }
+        row.insert(QString::fromLatin1("unreadText"), unreadText);
+        model->replace(i, QVariant(row));
+        ++updated;
+    }
+    return updated;
+}
+
+QString latestMessageIdInModel(ArrayDataModel *model, const QString &chatId)
+{
+    if (!model || chatId.isEmpty()) {
+        return QString();
+    }
+
+    for (int i = model->size() - 1; i >= 0; --i) {
+        const QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() != chatId) {
+            continue;
+        }
+        const QString messageId = row.value(QString::fromLatin1("messageId")).toString().trimmed();
+        if (!messageId.isEmpty() && !messageId.startsWith(QLatin1Char('-'))) {
+            return messageId;
+        }
+    }
+    return QString();
+}
+
 void updateMessageAvatarSource(ArrayDataModel *model, const QString &photoSmallId, const QString &avatarSource)
 {
     if (!model || photoSmallId.isEmpty() || avatarSource.isEmpty()) {
@@ -1950,18 +2768,110 @@ int updateMessageMediaSource(ArrayDataModel *model, const QString &fileId, const
     int updated = 0;
     for (int i = 0; i < model->size(); ++i) {
         QVariantMap row = model->value(i).toMap();
-        if (row.value(QString::fromLatin1("fileId")).toString() != fileId) {
+        bool changed = compactAlbumSlots(&row);
+        if (row.value(QString::fromLatin1("fileId")).toString() == fileId) {
+            if (row.value(QString::fromLatin1("mediaSource")).toString() != source) {
+                row.insert(QString::fromLatin1("mediaSource"), source);
+                changed = true;
+            }
+            if (!localPath.isEmpty()
+                    && row.value(QString::fromLatin1("mediaLocalPath")).toString() != localPath) {
+                row.insert(QString::fromLatin1("mediaLocalPath"), localPath);
+                changed = true;
+            }
+        }
+        if (updateAlbumSlotMediaSource(&row, fileId, source, localPath)) {
+            changed = true;
+        }
+        if (!changed) {
             continue;
         }
-        if (row.value(QString::fromLatin1("mediaSource")).toString() == source) {
-            continue;
-        }
-        row.insert(QString::fromLatin1("mediaSource"), source);
-        row.insert(QString::fromLatin1("mediaLocalPath"), localPath);
+        compactAlbumSlots(&row);
         model->replace(i, QVariant(row));
         ++updated;
     }
     return updated;
+}
+
+int updateLatestOutgoingPhotoMediaFallback(ArrayDataModel *model, const QString &fileId,
+        const QString &source, const QString &localPath)
+{
+    if (!model || source.isEmpty()) {
+        return 0;
+    }
+
+    for (int i = model->size() - 1; i >= 0; --i) {
+        QVariantMap row = model->value(i).toMap();
+        if (!row.value(QString::fromLatin1("outgoing")).toBool()
+                || row.value(QString::fromLatin1("mediaType")).toString() != QString::fromLatin1("photo")) {
+            continue;
+        }
+
+        bool changed = compactAlbumSlots(&row);
+        const QString rowFileId = row.value(QString::fromLatin1("fileId")).toString().trimmed();
+        int slot = albumSlotIndexForMessage(row, QString(), fileId);
+        const bool directFileEmpty = rowFileId.isEmpty();
+        const bool directFileMatch = !fileId.trimmed().isEmpty() && rowFileId == fileId.trimmed();
+        if (!directFileEmpty && !directFileMatch && slot < 0) {
+            continue;
+        }
+
+        if ((directFileEmpty || directFileMatch)
+                && row.value(QString::fromLatin1("mediaSource")).toString().isEmpty()) {
+            row.insert(QString::fromLatin1("mediaSource"), source);
+            changed = true;
+        }
+        if (!fileId.isEmpty() && directFileEmpty) {
+            row.insert(QString::fromLatin1("fileId"), fileId);
+            changed = true;
+        }
+        if ((directFileEmpty || directFileMatch)
+                && !localPath.isEmpty()
+                && row.value(QString::fromLatin1("mediaLocalPath")).toString().isEmpty()) {
+            row.insert(QString::fromLatin1("mediaLocalPath"), localPath);
+            changed = true;
+        }
+
+        int count = normalizedAlbumCount(row);
+        if (count <= 0 && (directFileEmpty || directFileMatch)
+                && !row.value(QString::fromLatin1("mediaSource")).toString().isEmpty()) {
+            count = 1;
+            row.insert(QString::fromLatin1("albumCount"), count);
+            setAlbumSlot(&row, 0,
+                    row.value(QString::fromLatin1("messageId")).toString(),
+                    row.value(QString::fromLatin1("fileId")).toString(),
+                    row.value(QString::fromLatin1("mediaSource")).toString(),
+                    row.value(QString::fromLatin1("mediaLocalPath")).toString());
+            changed = true;
+        }
+        if (count > 0) {
+            slot = albumSlotIndexForMessage(row, QString(), fileId);
+            if (slot < 0 && (directFileEmpty || directFileMatch)) {
+                slot = 0;
+            }
+            if (slot >= 0) {
+                changed = updateAlbumSlot(&row, slot,
+                        row.value(albumMessageIdKey(slot)).toString().isEmpty()
+                                ? row.value(QString::fromLatin1("messageId")).toString()
+                                : row.value(albumMessageIdKey(slot)).toString(),
+                        fileId,
+                        source,
+                        localPath) || changed;
+            }
+        }
+
+        if (!changed) {
+            return 0;
+        }
+        compactAlbumSlots(&row);
+        model->replace(i, QVariant(row));
+        return 1;
+    }
+    appendLog(QString::fromLatin1("message media fallback ignored: id=%1 path=%2 rows=%3")
+            .arg(fileId)
+            .arg(localPath)
+            .arg(model->size()));
+    return 0;
 }
 
 bool isMediaFallbackText(const QString &text, const QString &mediaType, const QString &fileName)
@@ -2028,6 +2938,9 @@ int updateExistingMessageMediaInfoFromLine(ArrayDataModel *model, const QString 
         contentType = jsonStringValue(line, QString::fromLatin1("@type"));
     }
     const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
+    bool albumOk = false;
+    const qint64 mediaAlbumId = jsonIntegerValue(line, QString::fromLatin1("media_album_id"), &albumOk);
+    const QString mediaAlbumIdText = albumOk && mediaAlbumId != 0 ? QString::number(mediaAlbumId) : QString();
 
     bool fileOk = false;
     const qint64 fileId = jsonIntegerValue(line, QString::fromLatin1("file_id"), &fileOk);
@@ -2046,41 +2959,64 @@ int updateExistingMessageMediaInfoFromLine(ArrayDataModel *model, const QString 
     int updated = 0;
     for (int i = 0; i < model->size(); ++i) {
         QVariantMap row = model->value(i).toMap();
-        if (row.value(QString::fromLatin1("chatId")).toString() != currentChatId
-                || row.value(QString::fromLatin1("messageId")).toString() != messageIdText) {
+        if (row.value(QString::fromLatin1("chatId")).toString() != currentChatId) {
+            continue;
+        }
+
+        const bool directMessage = row.value(QString::fromLatin1("messageId")).toString() == messageIdText;
+        const int albumSlot = albumSlotIndexForMessage(row, messageIdText, fileIdText);
+        const bool albumMessage = !mediaAlbumIdText.isEmpty()
+                && row.value(QString::fromLatin1("mediaAlbumId")).toString() == mediaAlbumIdText
+                && albumSlot >= 0;
+        if (!directMessage && !albumMessage) {
             continue;
         }
 
         bool changed = false;
-        if (!contentType.isEmpty() && row.value(QString::fromLatin1("contentType")).toString() != contentType) {
+        if (directMessage && !contentType.isEmpty()
+                && row.value(QString::fromLatin1("contentType")).toString() != contentType) {
             row.insert(QString::fromLatin1("contentType"), contentType);
             changed = true;
         }
-        if (!mediaType.isEmpty() && row.value(QString::fromLatin1("mediaType")).toString() != mediaType) {
+        if (directMessage && !mediaType.isEmpty()
+                && row.value(QString::fromLatin1("mediaType")).toString() != mediaType) {
             row.insert(QString::fromLatin1("mediaType"), mediaType);
             changed = true;
         }
-        if (!fileIdText.isEmpty() && row.value(QString::fromLatin1("fileId")).toString() != fileIdText) {
+        if (directMessage && !mediaAlbumIdText.isEmpty()
+                && row.value(QString::fromLatin1("mediaAlbumId")).toString() != mediaAlbumIdText) {
+            row.insert(QString::fromLatin1("mediaAlbumId"), mediaAlbumIdText);
+            changed = true;
+        }
+        if (directMessage && !fileIdText.isEmpty()
+                && row.value(QString::fromLatin1("fileId")).toString() != fileIdText) {
             row.insert(QString::fromLatin1("fileId"), fileIdText);
             changed = true;
         }
-        if (!fileName.isEmpty() && row.value(QString::fromLatin1("fileName")).toString() != fileName) {
+        if (directMessage && !fileName.isEmpty()
+                && row.value(QString::fromLatin1("fileName")).toString() != fileName) {
             row.insert(QString::fromLatin1("fileName"), fileName);
             changed = true;
         }
-        if (!fileSizeValue.isEmpty() && row.value(QString::fromLatin1("fileSize")).toString() != fileSizeValue) {
+        if (directMessage && !fileSizeValue.isEmpty()
+                && row.value(QString::fromLatin1("fileSize")).toString() != fileSizeValue) {
             row.insert(QString::fromLatin1("fileSize"), fileSizeValue);
             row.insert(QString::fromLatin1("fileSizeText"), fileSizeText(fileSize));
             changed = true;
         }
-        if (!mediaSource.isEmpty() && row.value(QString::fromLatin1("mediaSource")).toString() != mediaSource) {
+        if (directMessage && !mediaSource.isEmpty()
+                && row.value(QString::fromLatin1("mediaSource")).toString() != mediaSource) {
             row.insert(QString::fromLatin1("mediaSource"), mediaSource);
             changed = true;
         }
-        if (!mediaLocalPath.isEmpty()
+        if (directMessage && !mediaLocalPath.isEmpty()
                 && row.value(QString::fromLatin1("mediaLocalPath")).toString() != mediaLocalPath) {
             row.insert(QString::fromLatin1("mediaLocalPath"), mediaLocalPath);
             changed = true;
+        }
+        if (albumSlot >= 0) {
+            changed = updateAlbumSlot(&row, albumSlot, messageIdText, fileIdText,
+                    mediaSource, mediaLocalPath) || changed;
         }
 
         const QString existingText = row.value(QString::fromLatin1("text")).toString();
@@ -2097,6 +3033,7 @@ int updateExistingMessageMediaInfoFromLine(ArrayDataModel *model, const QString 
         }
 
         if (changed) {
+            refreshAlbumDisplayFields(&row);
             model->replace(i, QVariant(row));
             ++updated;
         }
@@ -2149,6 +3086,51 @@ bool replacePendingOutgoingDuplicate(ArrayDataModel *model, const QVariantMap &r
         }
     }
     return false;
+}
+
+int reconcileOutgoingMessageId(ArrayDataModel *model, const QString &chatId,
+        const QString &oldMessageId, const QString &newMessageId)
+{
+    if (!model || chatId.trimmed().isEmpty()
+            || oldMessageId.trimmed().isEmpty()
+            || newMessageId.trimmed().isEmpty()
+            || oldMessageId == newMessageId) {
+        return 0;
+    }
+
+    int oldIndex = -1;
+    int newIndex = -1;
+    for (int i = 0; i < model->size(); ++i) {
+        const QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() != chatId
+                || !row.value(QString::fromLatin1("outgoing")).toBool()) {
+            continue;
+        }
+
+        const QString id = row.value(QString::fromLatin1("messageId")).toString();
+        if (id == oldMessageId) {
+            oldIndex = i;
+        } else if (id == newMessageId) {
+            newIndex = i;
+        }
+    }
+
+    if (oldIndex >= 0 && newIndex >= 0 && oldIndex != newIndex) {
+        model->removeAt(oldIndex);
+        updateMessageGroupMarkers(model);
+        return -1;
+    }
+
+    if (oldIndex >= 0) {
+        QVariantMap row = model->value(oldIndex).toMap();
+        row.insert(QString::fromLatin1("messageId"), newMessageId);
+        row.insert(QString::fromLatin1("sendingState"), QString());
+        model->replace(oldIndex, QVariant(row));
+        updateMessageGroupMarkers(model);
+        return 1;
+    }
+
+    return 0;
 }
 
 QString readTextFileFromOffset(const QString &path, qint64 *offset)
@@ -2343,6 +3325,10 @@ QString messageRowToEventLine(const QVariantMap &row)
     if (!mediaType.isEmpty()) {
         line += QString::fromLatin1(",\"media_type\":\"") + jsonEscapedFull(mediaType) + QString::fromLatin1("\"");
     }
+    const QString mediaAlbumId = row.value(QString::fromLatin1("mediaAlbumId")).toString();
+    if (!mediaAlbumId.trimmed().isEmpty()) {
+        line += QString::fromLatin1(",\"media_album_id\":") + jsonNumberOrZero(mediaAlbumId);
+    }
     const QString fileId = row.value(QString::fromLatin1("fileId")).toString();
     if (!fileId.trimmed().isEmpty()) {
         line += QString::fromLatin1(",\"file_id\":") + jsonNumberOrZero(fileId);
@@ -2362,6 +3348,32 @@ QString messageRowToEventLine(const QVariantMap &row)
     const QString mediaLocalPath = row.value(QString::fromLatin1("mediaLocalPath")).toString();
     if (!mediaLocalPath.isEmpty()) {
         line += QString::fromLatin1(",\"media_local_path\":\"") + jsonEscapedFull(mediaLocalPath) + QString::fromLatin1("\"");
+    }
+    const int albumCount = normalizedAlbumCount(row);
+    if (albumCount > 0) {
+        line += QString::fromLatin1(",\"album_count\":") + QString::number(albumCount);
+        for (int i = 0; i < albumCount; ++i) {
+            const QString albumMessageId = row.value(albumMessageIdKey(i)).toString();
+            if (!albumMessageId.trimmed().isEmpty()) {
+                line += QString::fromLatin1(",\"") + albumEventMessageIdKey(i)
+                        + QString::fromLatin1("\":") + jsonNumberOrZero(albumMessageId);
+            }
+            const QString albumFileId = row.value(albumFileIdKey(i)).toString();
+            if (!albumFileId.trimmed().isEmpty()) {
+                line += QString::fromLatin1(",\"") + albumEventFileIdKey(i)
+                        + QString::fromLatin1("\":") + jsonNumberOrZero(albumFileId);
+            }
+            const QString albumSource = row.value(albumMediaSourceKey(i)).toString();
+            if (!albumSource.isEmpty()) {
+                line += QString::fromLatin1(",\"") + albumEventMediaSourceKey(i)
+                        + QString::fromLatin1("\":\"") + jsonEscapedFull(albumSource) + QString::fromLatin1("\"");
+            }
+            const QString albumLocalPath = row.value(albumMediaLocalPathKey(i)).toString();
+            if (!albumLocalPath.isEmpty()) {
+                line += QString::fromLatin1(",\"") + albumEventMediaLocalPathKey(i)
+                        + QString::fromLatin1("\":\"") + jsonEscapedFull(albumLocalPath) + QString::fromLatin1("\"");
+            }
+        }
     }
     const QString replyText = row.value(QString::fromLatin1("replyText")).toString();
     if (!replyText.isEmpty()) {
@@ -2408,10 +3420,11 @@ void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId)
 
     int written = 0;
     for (int i = 0; i < model->size(); ++i) {
-        const QVariantMap row = model->value(i).toMap();
+        QVariantMap row = model->value(i).toMap();
         if (row.value(QString::fromLatin1("chatId")).toString() != chatId) {
             continue;
         }
+        compactAlbumSlots(&row);
         file.write(messageRowToEventLine(row).toUtf8());
         file.write("\n");
         ++written;
@@ -2442,7 +3455,6 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     if (seenIds && !messageIdText.isEmpty() && seenIds->contains(messageIdText)) {
         const int updated = updateExistingMessageMediaInfoFromLine(model, line, currentChatId, mediaFileSources);
         if (updated > 0) {
-            updateMessageGroupMarkers(model);
             appendLog(QString::fromLatin1("message media metadata merged id=%1 rows=%2")
                     .arg(messageIdText).arg(updated));
         }
@@ -2454,6 +3466,9 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
         contentType = jsonStringValue(line, QString::fromLatin1("@type"));
     }
     const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
+    bool albumOk = false;
+    const qint64 mediaAlbumId = jsonIntegerValue(line, QString::fromLatin1("media_album_id"), &albumOk);
+    const QString mediaAlbumIdText = albumOk && mediaAlbumId != 0 ? QString::number(mediaAlbumId) : QString();
 
     bool senderOk = false;
     const qint64 senderUserId = jsonIntegerValue(line, QString::fromLatin1("sender_user_id"), &senderOk);
@@ -2518,6 +3533,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("text"), text);
     row.insert(QString::fromLatin1("contentType"), contentType);
     row.insert(QString::fromLatin1("mediaType"), mediaType);
+    row.insert(QString::fromLatin1("mediaAlbumId"), mediaAlbumIdText);
     row.insert(QString::fromLatin1("fileId"), fileIdText);
     row.insert(QString::fromLatin1("fileName"), fileName);
     row.insert(QString::fromLatin1("fileSize"), fileSizeValue);
@@ -2557,6 +3573,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("replyColor"), senderColorForText(replySender.isEmpty() ? sender : replySender));
     row.insert(QString::fromLatin1("showSenderAvatar"), !outgoing);
     row.insert(QString::fromLatin1("showSenderName"), !outgoing);
+    readCachedAlbumFields(&row, line);
 
 #ifndef QT_NO_DEBUG
     appendLog(QString::fromLatin1("MSG_ROW_PARSE id=%1 date=%2 out=%3 senderKey=%4 sender=\"%5\" photoId=%6 chronological=%7")
@@ -2570,9 +3587,13 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
 #endif
 
     if (replacePendingOutgoingDuplicate(model, row)) {
-        if (seenIds && !messageIdText.isEmpty()) {
-            seenIds->append(messageIdText);
-        }
+        appendSeenMessageIdsForRow(seenIds, row);
+        updateMessageGroupMarkers(model);
+        return false;
+    }
+
+    if (mergePhotoAlbumRow(model, row)) {
+        appendSeenMessageIdsForRow(seenIds, row);
         updateMessageGroupMarkers(model);
         return false;
     }
@@ -2582,9 +3603,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     } else {
         model->append(QVariant(row));
     }
-    if (seenIds && !messageIdText.isEmpty()) {
-        seenIds->append(messageIdText);
-    }
+    appendSeenMessageIdsForRow(seenIds, row);
     updateMessageGroupMarkers(model);
     return true;
 }
@@ -2782,10 +3801,14 @@ ApplicationUI::ApplicationUI() :
         m_loadingHistory(false),
         m_smsCodeRequestRunning(false),
         m_wakeStopRequested(false),
+        m_appBackgrounded(false),
         m_wakeBackoffIndex(0),
         m_wakeCurrentBackoffSeconds(0),
+        m_backendIdlePolls(0),
         m_chatCount(0),
-        m_messageCount(0)
+        m_messageCount(0),
+        m_messageRevision(0),
+        m_uiTick(0)
 {
     m_pTranslator = new QTranslator(this);
     m_pLocaleHandler = new LocaleHandler(this);
@@ -2796,7 +3819,7 @@ ApplicationUI::ApplicationUI() :
 
     onSystemLanguageChanged();
 
-    m_backendPollTimer->setInterval(300);
+    m_backendPollTimer->setInterval(kBackendPollActiveMs);
     connect(m_backendPollTimer, SIGNAL(timeout()), this, SLOT(onBackendPoll()));
 
     m_autoRefreshTimer->setInterval(60000);
@@ -2808,6 +3831,9 @@ ApplicationUI::ApplicationUI() :
 
     m_wakeReconnectTimer->setSingleShot(true);
     connect(m_wakeReconnectTimer, SIGNAL(timeout()), this, SLOT(onWakeReconnect()));
+
+    connect(Application::instance(), SIGNAL(thumbnail()), this, SLOT(onAppThumbnail()));
+    connect(Application::instance(), SIGNAL(fullscreen()), this, SLOT(onAppFullscreen()));
 
     appendMenuItem(m_mainMenuModel, "연락처", "텔레그램 연락처", "asset:///icons/contacts.png", "contacts");
     appendMenuItem(m_mainMenuModel, "전화", "통화 목록", "asset:///icons/calls.png", "calls");
@@ -2825,12 +3851,34 @@ ApplicationUI::ApplicationUI() :
     }
 
     QmlDocument *qml = QmlDocument::create("asset:///main.qml").parent(this);
+    if (!qml) {
+        appendLog(QString::fromLatin1("QML_DOCUMENT_CREATE_FAILED asset:///main.qml"));
+        return;
+    }
     qml->setContextProperty("app", this);
     qml->setContextProperty("chatModel", m_chatModel);
     qml->setContextProperty("messageModel", m_messageModel);
     qml->setContextProperty("mainMenuModel", m_mainMenuModel);
 
-    AbstractPane *root = qml->createRootObject<AbstractPane>();
+    if (qml->hasErrors()) {
+        const QList<QDeclarativeError> errors = qml->errors();
+        for (int i = 0; i < errors.size(); ++i) {
+            const QDeclarativeError &error = errors.at(i);
+            appendLog(QString::fromLatin1("QML_LOAD_ERROR url=%1 line=%2 column=%3 description=%4")
+                    .arg(error.url().toString())
+                    .arg(error.line())
+                    .arg(error.column())
+                    .arg(error.description()));
+        }
+    }
+
+    AbstractPane *root = qml->hasErrors() ? 0 : qml->createRootObject<AbstractPane>();
+    if (!root) {
+        appendLog(QString::fromLatin1("QML_ROOT_CREATE_FAILED asset:///main.qml hasErrors=%1")
+                .arg(qml->hasErrors() ? QString::fromLatin1("yes") : QString::fromLatin1("no")));
+        return;
+    }
+    appendLog(QString::fromLatin1("QML_ROOT_CREATE_OK asset:///main.qml"));
     Application::instance()->setScene(root);
     QTimer::singleShot(500, this, SLOT(onDeferredStartup()));
 }
@@ -2889,6 +3937,11 @@ bool ApplicationUI::authStateKnown() const
     return m_authStateKnown;
 }
 
+bool ApplicationUI::hasCachedChats() const
+{
+    return m_chatModel && m_chatModel->size() > 0;
+}
+
 QString ApplicationUI::statusText() const
 {
     return m_statusText;
@@ -2897,6 +3950,32 @@ QString ApplicationUI::statusText() const
 int ApplicationUI::messageCount() const
 {
     return m_messageCount;
+}
+
+int ApplicationUI::messageRevision() const
+{
+    return m_messageRevision;
+}
+
+int ApplicationUI::uiTick() const
+{
+    return m_uiTick;
+}
+
+QString ApplicationUI::latestOutgoingMessageId() const
+{
+    if (!m_messageModel) {
+        return QString();
+    }
+
+    for (int i = m_messageModel->size() - 1; i >= 0; --i) {
+        const QVariantMap row = m_messageModel->value(i).toMap();
+        if (row.value(QString::fromLatin1("outgoing")).toBool()) {
+            return row.value(QString::fromLatin1("messageId")).toString();
+        }
+    }
+
+    return QString();
 }
 
 QString ApplicationUI::smsCodeRequestResult() const
@@ -3673,6 +4752,8 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     m_messageCount = loadMessageCacheIntoModel(m_messageModel, m_currentChatId, &m_seenMessageIds,
             &m_photoFileSources, &m_mediaFileSources);
     emit messageCountChanged();
+    ++m_messageRevision;
+    emit messageRevisionChanged();
     m_historyRequested = false;
     m_loadingHistory = false;
     setStatusText(m_messageCount > 0
@@ -3685,6 +4766,7 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
             .arg(title.left(80)));
 #endif
     requestHistoryFromBackend(m_currentChatId, true);
+    markCurrentChatRead();
 }
 
 void ApplicationUI::closeCurrentChat()
@@ -3752,8 +4834,133 @@ QString ApplicationUI::sendCurrentChatMessage(const QString &text)
     }
 
     appendLog(QString("async send command: send64 %1 <text>").arg(m_currentChatId));
-    setStatusText(QString::fromUtf8("메시지를 전송 중입니다..."));
-    return QString::fromUtf8("메시지를 전송 중입니다...");
+    return QString::fromLatin1("SEND_QUEUED");
+}
+
+QString ApplicationUI::sendCurrentChatPhoto(const QString &pathOrSource, const QString &caption)
+{
+    return sendCurrentChatLocalMedia(pathOrSource, caption, QString::fromLatin1("sendphoto64"),
+            QString::fromUtf8("사진을 전송 중입니다..."));
+}
+
+QString ApplicationUI::sendCurrentChatPhotoAlbum(const QStringList &pathOrSources, const QString &caption)
+{
+    if (pathOrSources.size() <= 0) {
+        return QString::fromUtf8("보낼 사진을 선택해 주세요.");
+    }
+    if (pathOrSources.size() == 1) {
+        return sendCurrentChatPhoto(pathOrSources.first(), caption);
+    }
+    if (m_currentChatId.isEmpty()) {
+        return QString::fromUtf8("열린 대화방이 없습니다.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+    if (!m_authorized) {
+        setStatusText(QString::fromUtf8("로그인이 필요합니다."));
+        return QString::fromUtf8("로그인이 필요합니다.");
+    }
+
+    QStringList encodedPaths;
+    const int maxAlbumPhotos = qMin(pathOrSources.size(), 10);
+    for (int i = 0; i < maxAlbumPhotos; ++i) {
+        const QString path = localPathFromPathOrSource(pathOrSources.at(i));
+        const QFileInfo fileInfo(path);
+        if (path.isEmpty() || !fileInfo.exists() || !fileInfo.isFile()) {
+            const QString message = QString::fromUtf8("선택한 사진을 찾을 수 없습니다.");
+            appendLog(QString::fromLatin1("send album source missing: %1").arg(path));
+            setStatusText(message);
+            return message;
+        }
+        encodedPaths.append(QString::fromLatin1(fileInfo.absoluteFilePath().toUtf8().toBase64().constData()));
+    }
+    if (encodedPaths.size() < 2) {
+        return QString::fromUtf8("묶음 전송에는 사진이 2장 이상 필요합니다.");
+    }
+
+    const QByteArray encodedCaption = caption.trimmed().toUtf8().toBase64();
+    QString command = QString::fromLatin1("sendphotoalbum64 %1 %2")
+            .arg(m_currentChatId, encodedPaths.join(QString::fromLatin1(",")));
+    if (!caption.trimmed().isEmpty()) {
+        command += QString::fromLatin1(" ") + QString::fromLatin1(encodedCaption.constData());
+    }
+    command += QLatin1Char('\n');
+
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(100)) {
+        const QString message = QString::fromUtf8("사진 묶음 전송 실패: %1").arg(m_backend->errorString());
+        appendLog(message);
+        setStatusText(message);
+        return message;
+    }
+
+    appendLog(QString::fromLatin1("async send command: sendphotoalbum64 %1 count=%2")
+            .arg(m_currentChatId).arg(encodedPaths.size()));
+    return QString::fromLatin1("SEND_QUEUED");
+}
+
+QString ApplicationUI::sendCurrentChatFile(const QString &pathOrSource, const QString &caption)
+{
+    return sendCurrentChatLocalMedia(pathOrSource, caption, QString::fromLatin1("sendfile64"),
+            QString::fromUtf8("파일을 전송 중입니다..."));
+}
+
+QString ApplicationUI::sendCurrentChatVideo(const QString &pathOrSource, const QString &caption)
+{
+    return sendCurrentChatLocalMedia(pathOrSource, caption, QString::fromLatin1("sendvideo64"),
+            QString::fromUtf8("동영상을 전송 중입니다..."));
+}
+
+QString ApplicationUI::sendCurrentChatLocalMedia(const QString &pathOrSource, const QString &caption,
+        const QString &commandName, const QString &busyMessage)
+{
+    const QString path = localPathFromPathOrSource(pathOrSource);
+    if (path.isEmpty()) {
+        return QString::fromUtf8("보낼 파일을 선택해 주세요.");
+    }
+    const QFileInfo fileInfo(path);
+    if (!fileInfo.exists() || !fileInfo.isFile()) {
+        const QString message = QString::fromUtf8("선택한 파일을 찾을 수 없습니다.");
+        appendLog(QString::fromLatin1("send media source missing: %1").arg(path));
+        setStatusText(message);
+        return message;
+    }
+    if (m_currentChatId.isEmpty()) {
+        return QString::fromUtf8("열린 대화방이 없습니다.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+    if (!m_authorized) {
+        setStatusText(QString::fromUtf8("로그인이 필요합니다."));
+        return QString::fromUtf8("로그인이 필요합니다.");
+    }
+
+    const QByteArray encodedPath = fileInfo.absoluteFilePath().toUtf8().toBase64();
+    const QByteArray encodedCaption = caption.trimmed().toUtf8().toBase64();
+    QString command = QString::fromLatin1("%1 %2 %3")
+            .arg(commandName)
+            .arg(m_currentChatId)
+            .arg(QString::fromLatin1(encodedPath.constData()));
+    if (!caption.trimmed().isEmpty()) {
+        command += QString::fromLatin1(" ") + QString::fromLatin1(encodedCaption.constData());
+    }
+    command += QLatin1Char('\n');
+
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(100)) {
+        const QString message = QString::fromUtf8("첨부 전송 실패: %1").arg(m_backend->errorString());
+        appendLog(message);
+        setStatusText(message);
+        return message;
+    }
+
+    appendLog(QString::fromLatin1("async send command: %1 %2 <path> (%3)")
+            .arg(commandName, m_currentChatId, busyMessage));
+    return QString::fromLatin1("SEND_QUEUED");
 }
 
 QString ApplicationUI::downloadMediaFile(const QString &fileId)
@@ -3786,6 +4993,33 @@ QString ApplicationUI::downloadMediaFile(const QString &fileId)
     appendLog(QString("async send command: download %1 (manual media)").arg(trimmedFileId));
     setStatusText(QString::fromUtf8("파일 다운로드를 시작했습니다."));
     return QString::fromUtf8("파일 다운로드를 시작했습니다.");
+}
+
+QString ApplicationUI::downloadMediaFileTo(const QString &fileId, const QString &destinationPathOrUrl)
+{
+    const QString trimmedFileId = fileId.trimmed();
+    const QString destinationPath = localPathFromPathOrSource(destinationPathOrUrl);
+    if (trimmedFileId.isEmpty() || destinationPath.isEmpty()) {
+        return QString::fromUtf8("저장할 파일 정보가 없습니다.");
+    }
+
+    const QString cachedSource = m_mediaFileSources.value(trimmedFileId);
+    if (!cachedSource.isEmpty() && localPathExistsFromSource(cachedSource)) {
+        return copyMediaFileTo(cachedSource, destinationPath);
+    }
+
+    m_pendingMediaSavePaths.insert(trimmedFileId, destinationPath);
+    const QString result = downloadMediaFile(trimmedFileId);
+    if (result == QString::fromUtf8("파일 다운로드를 시작했습니다.")) {
+        const QString message = QString::fromUtf8("다운로드 중입니다. 완료되면 선택한 위치에 저장합니다.");
+        setStatusText(message);
+        appendLog(QString::fromLatin1("pending media save: file=%1 dest=%2")
+                .arg(trimmedFileId, destinationPath));
+        return message;
+    }
+
+    m_pendingMediaSavePaths.remove(trimmedFileId);
+    return result;
 }
 
 QString ApplicationUI::copyMediaFileTo(const QString &sourcePathOrUrl, const QString &destinationPathOrUrl)
@@ -3826,6 +5060,62 @@ QString ApplicationUI::copyMediaFileTo(const QString &sourcePathOrUrl, const QSt
             .arg(sourceInfo.absoluteFilePath()).arg(destinationInfo.absoluteFilePath()));
     setStatusText(message);
     return message;
+}
+
+QString ApplicationUI::clearCachedData()
+{
+    ensureLogDir();
+
+    int removed = 0;
+    removed += removeFileIfPresent(QString::fromLatin1(kChatCachePath));
+    removed += removeFileIfPresent(QString::fromLatin1(kAvatarSourceCachePath));
+    removed += removeFilesMatching(QString::fromLatin1(kLogDir),
+            QStringList() << QString::fromLatin1("message_cache_*.jsonl"));
+    removed += removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars"));
+
+    m_chatCacheLines.clear();
+    m_seenChatIds.clear();
+    m_seenMessageIds.clear();
+    m_requestedPhotoFileIds.clear();
+    m_requestedMediaFileIds.clear();
+    m_photoFileSources.clear();
+    m_mediaFileSources.clear();
+    m_pendingMediaSavePaths.clear();
+
+    m_chatModel->clear();
+    m_messageModel->clear();
+    m_chatCount = 0;
+    m_messageCount = 0;
+    emit chatCacheReadyChanged();
+    emit messageCountChanged();
+
+    const QString message = QString::fromUtf8("저장된 대화 데이터를 삭제했습니다.");
+    appendLog(QString::fromLatin1("local cached data cleared removed=%1").arg(removed));
+    setStatusText(message);
+
+    if (m_authorized && m_backend && m_backend->state() != QProcess::NotRunning) {
+        m_chatsRequested = false;
+        requestChatsFromBackend(false);
+    }
+
+    return message;
+}
+
+void ApplicationUI::logUiEvent(const QString &message)
+{
+    appendLog(QString::fromLatin1("UI_EVENT %1").arg(message.left(512)));
+}
+
+void ApplicationUI::requestUiTick(int delayMs)
+{
+    const int clampedDelay = qBound(10, delayMs, 1000);
+    QTimer::singleShot(clampedDelay, this, SLOT(onDeferredUiTick()));
+}
+
+void ApplicationUI::onDeferredUiTick()
+{
+    ++m_uiTick;
+    emit uiTickChanged();
 }
 
 QString ApplicationUI::openLocalFile(const QString &pathOrSource)
@@ -3934,11 +5224,69 @@ int ApplicationUI::loadCachedChatsIntoEmptyModel(bool updateStatus)
     if (cachedChats > 0) {
         m_chatCount = m_chatModel->size();
         appendLog(QString("loaded cached chats after auth: %1").arg(cachedChats));
+        emit chatCacheReadyChanged();
         if (updateStatus) {
             setStatusText(QString("Loaded %1 cached chats.").arg(m_chatCount));
         }
     }
     return cachedChats;
+}
+
+void ApplicationUI::setBackendPollInterval(int intervalMs)
+{
+    if (!m_backendPollTimer || intervalMs <= 0 || m_backendPollTimer->interval() == intervalMs) {
+        return;
+    }
+    m_backendPollTimer->setInterval(intervalMs);
+    appendLog(QString::fromLatin1("backend poll interval set: %1ms background=%2 idle=%3")
+            .arg(intervalMs)
+            .arg(m_appBackgrounded ? "yes" : "no")
+            .arg(m_backendIdlePolls));
+}
+
+void ApplicationUI::updateBackendPollPace(bool sawEvents)
+{
+    if (sawEvents) {
+        m_backendIdlePolls = 0;
+        setBackendPollInterval(kBackendPollActiveMs);
+        return;
+    }
+
+    if (m_backendIdlePolls < 1000000) {
+        ++m_backendIdlePolls;
+    }
+
+    if (m_appBackgrounded) {
+        setBackendPollInterval(kBackendPollBackgroundMs);
+    } else if (m_backendIdlePolls >= kBackendPollIdleThreshold) {
+        setBackendPollInterval(kBackendPollIdleMs);
+    }
+}
+
+void ApplicationUI::onAppThumbnail()
+{
+    m_appBackgrounded = true;
+    m_backendIdlePolls = kBackendPollIdleThreshold;
+    setBackendPollInterval(kBackendPollBackgroundMs);
+    if (m_autoRefreshTimer && m_autoRefreshTimer->isActive()) {
+        m_autoRefreshTimer->stop();
+    }
+    appendLog(QString::fromLatin1("app lifecycle thumbnail: background polling enabled"));
+}
+
+void ApplicationUI::onAppFullscreen()
+{
+    const bool wasBackgrounded = m_appBackgrounded;
+    m_appBackgrounded = false;
+    m_backendIdlePolls = 0;
+    setBackendPollInterval(kBackendPollActiveMs);
+    if (m_autoRefreshTimer && !m_autoRefreshTimer->isActive()) {
+        m_autoRefreshTimer->start();
+    }
+    appendLog(QString::fromLatin1("app lifecycle fullscreen: foreground polling enabled"));
+    if (wasBackgrounded) {
+        onBackendPoll();
+    }
 }
 
 void ApplicationUI::startBackend()
@@ -3969,6 +5317,7 @@ void ApplicationUI::startBackend()
     m_requestedMediaFileIds.clear();
     m_photoFileSources.clear();
     m_mediaFileSources.clear();
+    m_pendingMediaSavePaths.clear();
     loadAvatarSourceCache(&m_photoFileSources);
     if (!m_authorized) {
         setAuthStateKnown(false);
@@ -4014,6 +5363,8 @@ void ApplicationUI::startBackend()
     const QString backendPath = backendProgramPath();
     appendLog(QString("async backend launch: %1").arg(backendPath));
     m_backend->start(backendPath, backendProgramArguments(backendPath), QIODevice::ReadWrite);
+    m_backendIdlePolls = 0;
+    setBackendPollInterval(m_appBackgrounded ? kBackendPollBackgroundMs : kBackendPollActiveMs);
     if (m_backendPollTimer && !m_backendPollTimer->isActive()) {
         m_backendPollTimer->start();
     }
@@ -4131,6 +5482,33 @@ void ApplicationUI::requestHistoryFromBackend(const QString &chatId, bool clear)
     }
 }
 
+void ApplicationUI::markCurrentChatRead()
+{
+    markCurrentChatReadAtMessage(latestMessageIdInModel(m_messageModel, m_currentChatId));
+}
+
+void ApplicationUI::markCurrentChatReadAtMessage(const QString &messageId)
+{
+    const QString trimmedMessageId = messageId.trimmed();
+    if (m_currentChatId.isEmpty() || trimmedMessageId.isEmpty()
+            || trimmedMessageId.startsWith(QLatin1Char('-'))) {
+        return;
+    }
+
+    updateChatUnreadText(m_chatModel, m_currentChatId, QString());
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return;
+    }
+
+    const QString command = QString::fromLatin1("read %1 %2\n").arg(m_currentChatId, trimmedMessageId);
+    m_backend->write(command.toLocal8Bit());
+    if (!m_backend->waitForBytesWritten(50)) {
+        appendLog(QString::fromLatin1("async read write warning: %1").arg(m_backend->errorString()));
+    } else {
+        appendLog(QString::fromLatin1("async send command: read %1 %2").arg(m_currentChatId, trimmedMessageId));
+    }
+}
+
 void ApplicationUI::onBackendReadyRead()
 {
     if (!m_backend) {
@@ -4152,9 +5530,11 @@ void ApplicationUI::onBackendPoll()
     }
 
     const QString eventsText = readTextFileFromOffset(QString::fromLatin1(kBackendEventsPath), &m_backendEventsOffset);
-    if (!eventsText.isEmpty()) {
+    const bool sawEvents = !eventsText.isEmpty();
+    if (sawEvents) {
         handleBackendEvents(eventsText);
     }
+    updateBackendPollPace(sawEvents);
 }
 
 void ApplicationUI::handleBackendText(const QString &text)
@@ -4314,22 +5694,60 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             const QString path = jsonStringValue(line, QString::fromLatin1("path"));
             if (fileIdOk) {
                 const QString fileIdText = QString::number(fileId);
+                const bool requestedMediaFile = m_requestedMediaFileIds.contains(fileIdText);
+                const bool requestedProfilePhoto = m_requestedPhotoFileIds.contains(fileIdText);
                 const QString mediaSource = localFileSourceForPath(path);
                 if (!mediaSource.isEmpty()) {
                     m_mediaFileSources.insert(fileIdText, mediaSource);
-                    const int mediaUpdated = updateMessageMediaSource(m_messageModel, fileIdText, mediaSource, path);
-                    if (mediaUpdated > 0) {
-                        appendLog(QString("message media ready: id=%1 rows=%2").arg(fileIdText).arg(mediaUpdated));
+                    int mediaUpdated = updateMessageMediaSource(m_messageModel, fileIdText, mediaSource, path);
+                    if (mediaUpdated <= 0 && requestedMediaFile) {
+                        mediaUpdated = updateLatestOutgoingPhotoMediaFallback(m_messageModel,
+                                fileIdText, mediaSource, path);
+                        if (mediaUpdated > 0) {
+                            appendLog(QString::fromLatin1("message media fallback ready: id=%1 rows=%2 path=%3")
+                                    .arg(fileIdText)
+                                    .arg(mediaUpdated)
+                                    .arg(path));
+                        }
                     }
+                    if (mediaUpdated > 0) {
+                        appendLog(QString::fromLatin1("message media ready: id=%1 rows=%2 source=%3")
+                                .arg(fileIdText)
+                                .arg(mediaUpdated)
+                                .arg(mediaSource));
+                        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+#ifdef TGXBB10_DEBUG_LAYOUT
+                        appendMessageLayoutLog(QString::fromLatin1("media_ready"), m_currentChatId, m_messageModel);
+#endif
+                    } else {
+                        appendLog(QString::fromLatin1("message media no row: id=%1 currentChat=%2 rows=%3 path=%4")
+                                .arg(fileIdText, m_currentChatId)
+                                .arg(m_messageModel ? m_messageModel->size() : 0)
+                                .arg(path));
+                    }
+                } else {
+                    appendLog(QString::fromLatin1("message media file ignored: id=%1 path=%2 exists=%3")
+                            .arg(fileIdText, path)
+                            .arg(QFileInfo(path).exists() ? QString::fromLatin1("yes") : QString::fromLatin1("no")));
+                }
+
+                if (!path.isEmpty() && m_pendingMediaSavePaths.contains(fileIdText)) {
+                    const QString destinationPath = m_pendingMediaSavePaths.take(fileIdText);
+                    appendLog(QString::fromLatin1("pending media save complete event: file=%1 source=%2 dest=%3")
+                            .arg(fileIdText, path, destinationPath));
+                    copyMediaFileTo(path, destinationPath);
                 }
 
                 const QString avatarSource = roundedAvatarSourceForLocalPath(path);
-                if (!avatarSource.isEmpty()) {
+                if (!avatarSource.isEmpty() && requestedProfilePhoto) {
                     m_photoFileSources.insert(fileIdText, avatarSource);
                     updateChatAvatarSource(m_chatModel, fileIdText, avatarSource);
                     updateMessageAvatarSource(m_messageModel, fileIdText, avatarSource);
                     writeAvatarSourceCache(m_photoFileSources);
                     appendLog(QString("profile photo ready: id=%1 source=%2").arg(fileIdText).arg(avatarSource));
+                } else if (!avatarSource.isEmpty() && requestedMediaFile) {
+                    appendLog(QString::fromLatin1("profile photo skipped for media file: id=%1 path=%2")
+                            .arg(fileIdText, path));
                 }
             }
             continue;
@@ -4367,9 +5785,13 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             if (!chatId.isEmpty()) {
                 m_chatCacheLines.insert(chatId, line);
             }
+            const bool hadCachedChats = hasCachedChats();
             const bool inserted = appendChatRowFromLine(m_chatModel, line, &m_seenChatIds, &m_photoFileSources);
             Q_UNUSED(inserted);
             m_chatCount = m_chatModel->size();
+            if (!hadCachedChats && m_chatCount > 0) {
+                emit chatCacheReadyChanged();
+            }
             bool photoOk = false;
             const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
             const QString photoIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
@@ -4380,6 +5802,36 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 m_backend->waitForBytesWritten(50);
                 m_requestedPhotoFileIds.append(photoIdText);
                 appendLog(QString("async send command: downloadp %1 (chat photo)").arg(photoIdText));
+            }
+            if (!m_currentChatId.isEmpty() && chatId == m_currentChatId) {
+                updateChatUnreadText(m_chatModel, chatId, QString());
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chat_unread\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            bool unreadOk = false;
+            const qint64 unread = jsonIntegerValue(line, QString::fromLatin1("unread_count"), &unreadOk);
+            const QString chatIdText = chatOk ? QString::number(chatId) : QString();
+            if (!chatIdText.isEmpty()) {
+                const bool currentChat = chatIdText == m_currentChatId;
+                updateChatUnreadText(m_chatModel, chatIdText,
+                        currentChat || !unreadOk || unread <= 0 ? QString() : QString::number(unread));
+                if (currentChat) {
+                    markCurrentChatRead();
+                }
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chat_read\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            const QString chatIdText = chatOk ? QString::number(chatId) : QString();
+            if (!chatIdText.isEmpty()) {
+                updateChatUnreadText(m_chatModel, chatIdText, QString());
             }
             continue;
         }
@@ -4429,6 +5881,34 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"message_send_succeeded\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            bool oldOk = false;
+            const qint64 oldId = jsonIntegerValue(line, QString::fromLatin1("old_id"), &oldOk);
+            bool newOk = false;
+            const qint64 newId = jsonIntegerValue(line, QString::fromLatin1("new_id"), &newOk);
+            const QString chatIdText = chatOk ? QString::number(chatId) : QString();
+            const QString oldIdText = oldOk ? QString::number(oldId) : QString();
+            const QString newIdText = newOk ? QString::number(newId) : QString();
+            if (chatIdText == m_currentChatId && !oldIdText.isEmpty() && !newIdText.isEmpty()) {
+                const int reconciled = reconcileOutgoingMessageId(m_messageModel, chatIdText, oldIdText, newIdText);
+                if (reconciled != 0) {
+                    m_seenMessageIds.removeAll(oldIdText);
+                    if (!m_seenMessageIds.contains(newIdText)) {
+                        m_seenMessageIds.append(newIdText);
+                    }
+                    if (reconciled < 0 && m_messageCount > 0) {
+                        --m_messageCount;
+                        emit messageCountChanged();
+                    }
+                    appendLog(QString::fromLatin1("message send id reconciled chat=%1 old=%2 new=%3 result=%4")
+                            .arg(chatIdText, oldIdText, newIdText).arg(reconciled));
+                }
+            }
+            continue;
+        }
+
         const bool liveNewMessage = line.contains(QString::fromLatin1("\"type\":\"message_new\""))
                 || line.contains(QString::fromLatin1("\"type\": \"message_new\""));
         bool messageLineChatOk = false;
@@ -4442,6 +5922,11 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             if (appended) {
                 ++m_messageCount;
                 emit messageCountChanged();
+            }
+            bool readMessageOk = false;
+            const qint64 readMessageId = jsonIntegerValue(line, QString::fromLatin1("id"), &readMessageOk);
+            if (liveNewMessage && readMessageOk && readMessageId > 0) {
+                markCurrentChatReadAtMessage(QString::number(readMessageId));
             }
             bool mediaFileOk = false;
             const qint64 mediaFileId = jsonIntegerValue(line, QString::fromLatin1("file_id"), &mediaFileOk);
@@ -4483,9 +5968,13 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 if (m_messageCount > 0) {
                     writeMessageCacheFromModel(m_messageModel, m_currentChatId);
                     setStatusText(QString("Loaded %1 messages.").arg(m_messageCount));
+                    markCurrentChatRead();
                 } else {
                     setStatusText(QString::fromLatin1("No messages in this chat yet."));
                 }
+                emit messageCountChanged();
+                ++m_messageRevision;
+                emit messageRevisionChanged();
             }
             continue;
         }
@@ -4508,6 +5997,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
 
 void ApplicationUI::onAutoRefresh()
 {
+    if (m_appBackgrounded) {
+        return;
+    }
     if (!m_authorized) {
         return;
     }
@@ -5806,6 +7298,7 @@ QString ApplicationUI::logout()
     m_requestedMediaFileIds.clear();
     m_photoFileSources.clear();
     m_mediaFileSources.clear();
+    m_pendingMediaSavePaths.clear();
     m_chatModel->clear();
     m_messageModel->clear();
     m_backendEventsOffset = 0;
@@ -5816,6 +7309,7 @@ QString ApplicationUI::logout()
     m_loadingHistory = false;
     m_chatCount = 0;
     m_messageCount = 0;
+    emit chatCacheReadyChanged();
     emit messageCountChanged();
 
     setAuthorized(false);

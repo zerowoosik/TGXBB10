@@ -20,6 +20,7 @@
 #include <QMap>
 #include <QObject>
 #include <QProcess>
+#include <QStringList>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -46,8 +47,11 @@ class ApplicationUI : public QObject
     Q_OBJECT
     Q_PROPERTY(bool authorized READ authorized NOTIFY authorizedChanged)
     Q_PROPERTY(bool authStateKnown READ authStateKnown NOTIFY authStateKnownChanged)
+    Q_PROPERTY(bool hasCachedChats READ hasCachedChats NOTIFY chatCacheReadyChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(int messageCount READ messageCount NOTIFY messageCountChanged)
+    Q_PROPERTY(int messageRevision READ messageRevision NOTIFY messageRevisionChanged)
+    Q_PROPERTY(int uiTick READ uiTick NOTIFY uiTickChanged)
     Q_PROPERTY(QString smsCodeRequestResult READ smsCodeRequestResult NOTIFY smsCodeRequestResultChanged)
 public:
     ApplicationUI();
@@ -71,9 +75,18 @@ public:
     Q_INVOKABLE void closeCurrentChat();
     Q_INVOKABLE void refreshCurrentChat();
     Q_INVOKABLE QString sendCurrentChatMessage(const QString &text);
+    Q_INVOKABLE QString sendCurrentChatPhoto(const QString &pathOrSource, const QString &caption);
+    Q_INVOKABLE QString sendCurrentChatPhotoAlbum(const QStringList &pathOrSources, const QString &caption);
+    Q_INVOKABLE QString sendCurrentChatFile(const QString &pathOrSource, const QString &caption);
+    Q_INVOKABLE QString sendCurrentChatVideo(const QString &pathOrSource, const QString &caption);
+    Q_INVOKABLE QString latestOutgoingMessageId() const;
     Q_INVOKABLE QString downloadMediaFile(const QString &fileId);
+    Q_INVOKABLE QString downloadMediaFileTo(const QString &fileId, const QString &destinationPathOrUrl);
     Q_INVOKABLE QString copyMediaFileTo(const QString &sourcePathOrUrl, const QString &destinationPathOrUrl);
     Q_INVOKABLE QString openLocalFile(const QString &pathOrSource);
+    Q_INVOKABLE QString clearCachedData();
+    Q_INVOKABLE void logUiEvent(const QString &message);
+    Q_INVOKABLE void requestUiTick(int delayMs);
     Q_INVOKABLE QString runCurrentChatAction(const QString &action);
     Q_INVOKABLE QString contactSyncPreference() const;
     Q_INVOKABLE void setContactSyncPreference(const QString &preference) const;
@@ -117,14 +130,20 @@ public:
     Q_INVOKABLE QString setNotificationDedupMaxEntries(int entries) const;
     bool authorized() const;
     bool authStateKnown() const;
+    bool hasCachedChats() const;
     QString statusText() const;
     int messageCount() const;
+    int messageRevision() const;
+    int uiTick() const;
     QString smsCodeRequestResult() const;
 signals:
     void authorizedChanged();
     void authStateKnownChanged();
+    void chatCacheReadyChanged();
     void statusTextChanged();
     void messageCountChanged();
+    void messageRevisionChanged();
+    void uiTickChanged();
     void smsCodeRequestResultChanged();
 private slots:
     void onSystemLanguageChanged();
@@ -135,10 +154,13 @@ private slots:
     void onBackendError(QProcess::ProcessError error);
     void onDeferredStartup();
     void onAutoRefresh();
+    void onAppThumbnail();
+    void onAppFullscreen();
     void onWakePollFinished();
     void onWakeAckFinished();
     void onWakeHeartbeat();
     void onWakeReconnect();
+    void onDeferredUiTick();
     void onSmsCodeRequestThreadFinished();
     void onResendAuthCodeThreadFinished();
 private:
@@ -160,6 +182,12 @@ private:
     void setAuthStateKnown(bool known);
     void setStatusText(const QString &statusText);
     void stopBackendForAuthAction(const QString &reason);
+    void setBackendPollInterval(int intervalMs);
+    void updateBackendPollPace(bool sawEvents);
+    void markCurrentChatRead();
+    void markCurrentChatReadAtMessage(const QString &messageId);
+    QString sendCurrentChatLocalMedia(const QString &pathOrSource, const QString &caption,
+            const QString &commandName, const QString &busyMessage);
 
     QTranslator* m_pTranslator;
     bb::cascades::LocaleHandler* m_pLocaleHandler;
@@ -180,6 +208,7 @@ private:
     QStringList m_requestedMediaFileIds;
     QMap<QString, QString> m_photoFileSources;
     QMap<QString, QString> m_mediaFileSources;
+    QMap<QString, QString> m_pendingMediaSavePaths;
     QMap<QString, QString> m_chatCacheLines;
     QString m_currentChatId;
     QString m_statusText;
@@ -196,10 +225,14 @@ private:
     bool m_loadingHistory;
     bool m_smsCodeRequestRunning;
     bool m_wakeStopRequested;
+    bool m_appBackgrounded;
     int m_wakeBackoffIndex;
     int m_wakeCurrentBackoffSeconds;
+    int m_backendIdlePolls;
     int m_chatCount;
     int m_messageCount;
+    int m_messageRevision;
+    int m_uiTick;
 };
 
 #endif /* ApplicationUI_HPP_ */
