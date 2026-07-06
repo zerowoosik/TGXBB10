@@ -1,0 +1,48 @@
+# /etc/systemd/system/tgxbb10-pushd.service
+#
+# TGXBB10 private VPS push relay (wake-only; no Telegram content).
+# See server/README.md for installation steps.
+
+[Unit]
+Description=TGXBB10 private VPS push wake relay
+Documentation=file:///opt/tgxbb10-pushd/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tgxbb10
+Group=tgxbb10
+EnvironmentFile=/etc/tgxbb10-pushd/config.env
+ExecStart=/usr/bin/python3 /opt/tgxbb10-pushd/tgxbb10_pushd.py
+Restart=on-failure
+RestartSec=3
+
+# State: /var/lib/tgxbb10-pushd (sqlite db lives here)
+StateDirectory=tgxbb10-pushd
+StateDirectoryMode=0700
+
+# Sandboxing (docs: "systemd service sandboxing")
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/var/lib/tgxbb10-pushd
+
+# Logs go to journald; do not log secrets (the service already masks them).
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

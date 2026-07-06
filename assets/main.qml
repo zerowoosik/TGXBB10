@@ -79,6 +79,15 @@ Page {
     property string pendingDeleteMessageId: ""
     property bool olderLoadPending: false
     property int olderLoadAnchorCount: 0
+    property bool enterSendsMessage: true
+    property bool compactChatList: false
+    property bool emojiStripOpen: false
+    property string storageSummaryText: ""
+    property variant quickEmojis: [ "😀", "😂", "😍", "👍", "🙏", "🎉", "😢", "😮", "❤️", "🔥", "✅", "🤔" ]
+
+    function appendEmoji(value) {
+        messageField.text = messageField.text + value
+    }
 
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
@@ -146,6 +155,7 @@ Page {
             pendingOpenChatScrollPasses = 0
             scrollNextMessageModelChange = false
             olderLoadPending = false
+            emojiStripOpen = false
             cancelComposerContext()
             clearPendingAttachment()
             messageField.text = ""
@@ -1428,13 +1438,13 @@ Page {
             setScreen("main")
             activateTopTab(1)
         } else if (row.action == "saved") {
-            setScreen("saved")
+            app.openSavedMessages()
         } else if (row.action == "settings") {
             setScreen("settings")
         } else if (row.action == "invite") {
-            localStatus = "친구 초대 기능은 준비 중입니다."
+            app.shareInviteText()
         } else if (row.action == "help") {
-            localStatus = "도움말은 아직 준비 중입니다."
+            setScreen("help")
         }
     }
 
@@ -1454,6 +1464,15 @@ Page {
         if (screen == "search") {
             return "검색"
         }
+        if (screen == "help") {
+            return "도움말"
+        }
+        if (screen == "profile_edit") {
+            return "프로필 편집"
+        }
+        if (screen == "storage") {
+            return "데이터 및 저장공간"
+        }
         return "Telegram X"
     }
 
@@ -1472,6 +1491,8 @@ Page {
 
     onCreationCompleted: {
         localStatus = ""
+        enterSendsMessage = app.uiPreference("enter_sends", "1") == "1"
+        compactChatList = app.uiPreference("compact_chats", "0") == "1"
         app.privateChatReady.connect(function(chatId, title) {
             openChatRow({ chatId: "" + chatId, title: title ? title : "", chatType: "private" })
         })
@@ -3787,6 +3808,7 @@ Page {
                                     }
 
                                     Label {
+                                        visible: !page.compactChatList
                                         text: ListItemData.lastText
                                         textStyle.color: Color.create("#8f8f8f")
                                         textStyle.base: pretendardTextStyle.style
@@ -4653,6 +4675,41 @@ Page {
                 }
 
                 Container {
+                    visible: emojiStripOpen
+                    background: Color.create("#101010")
+                    topPadding: 4
+                    bottomPadding: 4
+                    bottomMargin: 6
+                    horizontalAlignment: HorizontalAlignment.Fill
+
+                    ScrollView {
+                        scrollViewProperties {
+                            scrollMode: ScrollMode.Horizontal
+                        }
+                        horizontalAlignment: HorizontalAlignment.Fill
+
+                        Container {
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+
+                            Label { text: quickEmojis[0]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[0]) } } ] }
+                            Label { text: quickEmojis[1]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[1]) } } ] }
+                            Label { text: quickEmojis[2]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[2]) } } ] }
+                            Label { text: quickEmojis[3]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[3]) } } ] }
+                            Label { text: quickEmojis[4]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[4]) } } ] }
+                            Label { text: quickEmojis[5]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[5]) } } ] }
+                            Label { text: quickEmojis[6]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[6]) } } ] }
+                            Label { text: quickEmojis[7]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[7]) } } ] }
+                            Label { text: quickEmojis[8]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[8]) } } ] }
+                            Label { text: quickEmojis[9]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[9]) } } ] }
+                            Label { text: quickEmojis[10]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[10]) } } ] }
+                            Label { text: quickEmojis[11]; textStyle.fontSize: FontSize.Large; leftMargin: 18; rightMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[11]) } } ] }
+                        }
+                    }
+                }
+
+                Container {
                     visible: replyTargetId.length > 0 || editTargetId.length > 0
                     background: Color.create("#151515")
                     leftPadding: 10
@@ -4785,7 +4842,7 @@ Page {
                         pressedImageSource: "asset:///icons/emoji.png"
                         verticalAlignment: VerticalAlignment.Center
                         onClicked: {
-                            localStatus = "이모지 선택은 준비 중입니다."
+                            emojiStripOpen = !emojiStripOpen
                         }
                     }
 
@@ -4825,7 +4882,11 @@ Page {
                             Shortcut {
                                 key: "Enter"
                                 onTriggered: {
-                                    page.sendCurrentMessage()
+                                    if (enterSendsMessage) {
+                                        page.sendCurrentMessage()
+                                    } else {
+                                        messageField.text = messageField.text + "\n"
+                                    }
                                 }
                             },
                             Shortcut {
@@ -5193,7 +5254,8 @@ Page {
         }
 
         Container {
-            visible: authorized && (screen == "settings" || screen == "profile" || screen == "saved")
+            visible: authorized && (screen == "settings" || screen == "profile" || screen == "saved"
+                    || screen == "help" || screen == "profile_edit" || screen == "storage")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
             layoutProperties: StackLayoutProperties {
@@ -5382,7 +5444,7 @@ Page {
                             text: "프로필 편집"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
-                                localStatus = "프로필 편집은 준비 중입니다."
+                                setScreen("profile_edit")
                             }
                         }
 
@@ -5445,12 +5507,20 @@ Page {
 
                         CheckBox {
                             text: "간결한 대화 목록"
-                            checked: true
+                            checked: compactChatList
+                            onCheckedChanged: {
+                                compactChatList = checked
+                                app.setUiPreference("compact_chats", checked ? "1" : "0")
+                            }
                         }
 
                         CheckBox {
                             text: "Enter로 보내기"
-                            checked: true
+                            checked: enterSendsMessage
+                            onCheckedChanged: {
+                                enterSendsMessage = checked
+                                app.setUiPreference("enter_sends", checked ? "1" : "0")
+                            }
                         }
 
                         Button {
@@ -5465,7 +5535,8 @@ Page {
                             text: "데이터 및 저장공간"
                             horizontalAlignment: HorizontalAlignment.Fill
                             onClicked: {
-                                localStatus = "데이터 및 저장공간 설정은 준비 중입니다."
+                                storageSummaryText = app.storageUsageSummary()
+                                setScreen("storage")
                             }
                         }
 
@@ -5502,11 +5573,150 @@ Page {
                         }
 
                         Label {
-                            text: "저장한 메시지가 없습니다."
+                            text: "저장한 메시지를 여는 중입니다..."
                             multiline: true
                             textStyle.color: Color.create("#898989")
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Small
+                        }
+                    }
+
+                    Container {
+                        visible: screen == "profile_edit"
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        layout: StackLayout {
+                        }
+
+                        Label {
+                            text: "프로필 편집"
+                            textStyle.color: Color.White
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.Large
+                            textStyle.fontWeight: FontWeight.Normal
+                        }
+
+                        TextField {
+                            id: profileFirstNameField
+                            topMargin: 14
+                            hintText: "이름"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        TextField {
+                            id: profileLastNameField
+                            topMargin: 10
+                            hintText: "성 (선택)"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Button {
+                            topMargin: 12
+                            text: "이름 저장"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                localStatus = app.updateProfileName(profileFirstNameField.text, profileLastNameField.text)
+                            }
+                        }
+
+                        TextArea {
+                            id: profileBioField
+                            topMargin: 20
+                            hintText: "소개 (자기소개)"
+                            preferredHeight: 130
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Button {
+                            topMargin: 10
+                            text: "소개 저장"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                localStatus = app.updateProfileBio(profileBioField.text)
+                            }
+                        }
+                    }
+
+                    Container {
+                        visible: screen == "storage"
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        layout: StackLayout {
+                        }
+
+                        Label {
+                            text: "데이터 및 저장공간"
+                            textStyle.color: Color.White
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.Large
+                            textStyle.fontWeight: FontWeight.Normal
+                        }
+
+                        Label {
+                            topMargin: 14
+                            text: storageSummaryText.length > 0 ? storageSummaryText : "계산 중..."
+                            multiline: true
+                            textStyle.color: Color.create("#b8b8b8")
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Button {
+                            topMargin: 18
+                            text: "다시 계산"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                storageSummaryText = app.storageUsageSummary()
+                            }
+                        }
+
+                        Button {
+                            topMargin: 10
+                            text: "저장된 대화 데이터 삭제"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                clearCachedDataDialog.show()
+                            }
+                        }
+                    }
+
+                    Container {
+                        visible: screen == "help"
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        layout: StackLayout {
+                        }
+
+                        Label {
+                            text: "도움말"
+                            textStyle.color: Color.White
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.Large
+                            textStyle.fontWeight: FontWeight.Normal
+                        }
+
+                        Label {
+                            topMargin: 12
+                            text: "TGXBB10 — BlackBerry 10용 네이티브 텔레그램 클라이언트"
+                            multiline: true
+                            textStyle.color: Color.White
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.Small
+                        }
+
+                        Label {
+                            topMargin: 12
+                            text: "· 메시지를 길게 누르면 답장/복사/전달/편집/삭제 메뉴가 열립니다.\n· 대화 목록 맨 위로 스크롤하면 이전 메시지를 더 불러옵니다.\n· 사진 묶음에서 원하는 사진을 탭하면 크게 볼 수 있습니다.\n· 채팅방 오른쪽 위 ⋮ 버튼에서 대화방 관리(알림/기록/나가기)를 할 수 있습니다.\n· 알림 모드는 설정에서 바꿀 수 있습니다."
+                            multiline: true
+                            textStyle.color: Color.create("#b8b8b8")
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XSmall
+                        }
+
+                        Label {
+                            topMargin: 16
+                            text: "디버그 빌드는 앱 이름 뒤에 D가 붙습니다."
+                            multiline: true
+                            textStyle.color: Color.create("#7a7a7a")
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XXSmall
                         }
                     }
                 }

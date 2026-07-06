@@ -2271,6 +2271,16 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (extra == "open_saved_me" && type == "user") {
+        bool ok = false;
+        const long long user_id = json_integer_value(json, "id", &ok);
+        if (ok && user_id != 0) {
+            td_send_json(api, client, "{\"@type\":\"createPrivateChat\",\"user_id\":" + std::to_string(user_id)
+                    + ",\"force\":false,\"@extra\":\"open_user:" + std::to_string(user_id) + "\"}");
+        }
+        return;
+    }
+
     if (extra.compare(0, 10, "open_user:") == 0 && type == "chat") {
         bool ok = false;
         const long long chat_id = json_integer_value(json, "id", &ok);
@@ -2671,6 +2681,31 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         td_send_json(api, client, "{\"@type\":\"createPrivateChat\",\"user_id\":" + parts[1]
                 + ",\"force\":false,\"@extra\":\"open_user:" + parts[1] + "\"}");
         write_stdout_line("OK open_user");
+    } else if (cmd == "open_saved") {
+        td_send_json(api, client, "{\"@type\":\"getMe\",\"@extra\":\"open_saved_me\"}");
+        write_stdout_line("OK open_saved");
+    } else if (cmd == "profile_name64" && parts.size() >= 2) {
+        std::string first;
+        std::string last;
+        if (!base64_decode(parts[1], &first)) {
+            write_stdout_line("ERR profile_name64 bad_base64");
+            return;
+        }
+        if (parts.size() >= 3) {
+            base64_decode(parts[2], &last);
+        }
+        td_send_json(api, client, "{\"@type\":\"setName\",\"first_name\":\"" + json_escape(first)
+                + "\",\"last_name\":\"" + json_escape(last) + "\",\"@extra\":\"profile_name\"}");
+        write_stdout_line("OK profile_name64");
+    } else if (cmd == "profile_bio64" && parts.size() >= 2) {
+        std::string bio;
+        if (!base64_decode(parts[1], &bio)) {
+            write_stdout_line("ERR profile_bio64 bad_base64");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"setBio\",\"bio\":\"" + json_escape(bio)
+                + "\",\"@extra\":\"profile_bio\"}");
+        write_stdout_line("OK profile_bio64");
     } else if (cmd == "resolve" && parts.size() >= 2) {
         td_send_json(api, client, "{\"@type\":\"searchPublicChat\",\"username\":\""
                 + json_escape(parts[1]) + "\",\"@extra\":\"resolve:" + json_escape(parts[1]) + "\"}");

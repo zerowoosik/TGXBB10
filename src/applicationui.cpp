@@ -10,13 +10,16 @@
 #include <bb/cascades/Application>
 #include <bb/platform/Notification>
 #include <bb/system/Clipboard>
+#include <bb/system/InvokeManager>
 #include <bb/system/InvokeRequest>
+
 #include <bb/cascades/ArrayDataModel>
 #include <bb/cascades/LocaleHandler>
 #include <bb/cascades/QmlDocument>
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QCryptographicHash>
@@ -4696,6 +4699,24 @@ void ApplicationUI::handleWakePayload(const QString &payload)
                 .arg(fields.value(QString::fromLatin1("source")).left(32))
                 .arg(fields.value(QString::fromLatin1("version")).length()));
         sendWakeAck(wakeId, QString::fromLatin1("wake_received"));
+
+        // Telegram sync after wake: bring the backend up (or poke it) so the
+        // pending updates stream in as message_new events, which the normal
+        // notification path turns into Hub notifications
+        if (!m_authorized && m_authStateKnown) {
+            setLastNotificationError(QString::fromLatin1("wake ignored: not authorized"));
+            return;
+        }
+        if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+            startBackend();
+        } else {
+            m_chatsRequested = false;
+            m_silentChatRefresh = true;
+            requestChatsFromBackend(false);
+        }
+        setBackendPollInterval(kBackendPollActiveMs);
+        setLastTelegramSyncTime(now);
+        sendWakeAck(wakeId, QString::fromLatin1("sync_started"));
         return;
     }
 
@@ -4985,6 +5006,100 @@ void ApplicationUI::openPrivateChat(const QString &userId)
     const QString command = QString("open_user %1\n").arg(trimmed);
     m_backend->write(command.toLocal8Bit());
     appendLog(QString("async send command: open_user %1").arg(trimmed));
+}
+
+void ApplicationUI::openSavedMessages()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return;
+    }
+    m_backend->write("open_saved\n");
+    appendLog("async send command: open_saved");
+}
+
+QString ApplicationUI::uiPreference(const QString &key, const QString &fallback) const
+{
+    QSettings settings;
+    return settings.value(QString::fromLatin1("ui/") + key, fallback).toString();
+}
+
+void ApplicationUI::setUiPreference(const QString &key, const QString &value)
+{
+    QSettings settings;
+    settings.setValue(QString::fromLatin1("ui/") + key, value);
+    settings.sync();
+}
+
+QString ApplicationUI::updateProfileName(const QString &firstName, const QString &lastName)
+{
+    const QString first = firstName.trimmed();
+    if (first.isEmpty()) {
+        return QString::fromUtf8("이름을 입력해 주세요.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+    const QString command = QString("profile_name64 %1 %2\n")
+            .arg(QString::fromLatin1(first.toUtf8().toBase64().constData()),
+                    QString::fromLatin1(lastName.trimmed().toUtf8().toBase64().constData()));
+    m_backend->write(command.toLocal8Bit());
+    appendLog("async send command: profile_name64");
+    return QString::fromUtf8("이름을 변경했습니다.");
+}
+
+QString ApplicationUI::updateProfileBio(const QString &bio)
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+    const QString command = QString("profile_bio64 %1\n")
+            .arg(QString::fromLatin1(bio.trimmed().toUtf8().toBase64().constData()));
+    m_backend->write(command.toLocal8Bit());
+    appendLog("async send command: profile_bio64");
+    return QString::fromUtf8("소개를 변경했습니다.");
+}
+
+QString ApplicationUI::storageUsageSummary() const
+{
+    struct Entry {
+        const char *label;
+        const char *dir;
+    };
+    static const Entry entries[] = {
+        { "미디어 파일", "/tdlib-files" },
+        { "메시지 DB", "/tdlib-db" },
+        { "섬네일", "/media-thumbs" },
+        { "아바타", "/avatars" }
+    };
+
+    QString summary;
+    for (unsigned int i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
+        qint64 total = 0;
+        QDirIterator it(QString::fromLatin1(kLogDir) + QString::fromLatin1(entries[i].dir),
+                QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            it.next();
+            total += it.fileInfo().size();
+        }
+        if (!summary.isEmpty()) {
+            summary += QString::fromLatin1("\n");
+        }
+        summary += QString::fromUtf8("%1: %2 MB")
+                .arg(QString::fromUtf8(entries[i].label))
+                .arg(QString::number(total / (1024.0 * 1024.0), 'f', 1));
+    }
+    return summary;
+}
+
+void ApplicationUI::shareInviteText()
+{
+    static bb::system::InvokeManager invokeManager;
+    bb::system::InvokeRequest request;
+    request.setAction(QString::fromLatin1("bb.action.SHARE"));
+    request.setMimeType(QString::fromLatin1("text/plain"));
+    request.setData(QString::fromUtf8("BlackBerry 10에서 텔레그램을 함께 써요! https://telegram.org").toUtf8());
+    invokeManager.invoke(request);
+    appendLog("invite share invoked");
 }
 
 void ApplicationUI::refreshChats()

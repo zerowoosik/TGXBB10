@@ -74,6 +74,13 @@ public:
     Q_INVOKABLE void openChat(const QString &chatId, const QString &title);
     Q_INVOKABLE void requestContacts();
     Q_INVOKABLE void openPrivateChat(const QString &userId);
+    Q_INVOKABLE void openSavedMessages();
+    Q_INVOKABLE QString uiPreference(const QString &key, const QString &fallback) const;
+    Q_INVOKABLE void setUiPreference(const QString &key, const QString &value);
+    Q_INVOKABLE void shareInviteText();
+    Q_INVOKABLE QString updateProfileName(const QString &firstName, const QString &lastName);
+    Q_INVOKABLE QString updateProfileBio(const QString &bio);
+    Q_INVOKABLE QString storageUsageSummary() const;
     Q_INVOKABLE void closeCurrentChat();
     Q_INVOKABLE void refreshCurrentChat();
     Q_INVOKABLE QString loadOlderMessages();
