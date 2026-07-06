@@ -41,11 +41,13 @@ icon-release:
 debug-descriptor:
 	powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = Get-Content -Raw bar-descriptor.xml; $$d = $$d -replace '<id>com\.tgxbb10\.tdlibtest</id>', '<id>com.tgxbb10.tdlibtest.debug</id>'; $$d = $$d -replace '(?<=invoke-target id=\x22)com\.tgxbb10\.tdlibtest(?=\x22)', 'com.tgxbb10.tdlibtest.debug'; $$d = $$d -replace '<name>Telegram X BB10</name>', '<name>Telegram X BB10 D</name>'; Set-Content -Encoding UTF8 $(BAR_DEBUG_DESCRIPTOR) $$d"
 
+JOBS ?= 8
+
 debug: qmake
-	$(MAKE) -C arm debug
+	$(MAKE) -j$(JOBS) -C arm debug
 
 release: qmake
-	$(MAKE) -C arm release
+	$(MAKE) -j$(JOBS) -C arm release
 
 clean:
 	-$(MAKE) -C arm clean
