@@ -1555,6 +1555,12 @@ void remember_user_object(const std::string &user)
     if (!ok || id == 0) {
         return;
     }
+    const std::string user_type = json_string_value(json_object_value(user, "type"), "@type");
+    if (user_type == "userTypeDeleted" || user_type == "userTypeUnknown") {
+        g_user_display_names[id] = "\xED\x83\x88\xED\x87\xB4\xED\x95\x9C \xED\x9A\x8C\xEC\x9B\x90";
+        g_pending_user_requests.erase(id);
+        return;
+    }
     const std::string username = json_string_value(user, "username");
     const std::string fallback = username.empty() ? ("user " + std::to_string(id)) : username;
     const std::string name = join_display_name(json_string_value(user, "first_name"),
@@ -2254,6 +2260,31 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         if (ok && user_id != 0 && !status.empty()) {
             emit_event("{\"type\":\"user_status\",\"id\":" + std::to_string(user_id)
                     + ",\"status\":\"" + status + "\"}");
+        }
+        return;
+    }
+
+    if (type == "updateChatAction") {
+        bool ok = false;
+        const long long chat_id = json_integer_value(json, "chat_id", &ok);
+        const std::string action = json_string_value(json_object_value(json, "action"), "@type");
+        std::string label;
+        if (action == "chatActionTyping") {
+            label = "typing";
+        } else if (action == "chatActionRecordingVoiceNote" || action == "chatActionRecordingVideoNote") {
+            label = "recording";
+        } else if (action == "chatActionUploadingPhoto" || action == "chatActionUploadingDocument"
+                || action == "chatActionUploadingVideo" || action == "chatActionUploadingVoiceNote"
+                || action == "chatActionUploadingVideoNote") {
+            label = "sending";
+        } else if (action == "chatActionChoosingSticker") {
+            label = "choosing";
+        } else if (action == "chatActionCancel") {
+            label = "cancel";
+        }
+        if (ok && chat_id != 0 && !label.empty()) {
+            emit_event("{\"type\":\"chat_action\",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"action\":\"" + label + "\"}");
         }
         return;
     }

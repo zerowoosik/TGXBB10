@@ -196,6 +196,7 @@ private slots:
     void onWakeReconnect();
     void onDeferredUiTick();
     void onMessageCacheFlush();
+    void onTypingReset();
     void onNotificationError(bb::platform::NotificationError::Type errorType);
     void onSmsCodeRequestThreadFinished();
     void onResendAuthCodeThreadFinished();
@@ -263,6 +264,9 @@ private:
     QString m_selfUserId;
     QString m_selfPhotoId;
     QString m_currentPeerDetail;
+    QString m_peerBaseDetail;
+    bool m_peerTyping;
+    QTimer* m_typingResetTimer;
     QString m_statusText;
     QString m_smsCodeRequestResult;
     bool m_authorized;

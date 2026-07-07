@@ -249,6 +249,8 @@ ApplicationUI::ApplicationUI() :
         m_backendPollTimer(new QTimer(this)),
         m_autoRefreshTimer(new QTimer(this)),
         m_messageCacheWriteTimer(new QTimer(this)),
+        m_peerTyping(false),
+        m_typingResetTimer(new QTimer(this)),
         m_wakeHeartbeatTimer(new QTimer(this)),
         m_wakeReconnectTimer(new QTimer(this)),
         m_backendEventsOffset(0),
@@ -302,6 +304,10 @@ ApplicationUI::ApplicationUI() :
     m_messageCacheWriteTimer->setSingleShot(true);
     m_messageCacheWriteTimer->setInterval(1500);
     connect(m_messageCacheWriteTimer, SIGNAL(timeout()), this, SLOT(onMessageCacheFlush()));
+
+    m_typingResetTimer->setSingleShot(true);
+    m_typingResetTimer->setInterval(6000);
+    connect(m_typingResetTimer, SIGNAL(timeout()), this, SLOT(onTypingReset()));
 
     m_wakeHeartbeatTimer->setSingleShot(true);
     connect(m_wakeHeartbeatTimer, SIGNAL(timeout()), this, SLOT(onWakeHeartbeat()));
@@ -420,6 +426,15 @@ bool ApplicationUI::authStateKnown() const
 bool ApplicationUI::hasCachedChats() const
 {
     return m_chatModel && m_chatModel->size() > 0;
+}
+
+void ApplicationUI::onTypingReset()
+{
+    if (m_peerTyping) {
+        m_peerTyping = false;
+        m_currentPeerDetail = m_peerBaseDetail;
+        emit currentPeerDetailChanged();
+    }
 }
 
 QString ApplicationUI::selfName() const
@@ -654,6 +669,11 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
 
     m_currentChatId = trimmedChatId;
     m_currentPeerDetail.clear();
+    m_peerBaseDetail.clear();
+    m_peerTyping = false;
+    if (m_typingResetTimer) {
+        m_typingResetTimer->stop();
+    }
     emit currentPeerDetailChanged();
     // for a private chat the chat id equals the peer's user id; ask the
     // backend for bot flag and presence so the header can show them

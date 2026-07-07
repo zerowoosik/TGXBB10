@@ -5740,7 +5740,7 @@ Page {
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 verticalAlignment: VerticalAlignment.Fill
                                 onClicked: {
-                                    localStatus = app.runCurrentChatAction("clear")
+                                    confirmDestructiveAction("clear", "대화 기록 지우기", "이 대화의 모든 메시지를 삭제할까요?")
                                 }
                             }
                         }
@@ -5786,7 +5786,7 @@ Page {
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 verticalAlignment: VerticalAlignment.Fill
                                 onClicked: {
-                                    localStatus = app.runCurrentChatAction("leave")
+                                    confirmDestructiveAction("leave", "대화방 나가기", "이 대화방에서 나갈까요?")
                                 }
                             }
                         }
@@ -5832,7 +5832,7 @@ Page {
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 verticalAlignment: VerticalAlignment.Fill
                                 onClicked: {
-                                    localStatus = app.runCurrentChatAction("delete")
+                                    confirmDestructiveAction("delete", "대화방 삭제", "이 대화를 목록에서 삭제할까요?")
                                 }
                             }
                         }

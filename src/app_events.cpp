@@ -836,8 +836,36 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             const qint64 id = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
             const QString status = jsonStringValue(line, QString::fromLatin1("status"));
             if (idOk && id != 0 && QString::number(id) == m_currentChatId) {
-                m_currentPeerDetail = peerStatusDisplayText(status, false);
-                emit currentPeerDetailChanged();
+                m_peerBaseDetail = peerStatusDisplayText(status, false);
+                if (!m_peerTyping) {
+                    m_currentPeerDetail = m_peerBaseDetail;
+                    emit currentPeerDetailChanged();
+                }
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chat_action\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            const QString action = jsonStringValue(line, QString::fromLatin1("action"));
+            if (chatOk && QString::number(chatId) == m_currentChatId) {
+                if (action == QString::fromLatin1("cancel")) {
+                    m_peerTyping = false;
+                    m_currentPeerDetail = m_peerBaseDetail;
+                    emit currentPeerDetailChanged();
+                } else {
+                    m_peerTyping = true;
+                    m_currentPeerDetail = action == QString::fromLatin1("recording")
+                            ? QString::fromUtf8("녹음 중...")
+                            : (action == QString::fromLatin1("sending")
+                                    ? QString::fromUtf8("보내는 중...")
+                                    : QString::fromUtf8("입력 중..."));
+                    emit currentPeerDetailChanged();
+                    if (m_typingResetTimer) {
+                        m_typingResetTimer->start();
+                    }
+                }
             }
             continue;
         }
@@ -875,9 +903,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             if (isUserEventLine(line) && !idText.isEmpty() && idText == m_currentChatId) {
                 const bool isBot = jsonBoolValue(line, QString::fromLatin1("is_bot"), false);
                 const QString status = jsonStringValue(line, QString::fromLatin1("status"));
-                const QString detail = peerStatusDisplayText(status, isBot);
-                if (m_currentPeerDetail != detail) {
-                    m_currentPeerDetail = detail;
+                m_peerBaseDetail = peerStatusDisplayText(status, isBot);
+                if (!m_peerTyping && m_currentPeerDetail != m_peerBaseDetail) {
+                    m_currentPeerDetail = m_peerBaseDetail;
                     emit currentPeerDetailChanged();
                 }
             }
