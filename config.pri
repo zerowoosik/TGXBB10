@@ -40,10 +40,17 @@ config_pri_assets {
 
 config_pri_source_group1 {
     SOURCES += \
+        $$quote($$BASEDIR/src/app_auth.cpp) \
+        $$quote($$BASEDIR/src/app_cache.cpp) \
+        $$quote($$BASEDIR/src/app_events.cpp) \
+        $$quote($$BASEDIR/src/app_media.cpp) \
+        $$quote($$BASEDIR/src/app_push.cpp) \
         $$quote($$BASEDIR/src/applicationui.cpp) \
         $$quote($$BASEDIR/src/main.cpp)
 
-    HEADERS += $$quote($$BASEDIR/src/applicationui.hpp)
+    HEADERS += \
+        $$quote($$BASEDIR/src/app_internal.hpp) \
+        $$quote($$BASEDIR/src/applicationui.hpp)
 }
 
 CONFIG += precompile_header
