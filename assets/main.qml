@@ -1126,6 +1126,7 @@ Page {
     }
 
     function openPhotoSlot(row, index) {
+        app.logUiEvent("SLOT_TAP index=" + index + " id=" + (row && row.messageId ? row.messageId : "?"))
         // a physical tap on a slot fires both this handler and the list's
         // onTriggered; record the time so handleMessageMediaAction does not
         // override it with the first image
@@ -1347,6 +1348,7 @@ Page {
     }
 
     function beginReplyToMessage(messageId, text, mediaType) {
+        app.logUiEvent("CTX_REPLY id=" + (messageId ? messageId : "(none)"))
         if (!messageId) {
             return
         }
@@ -1358,6 +1360,7 @@ Page {
     }
 
     function beginEditMessage(messageId, outgoing, text) {
+        app.logUiEvent("CTX_EDIT id=" + (messageId ? messageId : "(none)") + " out=" + outgoing)
         if (!messageId || outgoing !== true) {
             localStatus = "본인이 보낸 문자 메시지만 편집할 수 있습니다."
             return
@@ -1381,10 +1384,12 @@ Page {
     }
 
     function copyMessageText(text) {
+        app.logUiEvent("CTX_COPY len=" + (text ? ("" + text).length : 0))
         localStatus = app.copyToClipboard(text ? text : "")
     }
 
     function beginForwardMessage(messageId, text, mediaType) {
+        app.logUiEvent("CTX_FORWARD id=" + (messageId ? messageId : "(none)"))
         if (!messageId) {
             return
         }
@@ -1401,6 +1406,7 @@ Page {
     }
 
     function requestDeleteMessage(messageId) {
+        app.logUiEvent("CTX_DELETE id=" + (messageId ? messageId : "(none)"))
         if (!messageId) {
             return
         }
@@ -3882,6 +3888,27 @@ Page {
                 function focusIndexPath(indexPath) {
                     page.focusMessageInList(indexPath, messageList, dataModel)
                 }
+                // event handlers inside listItemComponents cannot resolve the
+                // document ids at runtime on this OS build, so cells call back
+                // through ListItem.view into these forwarders
+                function slotTapped(row, index) {
+                    page.openPhotoSlot(row, index)
+                }
+                function msgReply(messageId, text, mediaType) {
+                    page.beginReplyToMessage(messageId, text, mediaType)
+                }
+                function msgCopy(text) {
+                    page.copyMessageText(text)
+                }
+                function msgForward(messageId, text, mediaType) {
+                    page.beginForwardMessage(messageId, text, mediaType)
+                }
+                function msgEdit(messageId, outgoing, text) {
+                    page.beginEditMessage(messageId, outgoing, text)
+                }
+                function msgDelete(messageId) {
+                    page.requestDeleteMessage(messageId)
+                }
                 dataModel: messageModel
                 stickToEdgePolicy: ListViewStickToEdgePolicy.End
                 focusPolicy: FocusPolicy.KeyAndTouch
@@ -3962,7 +3989,7 @@ Page {
                                         title: "답장"
                                         imageSource: "asset:///icons/compose.png"
                                         onTriggered: {
-                                            page.beginReplyToMessage(messageRoot.ctxMessageId, messageRoot.ctxText, messageRoot.ctxMediaType)
+                                            messageRoot.ListItem.view.msgReply(messageRoot.ctxMessageId, messageRoot.ctxText, messageRoot.ctxMediaType)
                                         }
                                     }
 
@@ -3971,7 +3998,7 @@ Page {
                                         imageSource: "asset:///icons/bookmark.png"
                                         enabled: messageRoot.ctxText.length > 0
                                         onTriggered: {
-                                            page.copyMessageText(messageRoot.ctxText)
+                                            messageRoot.ListItem.view.msgCopy(messageRoot.ctxText)
                                         }
                                     }
 
@@ -3979,7 +4006,7 @@ Page {
                                         title: "전달"
                                         imageSource: "asset:///icons/send.png"
                                         onTriggered: {
-                                            page.beginForwardMessage(messageRoot.ctxMessageId, messageRoot.ctxText, messageRoot.ctxMediaType)
+                                            messageRoot.ListItem.view.msgForward(messageRoot.ctxMessageId, messageRoot.ctxText, messageRoot.ctxMediaType)
                                         }
                                     }
 
@@ -3988,14 +4015,14 @@ Page {
                                         imageSource: "asset:///icons/edit.png"
                                         enabled: messageRoot.ctxOutgoing && messageRoot.ctxText.length > 0
                                         onTriggered: {
-                                            page.beginEditMessage(messageRoot.ctxMessageId, messageRoot.ctxOutgoing, messageRoot.ctxText)
+                                            messageRoot.ListItem.view.msgEdit(messageRoot.ctxMessageId, messageRoot.ctxOutgoing, messageRoot.ctxText)
                                         }
                                     }
 
                                     DeleteActionItem {
                                         title: "삭제"
                                         onTriggered: {
-                                            page.requestDeleteMessage(messageRoot.ctxMessageId)
+                                            messageRoot.ListItem.view.msgDelete(messageRoot.ctxMessageId)
                                         }
                                     }
                                 }
@@ -4200,7 +4227,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 0)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 0)
                                                         }
                                                     }
                                                 }
@@ -4241,7 +4268,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 1)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 1)
                                                         }
                                                     }
                                                 }
@@ -4282,7 +4309,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 2)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 2)
                                                         }
                                                     }
                                                 }
@@ -4323,7 +4350,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 3)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 3)
                                                         }
                                                     }
                                                 }
@@ -4364,7 +4391,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 4)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 4)
                                                         }
                                                     }
                                                 }
@@ -4405,7 +4432,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 5)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 5)
                                                         }
                                                     }
                                                 }
@@ -4446,7 +4473,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 6)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 6)
                                                         }
                                                     }
                                                 }
@@ -4487,7 +4514,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 7)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 7)
                                                         }
                                                     }
                                                 }
@@ -4528,7 +4555,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 8)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 8)
                                                         }
                                                     }
                                                 }
@@ -4569,7 +4596,7 @@ Page {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
                                                         onClicked: {
-                                                            page.openPhotoSlot(ListItemData, 9)
+                                                            messageRoot.ListItem.view.slotTapped(ListItemData, 9)
                                                         }
                                                     }
                                                 }

@@ -4530,6 +4530,8 @@ QString ApplicationUI::sendTestLocalNotification() const
     invokeRequest.setAction(QString::fromLatin1("bb.action.OPEN"));
     invokeRequest.setMimeType(QString::fromLatin1("text/plain"));
     notification->setInvokeRequest(invokeRequest);
+    connect(notification, SIGNAL(error(bb::platform::NotificationError::Type)),
+            this, SLOT(onNotificationError(bb::platform::NotificationError::Type)));
     notification->notify();
 
     setLastNotificationError(QString::fromLatin1("none"));
@@ -4900,12 +4902,21 @@ void ApplicationUI::maybeNotifyNewMessage(const QString &line, const QString &ch
     invokeRequest.setAction(QString::fromLatin1("bb.action.OPEN"));
     invokeRequest.setMimeType(QString::fromLatin1("text/plain"));
     notification->setInvokeRequest(invokeRequest);
+    connect(notification, SIGNAL(error(bb::platform::NotificationError::Type)),
+            this, SLOT(onNotificationError(bb::platform::NotificationError::Type)));
     notification->notify();
     // keep the object alive long enough for the Hub to consume it, then free it
     QTimer::singleShot(8000, notification, SLOT(deleteLater()));
     appendLog(QString::fromLatin1("push.notify message posted chat=%1 id=%2")
             .arg(chatIdText)
             .arg(idOk ? QString::number(messageId) : QString::fromLatin1("?")));
+}
+
+void ApplicationUI::onNotificationError(bb::platform::NotificationError::Type errorType)
+{
+    setLastNotificationError(QString::fromLatin1("notification error code=%1")
+            .arg(static_cast<int>(errorType)));
+    appendLog(QString::fromLatin1("push.notify ERROR code=%1").arg(static_cast<int>(errorType)));
 }
 
 void ApplicationUI::scheduleMessageCacheWrite()

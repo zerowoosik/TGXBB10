@@ -22,6 +22,8 @@
 #include <QProcess>
 #include <QStringList>
 
+#include <bb/platform/NotificationError>
+
 class QNetworkAccessManager;
 class QNetworkReply;
 class QTimer;
@@ -178,6 +180,7 @@ private slots:
     void onWakeReconnect();
     void onDeferredUiTick();
     void onMessageCacheFlush();
+    void onNotificationError(bb::platform::NotificationError::Type errorType);
     void onSmsCodeRequestThreadFinished();
     void onResendAuthCodeThreadFinished();
 private:
