@@ -322,7 +322,6 @@ ApplicationUI::ApplicationUI() :
 
     appendMenuItem(m_mainMenuModel, "대화", "모든 대화", "asset:///icons/chat.png", "chats");
     appendMenuItem(m_mainMenuModel, "연락처", "텔레그램 연락처", "asset:///icons/contacts.png", "contacts");
-    appendMenuItem(m_mainMenuModel, "저장한 메시지", "나에게 보내기", "asset:///icons/bookmark.png", "saved");
     appendMenuItem(m_mainMenuModel, "설정", "알림 및 계정", "asset:///icons/settings.png", "settings");
     appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
     appendMenuItem(m_mainMenuModel, "전화", "통화 목록", "asset:///icons/calls.png", "calls");
@@ -1088,9 +1087,32 @@ QString ApplicationUI::runCurrentChatAction(const QString &action)
         m_seenMessageIds.clear();
         m_messageCount = 0;
         emit messageCountChanged();
+    } else if (normalized == QString::fromLatin1("leave")
+            || normalized == QString::fromLatin1("delete")) {
+        // Drop the chat locally right away so it doesn't linger in the cached
+        // list after a restart; TDLib has been told to leave/delete it.
+        removeChatFromList(m_currentChatId);
     }
     setStatusText(message);
     return message;
+}
+
+void ApplicationUI::removeChatFromList(const QString &chatId)
+{
+    const QString trimmed = chatId.trimmed();
+    if (trimmed.isEmpty() || !m_chatModel) {
+        return;
+    }
+    for (int i = m_chatModel->size() - 1; i >= 0; --i) {
+        if (m_chatModel->value(i).toMap().value(QString::fromLatin1("chatId")).toString() == trimmed) {
+            m_chatModel->removeAt(i);
+        }
+    }
+    m_seenChatIds.removeAll(trimmed);
+    m_chatCacheLines.remove(trimmed);
+    writeChatCacheLines(m_chatCacheLines);
+    m_chatCount = m_chatModel->size();
+    appendLog(QString::fromLatin1("chat removed from list chat=%1").arg(trimmed));
 }
 
 void ApplicationUI::onDeferredStartup()

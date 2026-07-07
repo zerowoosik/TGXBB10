@@ -83,8 +83,10 @@ Page {
     property string pendingDeleteMessageId: ""
     property bool olderLoadPending: false
     property int olderLoadAnchorCount: 0
+    property bool messageAtEnd: true
     property bool enterSendsMessage: true
     property bool compactChatList: false
+    property string pendingDestructiveAction: ""
     property bool emojiStripOpen: false
     property string storageSummaryText: ""
     property double photoSlotTapMs: 0
@@ -1454,6 +1456,7 @@ Page {
             focusedMessageId = ""
             attachmentMenuOpen = false
             olderLoadPending = false
+            messageAtEnd = true
             clearPendingAttachment()
             showMainMenu = false
             screen = "chat"
@@ -1480,6 +1483,7 @@ Page {
         focusedMessageId = ""
         attachmentMenuOpen = false
         olderLoadPending = false
+        messageAtEnd = true
         clearPendingAttachment()
         showMainMenu = false
         screen = "chat"
@@ -1547,6 +1551,9 @@ Page {
         if (screen == "main" && activeTab == 1) {
             return "전화"
         }
+        if (screen == "main" && activeTab == 2) {
+            return "대화"
+        }
         if (screen == "settings") {
             return "설정"
         }
@@ -1569,6 +1576,13 @@ Page {
             return "데이터 및 저장공간"
         }
         return "Telegram X"
+    }
+
+    function confirmDestructiveAction(action, title, body) {
+        pendingDestructiveAction = action
+        destructiveActionDialog.title = title
+        destructiveActionDialog.body = body
+        destructiveActionDialog.show()
     }
 
     function headerSubtitle() {
@@ -1662,6 +1676,10 @@ Page {
             focusNextOutgoingMessage = false
         } else if (scrollNextMessageModelChange) {
             requestMessageScrollToBottom("message_count", 6)
+        } else if (messageAtEnd) {
+            // Follow new incoming messages only when the user is already at
+            // the bottom; never yank them down while reading older history.
+            requestMessageScrollToBottom("message_count_follow", 4)
         }
     }
 
@@ -1749,6 +1767,23 @@ Page {
         SystemToast {
             id: contactSyncToast
             body: "연락처를 동기화하는 중입니다."
+        },
+        SystemDialog {
+            id: destructiveActionDialog
+            title: "확인"
+            body: "이 작업을 진행할까요?"
+            confirmButton.label: "확인"
+            cancelButton.label: "취소"
+
+            onFinished: {
+                if (result == SystemUiResult.ConfirmButtonSelection && pendingDestructiveAction.length > 0) {
+                    localStatus = app.runCurrentChatAction(pendingDestructiveAction)
+                    if (pendingDestructiveAction == "leave" || pendingDestructiveAction == "delete") {
+                        navigateBack()
+                    }
+                }
+                pendingDestructiveAction = ""
+            }
         },
         SystemDialog {
             id: deleteMessageDialog
@@ -2050,11 +2085,11 @@ Page {
                     }
 
                     Label {
-                        visible: false
+                        visible: inChat && app.currentPeerDetail.length > 0
                         text: app.currentPeerDetail
-                        leftMargin: 8
+                        leftMargin: 10
                         verticalAlignment: VerticalAlignment.Bottom
-                        bottomMargin: 4
+                        bottomMargin: 3
                         textStyle.color: Color.create("#8fb8e8")
                         textStyle.base: pretendardTextStyle.style
                         textStyle.fontSize: FontSize.XXSmall
@@ -2063,9 +2098,9 @@ Page {
                 }
 
                 Label {
-                    text: inChat ? app.currentPeerDetail : headerSubtitle()
-                    visible: (inChat && app.currentPeerDetail.length > 0) || !inChat
-                    textStyle.color: inChat ? Color.create("#8fb8e8") : Color.create("#9a9a9a")
+                    text: headerSubtitle()
+                    visible: !inChat
+                    textStyle.color: Color.create("#9a9a9a")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.XXSmall
                     multiline: false
@@ -3358,8 +3393,16 @@ Page {
                                             layout: DockLayout {
                                             }
 
+                                            Container {
+                                                visible: ListItemData.deletedAccount === true
+                                                preferredWidth: 86
+                                                preferredHeight: 86
+                                                background: Color.create("#4a4a4a")
+                                            }
+
                                             ImageView {
                                                 implicitLayoutAnimationsEnabled: false
+                                                visible: !(ListItemData.deletedAccount === true)
                                                 preferredWidth: 86
                                                 preferredHeight: 86
                                                 imageSource: (ListItemData.avatarSource && ListItemData.avatarSource.length > 0)
@@ -4180,7 +4223,7 @@ Page {
                     localStatus = app.reactToMessage(messageId, emoji)
                 }
                 dataModel: messageModel
-                stickToEdgePolicy: ListViewStickToEdgePolicy.End
+                stickToEdgePolicy: ListViewStickToEdgePolicy.None
                 focusPolicy: FocusPolicy.KeyAndTouch
                 horizontalAlignment: HorizontalAlignment.Fill
                 verticalAlignment: VerticalAlignment.Fill
@@ -4201,6 +4244,10 @@ Page {
                                     olderLoadPending = true
                                 }
                             }
+                        }
+
+                        onAtEndChanged: {
+                            page.messageAtEnd = atEnd
                         }
                     }
                 ]
@@ -4278,9 +4325,16 @@ Page {
                                     }
 
                                     ActionItem {
-                                        title: "😂 반응"
+                                        title: "🤣 반응"
                                         onTriggered: {
-                                            messageRoot.ListItem.view.msgReact(messageRoot.ctxMessageId, "😂")
+                                            messageRoot.ListItem.view.msgReact(messageRoot.ctxMessageId, "🤣")
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: "🔥 반응"
+                                        onTriggered: {
+                                            messageRoot.ListItem.view.msgReact(messageRoot.ctxMessageId, "🔥")
                                         }
                                     }
 

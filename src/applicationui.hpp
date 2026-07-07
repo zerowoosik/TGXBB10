@@ -230,6 +230,7 @@ private:
     void updateBackendPollPace(bool sawEvents);
     void markCurrentChatRead();
     void markCurrentChatReadAtMessage(const QString &messageId);
+    void removeChatFromList(const QString &chatId);
     QString sendCurrentChatLocalMedia(const QString &pathOrSource, const QString &caption,
             const QString &commandName, const QString &busyMessage);
 

@@ -1772,11 +1772,12 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringLi
     const QString photoSmallIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
     const bool muted = jsonBoolValue(line, QString::fromLatin1("muted"));
     const bool lastOutgoing = jsonBoolValue(line, QString::fromLatin1("last_outgoing"));
+    const bool deletedAccount = jsonBoolValue(line, QString::fromLatin1("deleted_account"));
     QString avatarSource;
     if (photoFileSources && !photoSmallIdText.isEmpty()) {
         avatarSource = photoFileSources->value(photoSmallIdText);
     }
-    if (avatarSource.isEmpty() && title == QString::fromLatin1("Telegram")) {
+    if (avatarSource.isEmpty() && !deletedAccount && title == QString::fromLatin1("Telegram")) {
         avatarSource = QString::fromLatin1("asset:///icons/telegram.png");
     }
 
@@ -1790,8 +1791,11 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringLi
     row.insert(QString::fromLatin1("unreadText"), (unreadOk && unread > 0) ? QString::number(unread) : QString());
     row.insert(QString::fromLatin1("photoSmallId"), photoSmallIdText);
     row.insert(QString::fromLatin1("avatarSource"), avatarSource);
-    row.insert(QString::fromLatin1("avatarInitials"), avatarInitials(title));
-    row.insert(QString::fromLatin1("avatarCircleSource"), avatarCircleSourceForText(title));
+    row.insert(QString::fromLatin1("avatarInitials"),
+            deletedAccount ? QString::fromUtf8("✕") : avatarInitials(title));
+    row.insert(QString::fromLatin1("avatarCircleSource"),
+            deletedAccount ? QString() : avatarCircleSourceForText(title));
+    row.insert(QString::fromLatin1("deletedAccount"), deletedAccount);
     row.insert(QString::fromLatin1("muted"), muted);
     row.insert(QString::fromLatin1("lastOutgoing"), lastOutgoing);
     row.insert(QString::fromLatin1("isForum"), jsonBoolValue(line, QString::fromLatin1("is_forum"), false));

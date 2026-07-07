@@ -37,6 +37,7 @@ const char *g_log_path = 0;
 const char *g_events_path = 0;
 std::map<long long, std::string> g_user_display_names;
 std::map<long long, long long> g_user_photo_small_ids;
+long long g_self_user_id = 0;
 std::map<long long, std::string> g_chat_display_names;
 std::map<long long, long long> g_chat_photo_small_ids;
 std::set<long long> g_pending_user_requests;
@@ -1404,6 +1405,28 @@ std::string chat_event(const std::string &chat)
     const long long unread = json_integer_value(chat, "unread_count", &ok);
     std::string type_obj = json_object_value(chat, "type");
     const std::string chat_type = json_string_value(type_obj, "@type");
+    const bool is_private = chat_type == "chatTypePrivate" || chat_type == "chatTypeSecret";
+    const long long peer_user_id = is_private ? json_integer_value(type_obj, "user_id", &ok) : 0;
+    // A private chat whose user has deleted their account comes back with an
+    // empty title from TDLib; surface it as "탈퇴한 회원" with an X avatar
+    // rather than the misleading "Telegram" fallback.
+    std::string resolved_title = title;
+    bool deleted_account = false;
+    // The chat with yourself is Telegram's "Saved Messages"; show it as such.
+    if (is_private && peer_user_id != 0 && peer_user_id == g_self_user_id) {
+        resolved_title = "\xEC\xA0\x80\xEC\x9E\xA5\xED\x95\x9C \xEB\xA9\x94\xEC\x8B\x9C\xEC\xA7\x80";
+    }
+    if (resolved_title.empty() && peer_user_id != 0) {
+        std::map<long long, std::string>::const_iterator nameIt = g_user_display_names.find(peer_user_id);
+        if (nameIt != g_user_display_names.end() && !nameIt->second.empty()) {
+            resolved_title = nameIt->second;
+        }
+        const std::string deleted_label = "\xED\x83\x88\xED\x87\xB4\xED\x95\x9C \xED\x9A\x8C\xEC\x9B\x90";
+        if (resolved_title.empty() || resolved_title == deleted_label) {
+            resolved_title = deleted_label;
+            deleted_account = true;
+        }
+    }
     std::string last = json_object_value(chat, "last_message");
     const long long last_date = last.empty() ? 0 : json_integer_value(last, "date", &ok);
     const bool last_outgoing = last.empty() ? false : json_bool_value(last, "is_outgoing", false);
@@ -1417,8 +1440,10 @@ std::string chat_event(const std::string &chat)
     std::string out = "{\"type\":\"chat\",\"id\":";
     out += std::to_string(id);
     out += ",\"title\":\"";
-    out += json_escape(title.empty() ? "Telegram" : title);
-    out += "\",\"last_text\":\"";
+    out += json_escape(resolved_title.empty() ? "Telegram" : resolved_title);
+    out += "\",\"deleted_account\":";
+    out += deleted_account ? "true" : "false";
+    out += ",\"last_text\":\"";
     out += json_escape(last_message_text(chat));
     out += "\",\"last_date\":";
     out += std::to_string(last_date);
@@ -2557,6 +2582,7 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         bool ok = false;
         const long long user_id = json_integer_value(json, "id", &ok);
         if (ok && user_id != 0) {
+            g_self_user_id = user_id;
             const long long photo_id = g_user_photo_small_ids[user_id];
             emit_event("{\"type\":\"self\",\"id\":" + std::to_string(user_id)
                     + ",\"name\":\"" + json_escape(g_user_display_names[user_id]) + "\""
@@ -3102,6 +3128,18 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         }
         td_send_json(api, client, "{\"@type\":\"openChat\",\"chat_id\":" + std::to_string(chat_id)
                 + ",\"@extra\":\"open:" + std::to_string(chat_id) + "\"}");
+        // Mark the chat read authoritatively from the tracked last message id.
+        // The client's model can miss the true latest (e.g. filtered service
+        // messages in the Telegram chat), leaving the unread badge stuck.
+        if (cmd == "open" && state) {
+            std::map<long long, long long>::const_iterator lastIt = state->chat_last_message_ids.find(chat_id);
+            if (lastIt != state->chat_last_message_ids.end() && lastIt->second > 0) {
+                td_send_json(api, client, "{\"@type\":\"viewMessages\",\"chat_id\":" + std::to_string(chat_id)
+                        + ",\"message_ids\":[" + std::to_string(lastIt->second) + "],\"source\":"
+                        + message_source_chat_history_json() + ",\"force_read\":true,\"@extra\":\"read:"
+                        + std::to_string(chat_id) + "\"}");
+            }
+        }
         const int effective_limit = limit > 0 ? limit : 50;
         if (cmd == "open" && !explicit_anchor && thread_message_id > 0) {
             request_thread_history(api, client, chat_id, effective_limit, thread_message_id, LLONG_MAX, 0, true, state);
