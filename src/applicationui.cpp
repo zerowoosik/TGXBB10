@@ -427,6 +427,21 @@ QString ApplicationUI::selfName() const
     return m_selfName;
 }
 
+QString ApplicationUI::selfFirstName() const
+{
+    return m_selfFirstName;
+}
+
+QString ApplicationUI::selfLastName() const
+{
+    return m_selfLastName;
+}
+
+QString ApplicationUI::selfBio() const
+{
+    return m_selfBio;
+}
+
 QString ApplicationUI::selfAvatarSource() const
 {
     return m_selfAvatarSource;
@@ -853,10 +868,15 @@ QString ApplicationUI::reactToMessage(const QString &messageId, const QString &e
         return QString::fromUtf8("반응을 보낼 수 없습니다.");
     }
 
-    const QString command = QString("react %1 %2 %3 add\n")
-            .arg(m_currentChatId, trimmedId, trimmedEmoji);
+    // TDLib matches reactions against canonical emoji: drop the variation
+    // selector (U+FE0F) and ship the bytes base64 encoded like other text
+    QString cleaned = trimmedEmoji;
+    cleaned.remove(QChar(0xFE0F));
+    const QString command = QString("react64 %1 %2 %3 add\n")
+            .arg(m_currentChatId, trimmedId,
+                    QString::fromLatin1(cleaned.toUtf8().toBase64().constData()));
     m_backend->write(command.toLocal8Bit());
-    appendLog(QString("async send command: react %1 %2").arg(m_currentChatId, trimmedId));
+    appendLog(QString("async send command: react64 %1 %2").arg(m_currentChatId, trimmedId));
     return QString::fromLatin1("REACT_QUEUED");
 }
 

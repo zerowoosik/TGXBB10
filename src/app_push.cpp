@@ -1400,6 +1400,17 @@ void ApplicationUI::maybeNotifyNewMessage(const QString &line, const QString &ch
         return;
     }
 
+    // suppress catch-up replays: when the backend reconnects, TDLib streams
+    // messages that were already delivered (and possibly read) elsewhere
+    bool dateOk = false;
+    const qint64 messageDate = jsonIntegerValue(line, QString::fromLatin1("date"), &dateOk);
+    if (dateOk && messageDate > 0) {
+        const qint64 now = QDateTime::currentDateTime().toTime_t();
+        if (now - messageDate > 180) {
+            return;
+        }
+    }
+
     QString chatTitle;
     bool muted = false;
     for (int i = 0; i < m_chatModel->size(); ++i) {
@@ -1451,24 +1462,51 @@ void ApplicationUI::maybeNotifyNewMessage(const QString &line, const QString &ch
             ? sender + QString::fromLatin1(": ") + preview
             : preview;
 
-    // the raw /pps/services/notify/control write is silently ignored by the
-    // notification service for third-party apps, so use the platform API
-    bb::platform::Notification *notification = new bb::platform::Notification(this);
-    notification->setTitle(title);
-    notification->setBody(subtitle);
-    bb::system::InvokeRequest invokeRequest;
-    invokeRequest.setTarget(ppsNotifyTargetForBuild());
-    invokeRequest.setAction(QString::fromLatin1("bb.action.OPEN"));
-    invokeRequest.setMimeType(QString::fromLatin1("text/plain"));
-    notification->setInvokeRequest(invokeRequest);
-    connect(notification, SIGNAL(error(bb::platform::NotificationError::Type)),
-            this, SLOT(onNotificationError(bb::platform::NotificationError::Type)));
-    notification->notify();
-    // keep the object alive long enough for the Hub to consume it, then free it
-    QTimer::singleShot(8000, notification, SLOT(deleteLater()));
-    appendLog(QString::fromLatin1("push.notify message posted chat=%1 id=%2")
-            .arg(chatIdText)
-            .arg(idOk ? QString::number(messageId) : QString::fromLatin1("?")));
+    // collect per chat; flushPendingNotifications posts one hub entry per
+    // chat per event batch so a burst becomes "N개의 새 메시지"
+    QVariantMap pending = m_pendingNotifications.value(chatIdText);
+    pending.insert(QString::fromLatin1("title"), title);
+    pending.insert(QString::fromLatin1("subtitle"), subtitle);
+    pending.insert(QString::fromLatin1("count"),
+            pending.value(QString::fromLatin1("count")).toInt() + 1);
+    m_pendingNotifications.insert(chatIdText, pending);
+}
+
+void ApplicationUI::flushPendingNotifications()
+{
+    if (m_pendingNotifications.isEmpty()) {
+        return;
+    }
+
+    for (QMap<QString, QVariantMap>::const_iterator it = m_pendingNotifications.constBegin();
+            it != m_pendingNotifications.constEnd(); ++it) {
+        const QVariantMap pending = it.value();
+        const int count = pending.value(QString::fromLatin1("count")).toInt();
+        const QString title = pending.value(QString::fromLatin1("title")).toString();
+        const QString subtitle = count > 1
+                ? QString::fromUtf8("%1개의 새 메시지").arg(count)
+                : pending.value(QString::fromLatin1("subtitle")).toString();
+
+        // the raw /pps/services/notify/control write is silently ignored by
+        // the notification service for third-party apps, so use the platform API
+        bb::platform::Notification *notification = new bb::platform::Notification(this);
+        notification->setTitle(title);
+        notification->setBody(subtitle);
+        bb::system::InvokeRequest invokeRequest;
+        invokeRequest.setTarget(ppsNotifyTargetForBuild());
+        invokeRequest.setAction(QString::fromLatin1("bb.action.OPEN"));
+        invokeRequest.setMimeType(QString::fromLatin1("text/plain"));
+        notification->setInvokeRequest(invokeRequest);
+        connect(notification, SIGNAL(error(bb::platform::NotificationError::Type)),
+                this, SLOT(onNotificationError(bb::platform::NotificationError::Type)));
+        notification->notify();
+        // keep the object alive long enough for the Hub to consume it
+        QTimer::singleShot(8000, notification, SLOT(deleteLater()));
+        appendLog(QString::fromLatin1("push.notify message posted chat=%1 count=%2")
+                .arg(it.key())
+                .arg(count));
+    }
+    m_pendingNotifications.clear();
 }
 
 void ApplicationUI::onNotificationError(bb::platform::NotificationError::Type errorType)

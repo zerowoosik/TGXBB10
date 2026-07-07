@@ -783,6 +783,45 @@ std::string message_text(const std::string &message)
         std::string file_name = json_string_value(document, "file_name");
         return file_name.empty() ? "File" : file_name;
     }
+    if (type == "messageAnimatedEmoji") {
+        std::string animated = json_object_value(content, "animated_emoji");
+        std::string emoji = json_string_value(content, "emoji");
+        if (emoji.empty()) {
+            emoji = json_string_value(animated, "emoji");
+        }
+        if (!emoji.empty()) {
+            return emoji;
+        }
+    }
+    if (type == "messageSticker") {
+        std::string sticker = json_object_value(content, "sticker");
+        std::string emoji = json_string_value(sticker, "emoji");
+        return emoji.empty() ? "[\xEC\x8A\xA4\xED\x8B\xB0\xEC\xBB\xA4]" : emoji + " [\xEC\x8A\xA4\xED\x8B\xB0\xEC\xBB\xA4]";
+    }
+    if (type == "messageAnimation") {
+        return "[GIF]";
+    }
+    if (type == "messageVoiceNote") {
+        return "[\xEC\x9D\x8C\xEC\x84\xB1 \xEB\xA9\x94\xEC\x8B\x9C\xEC\xA7\x80]";
+    }
+    if (type == "messageVideoNote") {
+        return "[\xEC\x98\x81\xEC\x83\x81 \xEB\xA9\x94\xEC\x8B\x9C\xEC\xA7\x80]";
+    }
+    if (type == "messageAudio") {
+        return "[\xEC\x98\xA4\xEB\x94\x94\xEC\x98\xA4]";
+    }
+    if (type == "messageLocation" || type == "messageVenue") {
+        return "[\xEC\x9C\x84\xEC\xB9\x98]";
+    }
+    if (type == "messageContact") {
+        return "[\xEC\x97\xB0\xEB\x9D\xBD\xEC\xB2\x98]";
+    }
+    if (type == "messagePoll") {
+        return "[\xED\x88\xAC\xED\x91\x9C]";
+    }
+    if (type == "messageCall") {
+        return "[\xED\x86\xB5\xED\x99\x94]";
+    }
     if (!type.empty()) {
         return "[" + type + "]";
     }
@@ -2355,9 +2394,19 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
             const long long photo_id = g_user_photo_small_ids[user_id];
             emit_event("{\"type\":\"self\",\"id\":" + std::to_string(user_id)
                     + ",\"name\":\"" + json_escape(g_user_display_names[user_id]) + "\""
+                    + ",\"first_name\":\"" + json_escape(json_string_value(json, "first_name")) + "\""
+                    + ",\"last_name\":\"" + json_escape(json_string_value(json, "last_name")) + "\""
                     + (photo_id > 0 ? ",\"photo_small_id\":" + std::to_string(photo_id) : "")
                     + "}");
+            td_send_json(api, client, "{\"@type\":\"getUserFullInfo\",\"user_id\":" + std::to_string(user_id)
+                    + ",\"@extra\":\"self_full\"}");
         }
+        return;
+    }
+
+    if (extra == "self_full" && type == "userFullInfo") {
+        const std::string bio = json_string_value(json_object_value(json, "bio"), "text");
+        emit_event("{\"type\":\"self_full\",\"bio\":\"" + json_escape(bio) + "\"}");
         return;
     }
 
@@ -3171,6 +3220,20 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + ",\"revoke\":" + (revoke ? "true" : "false")
                 + ",\"@extra\":\"delete:" + parts[1] + ":" + parts[2] + "\"}");
         write_stdout_line("OK delete");
+    } else if (cmd == "react64" && parts.size() >= 5) {
+        std::string emoji;
+        if (!base64_decode(parts[3], &emoji)) {
+            write_stdout_line("ERR react64 bad_base64");
+            return;
+        }
+        const bool remove = lower_ascii(parts[4]) == "remove";
+        td_send_json(api, client, std::string("{\"@type\":\"") + (remove ? "removeMessageReaction" : "addMessageReaction")
+                + "\",\"chat_id\":" + parts[1]
+                + ",\"message_id\":" + parts[2]
+                + ",\"reaction_type\":" + reaction_type_emoji_json(emoji)
+                + (remove ? "" : ",\"is_big\":false,\"update_recent_reactions\":true")
+                + ",\"@extra\":\"react:" + parts[1] + ":" + parts[2] + "\"}");
+        write_stdout_line("OK react64");
     } else if (cmd == "react" && parts.size() >= 5) {
         const bool remove = lower_ascii(parts[4]) == "remove";
         td_send_json(api, client, std::string("{\"@type\":\"") + (remove ? "removeMessageReaction" : "addMessageReaction")

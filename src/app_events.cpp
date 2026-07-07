@@ -802,6 +802,8 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             if (idOk && id != 0) {
                 m_selfUserId = QString::number(id);
                 m_selfName = name;
+                m_selfFirstName = jsonStringValue(line, QString::fromLatin1("first_name"));
+                m_selfLastName = jsonStringValue(line, QString::fromLatin1("last_name"));
                 if (photoOk && photoSmallId > 0) {
                     m_selfPhotoId = QString::number(photoSmallId);
                     if (m_photoFileSources.contains(m_selfPhotoId)) {
@@ -816,6 +818,15 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 emit selfInfoChanged();
                 appendLog(QString::fromLatin1("self info: name=%1 photo=%2")
                         .arg(name, m_selfPhotoId));
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"self_full\""))) {
+            const QString bio = jsonStringValue(line, QString::fromLatin1("bio"));
+            if (m_selfBio != bio) {
+                m_selfBio = bio;
+                emit selfInfoChanged();
             }
             continue;
         }
@@ -1185,4 +1196,5 @@ void ApplicationUI::handleBackendEvents(const QString &text)
     if (sawMessageAppend) {
         emit messageCountChanged();
     }
+    flushPendingNotifications();
 }

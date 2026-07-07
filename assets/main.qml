@@ -85,7 +85,7 @@ Page {
     property string storageSummaryText: ""
     property double photoSlotTapMs: 0
     property string currentChatAvatar: ""
-    property variant quickEmojis: [ "😀", "😂", "🤣", "😊", "😍", "😘", "😎", "🤔", "😢", "😭", "😡", "😱", "😮", "🙄", "😴", "🤗", "👍", "👎", "👌", "🙏", "👏", "💪", "🤝", "✌️", "❤️", "💔", "🔥", "🎉", "✅", "❌", "⭐", "🥰" ]
+    property variant quickEmojis: [ "😀", "😂", "😊", "😍", "😘", "😎", "😉", "😜", "😢", "😭", "😡", "😱", "😮", "😳", "😴", "😏", "👍", "👎", "👌", "🙏", "👏", "💪", "🙈", "🙉", "❤️", "💔", "🔥", "🎉", "⭐", "🎁", "💤", "🍻" ]
 
     function appendEmoji(value) {
         messageField.text = messageField.text + value
@@ -1520,9 +1520,6 @@ Page {
         if (!authorized) {
             return app.authStateKnown ? "텔레그램으로 로그인" : "연결 중"
         }
-        if (screen == "chat") {
-            return app.currentPeerDetail
-        }
         if (screen == "main" && activeTab == 2) {
             return app.statusText
         }
@@ -1956,18 +1953,36 @@ Page {
                     spaceQuota: 1
                 }
 
-                Label {
-                    text: headerTitle()
-                    textStyle.color: Color.White
-                    textStyle.base: pretendardTextStyle.style
-                    textStyle.fontWeight: FontWeight.Normal
-                    textStyle.fontSize: FontSize.Medium
-                    multiline: false
+                Container {
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+
+                    Label {
+                        text: headerTitle()
+                        textStyle.color: Color.White
+                        textStyle.base: pretendardTextStyle.style
+                        textStyle.fontWeight: FontWeight.Normal
+                        textStyle.fontSize: FontSize.Medium
+                        multiline: false
+                    }
+
+                    Label {
+                        visible: inChat && app.currentPeerDetail.length > 0
+                        text: app.currentPeerDetail
+                        leftMargin: 8
+                        verticalAlignment: VerticalAlignment.Bottom
+                        bottomMargin: 4
+                        textStyle.color: Color.create("#8fb8e8")
+                        textStyle.base: pretendardTextStyle.style
+                        textStyle.fontSize: FontSize.XXSmall
+                        multiline: false
+                    }
                 }
 
                 Label {
                     text: headerSubtitle()
-                    visible: !inChat || (inChat && app.currentPeerDetail.length > 0)
+                    visible: !inChat
                     textStyle.color: Color.create("#9a9a9a")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.XXSmall
@@ -2000,7 +2015,7 @@ Page {
             }
 
             ImageButton {
-                visible: authorized
+                visible: authorized && (inChat || screen == "main")
                 preferredWidth: 52
                 preferredHeight: 52
                 defaultImageSource: "asset:///icons/more.png"
@@ -2009,7 +2024,7 @@ Page {
                 onClicked: {
                     if (inChat) {
                         setScreen("profile")
-                    } else {
+                    } else if (screen == "main") {
                         setScreen("settings")
                     }
                 }
@@ -5552,55 +5567,280 @@ Page {
                             textStyle.fontSize: FontSize.Large
                         }
 
-                        Button {
-                            text: "대화방 검색"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            topMargin: 18
-                            onClicked: {
-                                setScreen("search")
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "대화방 검색"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "이 대화에서 메시지를 찾습니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    setScreen("search")
+                                }
                             }
                         }
 
-                        Button {
-                            text: "알림 끄기"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                localStatus = app.runCurrentChatAction("mute")
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "알림 끄기"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "이 대화방의 알림을 켜거나 끕니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    localStatus = app.runCurrentChatAction("mute")
+                                }
                             }
                         }
 
-                        Button {
-                            text: "공유 미디어"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                localStatus = app.runCurrentChatAction("info")
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "공유 미디어"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "대화방 정보를 새로 고칩니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    localStatus = app.runCurrentChatAction("info")
+                                }
                             }
                         }
 
-                        Button {
-                            text: "대화 기록 지우기"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                localStatus = app.runCurrentChatAction("clear")
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "대화 기록 지우기"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "이 대화의 메시지 기록을 삭제합니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    localStatus = app.runCurrentChatAction("clear")
+                                }
                             }
                         }
 
-                        Button {
-                            text: "대화방 나가기"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                localStatus = app.runCurrentChatAction("leave")
-                                closeChat()
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "대화방 나가기"
+                                    textStyle.color: Color.create("#e17076")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "그룹/채널에서 나갑니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    localStatus = app.runCurrentChatAction("leave")
+                                }
                             }
                         }
 
-                        Button {
-                            text: "대화방 삭제"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                localStatus = app.runCurrentChatAction("delete")
-                                closeChat()
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
                             }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "대화방 삭제"
+                                    textStyle.color: Color.create("#e17076")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "대화를 목록에서 삭제합니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    localStatus = app.runCurrentChatAction("delete")
+                                }
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
                         }
                     }
 
@@ -5689,12 +5929,53 @@ Page {
                             }
                         }
 
-                        Button {
-                            text: "프로필 편집"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                setScreen("profile_edit")
+                            layout: DockLayout {
                             }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "프로필 편집"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "이름과 소개를 변경합니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    profileFirstNameField.text = app.selfFirstName
+                                    profileLastNameField.text = app.selfLastName
+                                    profileBioField.text = app.selfBio
+                                    setScreen("profile_edit")
+                                }
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
                         }
 
                         Label {
@@ -5712,29 +5993,142 @@ Page {
                             textStyle.fontSize: FontSize.Small
                         }
 
-                        Button {
-                            text: (notificationModeMirror == "private_vps_push" ? "✓ " : "") + "개인 VPS 푸시"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                selectNotificationMode("private_vps_push")
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: (notificationModeMirror == "private_vps_push" ? "✓ " : "") + "개인 VPS 푸시"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "개인 VPS 서버를 통해 앱이 꺼져 있어도 알림을 받습니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    selectNotificationMode("private_vps_push")
+                                }
                             }
                         }
 
-                        Button {
-                            text: (notificationModeMirror == "tbbx_local" ? "✓ " : "") + "로컬 알림"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                selectNotificationMode("tbbx_local")
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: (notificationModeMirror == "tbbx_local" ? "✓ " : "") + "로컬 알림"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "앱 실행 중 도착한 메시지를 BlackBerry Hub에 알립니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    selectNotificationMode("tbbx_local")
+                                }
                             }
                         }
 
-                        Button {
-                            text: "테스트 알림 보내기"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            topMargin: 8
-                            onClicked: {
-                                localStatus = app.sendTestLocalNotification()
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
                             }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "테스트 알림 보내기"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "Hub에 테스트 알림을 게시합니다 (앱을 나가서 확인)"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    localStatus = app.sendTestLocalNotification()
+                                }
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
                         }
 
                         Label {
@@ -5790,30 +6184,143 @@ Page {
                             }
                         }
 
-                        Button {
-                            text: "데이터 및 저장공간"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                storageSummaryText = app.storageUsageSummary()
-                                setScreen("storage")
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "데이터 및 저장공간"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "미디어/DB/섬네일 사용량 확인과 캐시 정리"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    storageSummaryText = app.storageUsageSummary()
+                                    setScreen("storage")
+                                }
                             }
                         }
 
-                        Button {
-                            text: "저장된 대화 데이터 삭제"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                app.logUiEvent("clear_cached_data_requested")
-                                clearCachedDataDialog.show()
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "저장된 대화 데이터 삭제"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "대화 목록·메시지·사진 캐시를 이 기기에서 삭제합니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    clearCachedDataDialog.show()
+                                }
                             }
                         }
 
-                        Button {
-                            text: "로그아웃"
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                logoutSession()
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
                             }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "로그아웃"
+                                    textStyle.color: Color.create("#e17076")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "이 기기에서 계정 연결을 해제합니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    logoutSession()
+                                }
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
                         }
                     }
 

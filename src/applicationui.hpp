@@ -21,6 +21,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QStringList>
+#include <QVariantMap>
 
 #include <bb/platform/NotificationError>
 
@@ -56,6 +57,9 @@ class ApplicationUI : public QObject
     Q_PROPERTY(int uiTick READ uiTick NOTIFY uiTickChanged)
     Q_PROPERTY(QString smsCodeRequestResult READ smsCodeRequestResult NOTIFY smsCodeRequestResultChanged)
     Q_PROPERTY(QString selfName READ selfName NOTIFY selfInfoChanged)
+    Q_PROPERTY(QString selfFirstName READ selfFirstName NOTIFY selfInfoChanged)
+    Q_PROPERTY(QString selfLastName READ selfLastName NOTIFY selfInfoChanged)
+    Q_PROPERTY(QString selfBio READ selfBio NOTIFY selfInfoChanged)
     Q_PROPERTY(QString selfAvatarSource READ selfAvatarSource NOTIFY selfInfoChanged)
     Q_PROPERTY(QString currentPeerDetail READ currentPeerDetail NOTIFY currentPeerDetailChanged)
 public:
@@ -150,6 +154,9 @@ public:
     Q_INVOKABLE int notificationDedupMaxEntries() const;
     Q_INVOKABLE QString setNotificationDedupMaxEntries(int entries) const;
     QString selfName() const;
+    QString selfFirstName() const;
+    QString selfLastName() const;
+    QString selfBio() const;
     QString selfAvatarSource() const;
     QString currentPeerDetail() const;
     bool authorized() const;
@@ -211,6 +218,7 @@ private:
     void setAuthStateKnown(bool known);
     void autoLogoutCachedUi();
     void maybeNotifyNewMessage(const QString &line, const QString &chatIdText);
+    void flushPendingNotifications();
     void scheduleMessageCacheWrite();
     void setStatusText(const QString &statusText);
     void stopBackendForAuthAction(const QString &reason);
@@ -241,12 +249,16 @@ private:
     QStringList m_requestedPhotoFileIds;
     QStringList m_requestedMediaFileIds;
     QStringList m_notifiedMessageKeys;
+    QMap<QString, QVariantMap> m_pendingNotifications;
     QMap<QString, QString> m_photoFileSources;
     QMap<QString, QString> m_mediaFileSources;
     QMap<QString, QString> m_pendingMediaSavePaths;
     QMap<QString, QString> m_chatCacheLines;
     QString m_currentChatId;
     QString m_selfName;
+    QString m_selfFirstName;
+    QString m_selfLastName;
+    QString m_selfBio;
     QString m_selfAvatarSource;
     QString m_selfUserId;
     QString m_selfPhotoId;
