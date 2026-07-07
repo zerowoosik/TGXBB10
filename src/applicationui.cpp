@@ -313,11 +313,10 @@ ApplicationUI::ApplicationUI() :
     connect(Application::instance(), SIGNAL(fullscreen()), this, SLOT(onAppFullscreen()));
 
     appendMenuItem(m_mainMenuModel, "연락처", "텔레그램 연락처", "asset:///icons/contacts.png", "contacts");
-    appendMenuItem(m_mainMenuModel, "전화", "통화 목록", "asset:///icons/calls.png", "calls");
     appendMenuItem(m_mainMenuModel, "저장한 메시지", "나에게 보내기", "asset:///icons/bookmark.png", "saved");
     appendMenuItem(m_mainMenuModel, "설정", "알림 및 계정", "asset:///icons/settings.png", "settings");
-    appendMenuItem(m_mainMenuModel, "친구 초대", "초대 링크 보내기", "asset:///icons/user.png", "invite");
     appendMenuItem(m_mainMenuModel, "도움말", "도움말과 정보", "asset:///icons/info.png", "help");
+    appendMenuItem(m_mainMenuModel, "전화", "통화 목록", "asset:///icons/calls.png", "calls");
 
     loadAvatarSourceCache(&m_photoFileSources);
     const int cachedChats = loadChatCacheIntoModel(m_chatModel, &m_seenChatIds, &m_chatCacheLines, &m_photoFileSources);
@@ -421,6 +420,21 @@ bool ApplicationUI::authStateKnown() const
 bool ApplicationUI::hasCachedChats() const
 {
     return m_chatModel && m_chatModel->size() > 0;
+}
+
+QString ApplicationUI::selfName() const
+{
+    return m_selfName;
+}
+
+QString ApplicationUI::selfAvatarSource() const
+{
+    return m_selfAvatarSource;
+}
+
+QString ApplicationUI::currentPeerDetail() const
+{
+    return m_currentPeerDetail;
 }
 
 QString ApplicationUI::statusText() const
@@ -624,6 +638,15 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     }
 
     m_currentChatId = trimmedChatId;
+    m_currentPeerDetail.clear();
+    emit currentPeerDetailChanged();
+    // for a private chat the chat id equals the peer's user id; ask the
+    // backend for bot flag and presence so the header can show them
+    if (!trimmedChatId.startsWith(QLatin1Char('-'))
+            && m_backend && m_backend->state() != QProcess::NotRunning && m_authorized) {
+        const QString command = QString("user_info %1\n").arg(trimmedChatId);
+        m_backend->write(command.toLocal8Bit());
+    }
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
@@ -819,6 +842,22 @@ QString ApplicationUI::forwardChatMessage(const QString &toChatId, const QString
     m_backend->write(command.toLocal8Bit());
     appendLog(QString("async send command: forward %1 %2 %3").arg(to, from, trimmedId));
     return QString::fromLatin1("FORWARD_QUEUED");
+}
+
+QString ApplicationUI::reactToMessage(const QString &messageId, const QString &emoji)
+{
+    const QString trimmedId = messageId.trimmed();
+    const QString trimmedEmoji = emoji.trimmed();
+    if (trimmedId.isEmpty() || trimmedEmoji.isEmpty() || m_currentChatId.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("반응을 보낼 수 없습니다.");
+    }
+
+    const QString command = QString("react %1 %2 %3 add\n")
+            .arg(m_currentChatId, trimmedId, trimmedEmoji);
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: react %1 %2").arg(m_currentChatId, trimmedId));
+    return QString::fromLatin1("REACT_QUEUED");
 }
 
 QString ApplicationUI::copyToClipboard(const QString &text)

@@ -85,7 +85,7 @@ Page {
     property string storageSummaryText: ""
     property double photoSlotTapMs: 0
     property string currentChatAvatar: ""
-    property variant quickEmojis: [ "😀", "😂", "😍", "👍", "🙏", "🎉", "😢", "😮", "❤️", "🔥", "✅", "🤔" ]
+    property variant quickEmojis: [ "😀", "😂", "🤣", "😊", "😍", "😘", "😎", "🤔", "😢", "😭", "😡", "😱", "😮", "🙄", "😴", "🤗", "👍", "👎", "👌", "🙏", "👏", "💪", "🤝", "✌️", "❤️", "💔", "🔥", "🎉", "✅", "❌", "⭐", "🥰" ]
 
     function appendEmoji(value) {
         messageField.text = messageField.text + value
@@ -203,6 +203,9 @@ Page {
                 authScreen = "welcome"
             }
             localStatus = ""
+        } else if (screen == "profile_edit" || screen == "storage") {
+            // settings sub-screens return to settings, not the chat list
+            setScreen("settings")
         } else if (screen != "main") {
             showMainMenu = false
             if (previousScreen == "chat" && currentChatId.length > 0) {
@@ -1469,14 +1472,11 @@ Page {
             setScreen("main")
             activateTopTab(0)
         } else if (row.action == "calls") {
-            setScreen("main")
-            activateTopTab(1)
+            comingSoonToast.show()
         } else if (row.action == "saved") {
             app.openSavedMessages()
         } else if (row.action == "settings") {
             setScreen("settings")
-        } else if (row.action == "invite") {
-            app.shareInviteText()
         } else if (row.action == "help") {
             setScreen("help")
         }
@@ -1488,6 +1488,12 @@ Page {
         }
         if (screen == "chat" && currentChatTitle.length > 0) {
             return currentChatTitle
+        }
+        if (screen == "main" && activeTab == 0) {
+            return "연락처"
+        }
+        if (screen == "main" && activeTab == 1) {
+            return "전화"
         }
         if (screen == "settings") {
             return "설정"
@@ -1515,7 +1521,7 @@ Page {
             return app.authStateKnown ? "텔레그램으로 로그인" : "연결 중"
         }
         if (screen == "chat") {
-            return "TDLib"
+            return app.currentPeerDetail
         }
         if (screen == "main" && activeTab == 2) {
             return app.statusText
@@ -1673,6 +1679,14 @@ Page {
                 }
                 localStatus = ""
             }
+        },
+        SystemToast {
+            id: comingSoonToast
+            body: "추후 지원될 기능입니다."
+        },
+        SystemToast {
+            id: contactSyncToast
+            body: "연락처를 동기화하는 중입니다."
         },
         SystemDialog {
             id: deleteMessageDialog
@@ -1953,7 +1967,7 @@ Page {
 
                 Label {
                     text: headerSubtitle()
-                    visible: !inChat
+                    visible: !inChat || (inChat && app.currentPeerDetail.length > 0)
                     textStyle.color: Color.create("#9a9a9a")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.XXSmall
@@ -3397,12 +3411,13 @@ Page {
                 layout: StackLayout {
                 }
 
-                Label {
-                    text: "연락처"
-                    textStyle.fontSize: FontSize.Large
-                    textStyle.fontWeight: FontWeight.Normal
-                    textStyle.color: Color.White
-                    textStyle.base: pretendardTextStyle.style
+                Button {
+                    text: "연락처 동기화"
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        app.requestContacts()
+                        contactSyncToast.show()
+                    }
                 }
 
                 ListView {
@@ -3593,11 +3608,38 @@ Page {
                             orientation: LayoutOrientation.LeftToRight
                         }
 
-                        ImageView {
-                            preferredWidth: 50
-                            preferredHeight: 50
-                            imageSource: "asset:///icons/user.png"
+                        Container {
+                            preferredWidth: 56
+                            minWidth: 56
+                            maxWidth: 56
+                            preferredHeight: 56
+                            minHeight: 56
+                            maxHeight: 56
                             verticalAlignment: VerticalAlignment.Center
+                            background: Color.create(colorForText(app.selfName))
+                            clipContentToBounds: true
+                            layout: DockLayout {
+                            }
+
+                            Label {
+                                visible: !(app.selfAvatarSource && app.selfAvatarSource.length > 0)
+                                text: app.selfName && app.selfName.length > 0 ? app.selfName.substring(0, 1).toUpperCase() : "T"
+                                horizontalAlignment: HorizontalAlignment.Center
+                                verticalAlignment: VerticalAlignment.Center
+                                textStyle.color: Color.White
+                                textStyle.base: pretendardTextStyle.style
+                                textStyle.fontSize: FontSize.Medium
+                            }
+
+                            ImageView {
+                                visible: app.selfAvatarSource && app.selfAvatarSource.length > 0
+                                imageSource: app.selfAvatarSource ? app.selfAvatarSource : ""
+                                preferredWidth: 56
+                                preferredHeight: 56
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                scalingMethod: ScalingMethod.AspectFill
+                            }
                         }
 
                         Container {
@@ -3608,18 +3650,11 @@ Page {
                             }
 
                             Label {
-                                text: "텔레그램 X BB10"
+                                text: app.selfName && app.selfName.length > 0 ? app.selfName : "텔레그램 X BB10"
                                 textStyle.color: Color.White
                                 textStyle.base: pretendardTextStyle.style
                                 textStyle.fontWeight: FontWeight.Normal
                                 textStyle.fontSize: FontSize.Small
-                            }
-
-                            Label {
-                                text: "TDLib 세션"
-                                textStyle.color: Color.create("#9a9a9a")
-                                textStyle.base: pretendardTextStyle.style
-                                textStyle.fontSize: FontSize.XXSmall
                             }
                         }
                     }
@@ -3909,6 +3944,10 @@ Page {
                 function msgDelete(messageId) {
                     page.requestDeleteMessage(messageId)
                 }
+                function msgReact(messageId, emoji) {
+                    app.logUiEvent("CTX_REACT id=" + messageId + " emoji=" + emoji)
+                    localStatus = app.reactToMessage(messageId, emoji)
+                }
                 dataModel: messageModel
                 stickToEdgePolicy: ListViewStickToEdgePolicy.End
                 focusPolicy: FocusPolicy.KeyAndTouch
@@ -3990,6 +4029,27 @@ Page {
                                         imageSource: "asset:///icons/compose.png"
                                         onTriggered: {
                                             messageRoot.ListItem.view.msgReply(messageRoot.ctxMessageId, messageRoot.ctxText, messageRoot.ctxMediaType)
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: "👍 반응"
+                                        onTriggered: {
+                                            messageRoot.ListItem.view.msgReact(messageRoot.ctxMessageId, "👍")
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: "❤️ 반응"
+                                        onTriggered: {
+                                            messageRoot.ListItem.view.msgReact(messageRoot.ctxMessageId, "❤️")
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: "😂 반응"
+                                        onTriggered: {
+                                            messageRoot.ListItem.view.msgReact(messageRoot.ctxMessageId, "😂")
                                         }
                                     }
 
@@ -4732,6 +4792,16 @@ Page {
                                         }
 
                                         Label {
+                                            visible: ListItemData.reactionsText && ListItemData.reactionsText.length > 0
+                                            text: ListItemData.reactionsText ? ListItemData.reactionsText : ""
+                                            topMargin: 4
+                                            textStyle.color: Color.create("#e8c26a")
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontSize: FontSize.XSmall
+                                            multiline: false
+                                        }
+
+                                        Label {
                                             text: ListItemData.dateText
                                             horizontalAlignment: HorizontalAlignment.Right
                                             textStyle.color: ListItemData.outgoing ? Color.create("#c9d6ef") : Color.create("#8f8f8f")
@@ -4774,8 +4844,8 @@ Page {
                 Container {
                     visible: emojiStripOpen
                     background: Color.create("#101010")
-                    topPadding: 4
-                    bottomPadding: 4
+                    topPadding: 8
+                    bottomPadding: 8
                     bottomMargin: 6
                     horizontalAlignment: HorizontalAlignment.Fill
 
@@ -4787,21 +4857,70 @@ Page {
 
                         Container {
                             layout: StackLayout {
-                                orientation: LayoutOrientation.LeftToRight
                             }
 
-                            Label { text: quickEmojis[0]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[0]) } } ] }
-                            Label { text: quickEmojis[1]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[1]) } } ] }
-                            Label { text: quickEmojis[2]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[2]) } } ] }
-                            Label { text: quickEmojis[3]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[3]) } } ] }
-                            Label { text: quickEmojis[4]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[4]) } } ] }
-                            Label { text: quickEmojis[5]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[5]) } } ] }
-                            Label { text: quickEmojis[6]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[6]) } } ] }
-                            Label { text: quickEmojis[7]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[7]) } } ] }
-                            Label { text: quickEmojis[8]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[8]) } } ] }
-                            Label { text: quickEmojis[9]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[9]) } } ] }
-                            Label { text: quickEmojis[10]; textStyle.fontSize: FontSize.Large; leftMargin: 18; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[10]) } } ] }
-                            Label { text: quickEmojis[11]; textStyle.fontSize: FontSize.Large; leftMargin: 18; rightMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[11]) } } ] }
+                            Container {
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+
+                                Label { text: quickEmojis[0]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[0]) } } ] }
+                                Label { text: quickEmojis[1]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[1]) } } ] }
+                                Label { text: quickEmojis[2]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[2]) } } ] }
+                                Label { text: quickEmojis[3]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[3]) } } ] }
+                                Label { text: quickEmojis[4]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[4]) } } ] }
+                                Label { text: quickEmojis[5]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[5]) } } ] }
+                                Label { text: quickEmojis[6]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[6]) } } ] }
+                                Label { text: quickEmojis[7]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[7]) } } ] }
+                            }
+
+                            Container {
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+                                topMargin: 10
+
+                                Label { text: quickEmojis[8]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[8]) } } ] }
+                                Label { text: quickEmojis[9]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[9]) } } ] }
+                                Label { text: quickEmojis[10]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[10]) } } ] }
+                                Label { text: quickEmojis[11]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[11]) } } ] }
+                                Label { text: quickEmojis[12]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[12]) } } ] }
+                                Label { text: quickEmojis[13]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[13]) } } ] }
+                                Label { text: quickEmojis[14]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[14]) } } ] }
+                                Label { text: quickEmojis[15]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[15]) } } ] }
+                            }
+
+                            Container {
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+                                topMargin: 10
+
+                                Label { text: quickEmojis[16]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[16]) } } ] }
+                                Label { text: quickEmojis[17]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[17]) } } ] }
+                                Label { text: quickEmojis[18]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[18]) } } ] }
+                                Label { text: quickEmojis[19]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[19]) } } ] }
+                                Label { text: quickEmojis[20]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[20]) } } ] }
+                                Label { text: quickEmojis[21]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[21]) } } ] }
+                                Label { text: quickEmojis[22]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[22]) } } ] }
+                                Label { text: quickEmojis[23]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[23]) } } ] }
+                            }
+
+                            Container {
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+                                topMargin: 10
+
+                                Label { text: quickEmojis[24]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[24]) } } ] }
+                                Label { text: quickEmojis[25]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[25]) } } ] }
+                                Label { text: quickEmojis[26]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[26]) } } ] }
+                                Label { text: quickEmojis[27]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[27]) } } ] }
+                                Label { text: quickEmojis[28]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[28]) } } ] }
+                                Label { text: quickEmojis[29]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[29]) } } ] }
+                                Label { text: quickEmojis[30]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[30]) } } ] }
+                                Label { text: quickEmojis[31]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[31]) } } ] }
+                            }
                         }
                     }
                 }
@@ -5520,18 +5639,36 @@ Page {
 
                             Container {
                                 preferredWidth: 58
+                                minWidth: 58
+                                maxWidth: 58
                                 preferredHeight: 58
-                                background: Color.create("#3a3a3a")
+                                minHeight: 58
+                                maxHeight: 58
+                                background: Color.create(colorForText(app.selfName))
                                 verticalAlignment: VerticalAlignment.Center
+                                clipContentToBounds: true
+                                layout: DockLayout {
+                                }
 
                                 Label {
-                                    text: "T"
+                                    visible: !(app.selfAvatarSource && app.selfAvatarSource.length > 0)
+                                    text: app.selfName && app.selfName.length > 0 ? app.selfName.substring(0, 1).toUpperCase() : "T"
                                     horizontalAlignment: HorizontalAlignment.Center
                                     verticalAlignment: VerticalAlignment.Center
                                     textStyle.color: Color.White
                                     textStyle.base: pretendardTextStyle.style
                                     textStyle.fontWeight: FontWeight.Normal
                                     textStyle.fontSize: FontSize.Medium
+                                }
+
+                                ImageView {
+                                    visible: app.selfAvatarSource && app.selfAvatarSource.length > 0
+                                    imageSource: app.selfAvatarSource ? app.selfAvatarSource : ""
+                                    preferredWidth: 58
+                                    preferredHeight: 58
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    verticalAlignment: VerticalAlignment.Fill
+                                    scalingMethod: ScalingMethod.AspectFill
                                 }
                             }
 
@@ -5543,19 +5680,11 @@ Page {
                                 }
 
                                 Label {
-                                    text: "텔레그램 X BB10"
+                                    text: app.selfName && app.selfName.length > 0 ? app.selfName : "텔레그램 X BB10"
                                     textStyle.color: Color.White
                                     textStyle.base: pretendardTextStyle.style
                                     textStyle.fontWeight: FontWeight.Normal
                                     textStyle.fontSize: FontSize.Small
-                                }
-
-                                Label {
-                                    text: app.statusText
-                                    textStyle.color: Color.create("#9a9a9a")
-                                    textStyle.base: pretendardTextStyle.style
-                                    textStyle.fontSize: FontSize.XXSmall
-                                    multiline: false
                                 }
                             }
                         }
@@ -5658,14 +5787,6 @@ Page {
                             onCheckedChanged: {
                                 enterSendsMessage = checked
                                 app.setUiPreference("enter_sends", checked ? "1" : "0")
-                            }
-                        }
-
-                        Button {
-                            text: "개인정보 및 보안"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            onClicked: {
-                                localStatus = "개인정보 및 보안 설정은 준비 중입니다."
                             }
                         }
 

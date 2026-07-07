@@ -30,6 +30,29 @@ using namespace bb::cascades;
 namespace {
 const int kAvatarSize = 86;
 
+QString peerStatusDisplayText(const QString &status, bool isBot)
+{
+    if (isBot) {
+        return QString::fromUtf8("봇");
+    }
+    if (status == QString::fromLatin1("online")) {
+        return QString::fromUtf8("온라인");
+    }
+    if (status == QString::fromLatin1("offline")) {
+        return QString::fromUtf8("오프라인");
+    }
+    if (status == QString::fromLatin1("recently")) {
+        return QString::fromUtf8("최근 접속");
+    }
+    if (status == QString::fromLatin1("last_week")) {
+        return QString::fromUtf8("최근 1주 내 접속");
+    }
+    if (status == QString::fromLatin1("last_month")) {
+        return QString::fromUtf8("최근 1달 내 접속");
+    }
+    return QString();
+}
+
 QString firstBackendErrorLine(const QString &text)
 {
     const QStringList lines = text.split(QLatin1Char('\n'));
@@ -621,6 +644,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             if (state == QString::fromLatin1("Ready")) {
                 setAuthStateKnown(true);
                 setAuthorized(true);
+                if (m_selfName.isEmpty() && m_backend && m_backend->state() != QProcess::NotRunning) {
+                    m_backend->write("me\n");
+                }
                 if (!m_currentChatId.isEmpty() && !m_loadingHistory && m_messageCount <= 0) {
                     requestHistoryFromBackend(m_currentChatId, true);
                 } else if (!m_loadingChats) {
@@ -721,6 +747,11 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     updateChatAvatarSource(m_chatModel, fileIdText, avatarSource);
                     updateMessageAvatarSource(m_messageModel, fileIdText, avatarSource);
                     writeAvatarSourceCache(m_photoFileSources);
+                    if (!m_selfPhotoId.isEmpty() && fileIdText == m_selfPhotoId
+                            && m_selfAvatarSource != avatarSource) {
+                        m_selfAvatarSource = avatarSource;
+                        emit selfInfoChanged();
+                    }
                     appendLog(QString("profile photo ready: id=%1 source=%2").arg(fileIdText).arg(avatarSource));
                 } else if (!avatarSource.isEmpty() && requestedMediaFile) {
                     appendLog(QString::fromLatin1("profile photo skipped for media file: id=%1 path=%2")
@@ -762,11 +793,83 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"self\""))) {
+            bool idOk = false;
+            const qint64 id = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+            const QString name = jsonStringValue(line, QString::fromLatin1("name"));
+            bool photoOk = false;
+            const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
+            if (idOk && id != 0) {
+                m_selfUserId = QString::number(id);
+                m_selfName = name;
+                if (photoOk && photoSmallId > 0) {
+                    m_selfPhotoId = QString::number(photoSmallId);
+                    if (m_photoFileSources.contains(m_selfPhotoId)) {
+                        m_selfAvatarSource = m_photoFileSources.value(m_selfPhotoId);
+                    } else if (m_backend && m_backend->state() != QProcess::NotRunning
+                            && !m_requestedPhotoFileIds.contains(m_selfPhotoId)) {
+                        const QString command = QString("downloadp %1\n").arg(m_selfPhotoId);
+                        m_backend->write(command.toLocal8Bit());
+                        m_requestedPhotoFileIds.append(m_selfPhotoId);
+                    }
+                }
+                emit selfInfoChanged();
+                appendLog(QString::fromLatin1("self info: name=%1 photo=%2")
+                        .arg(name, m_selfPhotoId));
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"user_status\""))) {
+            bool idOk = false;
+            const qint64 id = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+            const QString status = jsonStringValue(line, QString::fromLatin1("status"));
+            if (idOk && id != 0 && QString::number(id) == m_currentChatId) {
+                m_currentPeerDetail = peerStatusDisplayText(status, false);
+                emit currentPeerDetailChanged();
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"message_reactions\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            bool idOk = false;
+            const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+            if (chatOk && idOk && QString::number(chatId) == m_currentChatId) {
+                const QString reactions = jsonStringValue(line, QString::fromLatin1("reactions"));
+                const QString idText = QString::number(messageId);
+                for (int rowIndex = 0; rowIndex < m_messageModel->size(); ++rowIndex) {
+                    QVariantMap row = m_messageModel->value(rowIndex).toMap();
+                    if (row.value(QString::fromLatin1("messageId")).toString() == idText) {
+                        if (row.value(QString::fromLatin1("reactionsText")).toString() != reactions) {
+                            row.insert(QString::fromLatin1("reactionsText"), reactions);
+                            m_messageModel->replace(rowIndex, QVariant(row));
+                            ++m_messageRevision;
+                            emit messageRevisionChanged();
+                            scheduleMessageCacheWrite();
+                        }
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
         if (isUserEventLine(line) || isSenderChatEventLine(line)) {
             bool idOk = false;
             const qint64 id = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
             const QString idText = idOk && id != 0 ? QString::number(id) : QString();
             const QString name = jsonStringValue(line, QString::fromLatin1("name"));
+            if (isUserEventLine(line) && !idText.isEmpty() && idText == m_currentChatId) {
+                const bool isBot = jsonBoolValue(line, QString::fromLatin1("is_bot"), false);
+                const QString status = jsonStringValue(line, QString::fromLatin1("status"));
+                const QString detail = peerStatusDisplayText(status, isBot);
+                if (m_currentPeerDetail != detail) {
+                    m_currentPeerDetail = detail;
+                    emit currentPeerDetailChanged();
+                }
+            }
             if (isUserEventLine(line) && !idText.isEmpty() && !name.isEmpty()) {
                 for (int contactIndex = 0; contactIndex < m_contactModel->size(); ++contactIndex) {
                     QVariantMap contactRow = m_contactModel->value(contactIndex).toMap();

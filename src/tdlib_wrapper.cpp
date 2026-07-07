@@ -1149,6 +1149,43 @@ std::string cached_sender_name(long long sender_user_id, long long sender_chat_i
     return "Telegram";
 }
 
+std::string reactions_summary_from_info(const std::string &info)
+{
+    std::string out;
+    size_t pos = 0;
+    while (true) {
+        size_t e = info.find("\"emoji\":\"", pos);
+        if (e == std::string::npos) {
+            break;
+        }
+        e += 9;
+        size_t end = e;
+        while (end < info.size() && info[end] != '"') {
+            if (info[end] == '\\') {
+                ++end;
+            }
+            ++end;
+        }
+        const std::string emoji = json_unescape(info.substr(e, end - e));
+        long long count = 0;
+        const size_t t = info.find("\"total_count\":", end);
+        if (t != std::string::npos) {
+            count = atoll(info.c_str() + t + 14);
+        }
+        if (!emoji.empty()) {
+            if (!out.empty()) {
+                out += "  ";
+            }
+            out += emoji;
+            if (count > 1) {
+                out += " " + std::to_string(count);
+            }
+        }
+        pos = end + 1;
+    }
+    return out;
+}
+
 std::string make_message_event(const std::string &message, const char *event_type)
 {
     bool ok = false;
@@ -1188,6 +1225,10 @@ std::string make_message_event(const std::string &message, const char *event_typ
     out += ",\"sender_name\":\"";
     out += json_escape(cached_sender_name(sender_user_id, sender_chat_id));
     out += "\"";
+    const std::string reactions = reactions_summary_from_info(json_object_value(message, "interaction_info"));
+    if (!reactions.empty()) {
+        out += ",\"reactions\":\"" + json_escape(reactions) + "\"";
+    }
     if (sender_user_id != 0) {
         std::map<long long, long long>::const_iterator photo = g_user_photo_small_ids.find(sender_user_id);
         if (photo != g_user_photo_small_ids.end() && photo->second > 0) {
@@ -1487,6 +1528,27 @@ void remember_user_object(const std::string &user)
     g_pending_user_requests.erase(id);
 }
 
+std::string user_status_name(const std::string &status)
+{
+    const std::string t = json_string_value(status, "@type");
+    if (t == "userStatusOnline") {
+        return "online";
+    }
+    if (t == "userStatusOffline") {
+        return "offline";
+    }
+    if (t == "userStatusRecently") {
+        return "recently";
+    }
+    if (t == "userStatusLastWeek") {
+        return "last_week";
+    }
+    if (t == "userStatusLastMonth") {
+        return "last_month";
+    }
+    return "";
+}
+
 void emit_user_object_event(const std::string &user)
 {
     bool ok = false;
@@ -1496,9 +1558,13 @@ void emit_user_object_event(const std::string &user)
     }
     remember_user_object(user);
     const long long photo_id = g_user_photo_small_ids[id];
+    const bool is_bot = json_string_value(json_object_value(user, "type"), "@type") == "userTypeBot";
+    const std::string status = user_status_name(json_object_value(user, "status"));
     emit_event("{\"type\":\"user\",\"id\":" + std::to_string(id)
             + ",\"name\":\"" + json_escape(g_user_display_names[id]) + "\""
             + (photo_id > 0 ? ",\"photo_small_id\":" + std::to_string(photo_id) : "")
+            + std::string(",\"is_bot\":") + (is_bot ? "true" : "false")
+            + (status.empty() ? "" : ",\"status\":\"" + status + "\"")
             + "}");
 }
 
@@ -1961,10 +2027,9 @@ void emit_message_reactions_update(const std::string &json)
     const long long chat_id = json_integer_value(json, "chat_id", &ok);
     const long long message_id = json_integer_value(json, "message_id", &ok);
     const std::string info = json_object_value(json, "interaction_info");
-    const std::string reactions = json_object_value(info, "reactions");
     emit_event("{\"type\":\"message_reactions\",\"chat_id\":" + std::to_string(chat_id)
             + ",\"id\":" + std::to_string(message_id)
-            + ",\"reactions_json\":\"" + json_escape(reactions) + "\"}");
+            + ",\"reactions\":\"" + json_escape(reactions_summary_from_info(info)) + "\"}");
 }
 
 void emit_messages_deleted_update(const std::string &json)
@@ -2143,6 +2208,17 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (type == "updateUserStatus") {
+        bool ok = false;
+        const long long user_id = json_integer_value(json, "user_id", &ok);
+        const std::string status = user_status_name(json_object_value(json, "status"));
+        if (ok && user_id != 0 && !status.empty()) {
+            emit_event("{\"type\":\"user_status\",\"id\":" + std::to_string(user_id)
+                    + ",\"status\":\"" + status + "\"}");
+        }
+        return;
+    }
+
     if (type == "updateFile") {
         std::string file = json_object_value(json, "file");
         emit_file_event(file);
@@ -2268,6 +2344,20 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
 
     if (extra.compare(0, 13, "contact_user:") == 0 && type == "user") {
         emit_user_object_event(json);
+        return;
+    }
+
+    if (extra == "self_info" && type == "user") {
+        remember_user_object(json);
+        bool ok = false;
+        const long long user_id = json_integer_value(json, "id", &ok);
+        if (ok && user_id != 0) {
+            const long long photo_id = g_user_photo_small_ids[user_id];
+            emit_event("{\"type\":\"self\",\"id\":" + std::to_string(user_id)
+                    + ",\"name\":\"" + json_escape(g_user_display_names[user_id]) + "\""
+                    + (photo_id > 0 ? ",\"photo_small_id\":" + std::to_string(photo_id) : "")
+                    + "}");
+        }
         return;
     }
 
@@ -2684,6 +2774,13 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
     } else if (cmd == "open_saved") {
         td_send_json(api, client, "{\"@type\":\"getMe\",\"@extra\":\"open_saved_me\"}");
         write_stdout_line("OK open_saved");
+    } else if (cmd == "me") {
+        td_send_json(api, client, "{\"@type\":\"getMe\",\"@extra\":\"self_info\"}");
+        write_stdout_line("OK me");
+    } else if (cmd == "user_info" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"getUser\",\"user_id\":" + parts[1]
+                + ",\"@extra\":\"contact_user:" + parts[1] + "\"}");
+        write_stdout_line("OK user_info");
     } else if (cmd == "profile_name64" && parts.size() >= 2) {
         std::string first;
         std::string last;

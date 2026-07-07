@@ -925,6 +925,10 @@ QString messageRowToEventLine(const QVariantMap &row)
             + jsonEscapedFull(row.value(QString::fromLatin1("contentType")).toString()) + QString::fromLatin1("\"");
     line += QString::fromLatin1(",\"text\":\"")
             + jsonEscapedFull(row.value(QString::fromLatin1("text")).toString()) + QString::fromLatin1("\"");
+    const QString reactionsText = row.value(QString::fromLatin1("reactionsText")).toString();
+    if (!reactionsText.isEmpty()) {
+        line += QString::fromLatin1(",\"reactions\":\"") + jsonEscapedFull(reactionsText) + QString::fromLatin1("\"");
+    }
     const QString mediaType = row.value(QString::fromLatin1("mediaType")).toString();
     if (!mediaType.isEmpty()) {
         line += QString::fromLatin1(",\"media_type\":\"") + jsonEscapedFull(mediaType) + QString::fromLatin1("\"");
@@ -1914,6 +1918,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("replyColor"), senderColorForText(replySender.isEmpty() ? sender : replySender));
     row.insert(QString::fromLatin1("showSenderAvatar"), !outgoing);
     row.insert(QString::fromLatin1("showSenderName"), !outgoing);
+    row.insert(QString::fromLatin1("reactionsText"), jsonStringValue(line, QString::fromLatin1("reactions")));
     readCachedAlbumFields(&row, line);
 
 #ifndef QT_NO_DEBUG

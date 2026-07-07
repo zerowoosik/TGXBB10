@@ -55,6 +55,9 @@ class ApplicationUI : public QObject
     Q_PROPERTY(int messageRevision READ messageRevision NOTIFY messageRevisionChanged)
     Q_PROPERTY(int uiTick READ uiTick NOTIFY uiTickChanged)
     Q_PROPERTY(QString smsCodeRequestResult READ smsCodeRequestResult NOTIFY smsCodeRequestResultChanged)
+    Q_PROPERTY(QString selfName READ selfName NOTIFY selfInfoChanged)
+    Q_PROPERTY(QString selfAvatarSource READ selfAvatarSource NOTIFY selfInfoChanged)
+    Q_PROPERTY(QString currentPeerDetail READ currentPeerDetail NOTIFY currentPeerDetailChanged)
 public:
     ApplicationUI();
     virtual ~ApplicationUI();
@@ -91,6 +94,7 @@ public:
     Q_INVOKABLE QString editChatMessage(const QString &messageId, const QString &text);
     Q_INVOKABLE QString deleteChatMessage(const QString &messageId, bool forAll);
     Q_INVOKABLE QString forwardChatMessage(const QString &toChatId, const QString &fromChatId, const QString &messageId);
+    Q_INVOKABLE QString reactToMessage(const QString &messageId, const QString &emoji);
     Q_INVOKABLE QString copyToClipboard(const QString &text);
     Q_INVOKABLE QString sendCurrentChatPhoto(const QString &pathOrSource, const QString &caption);
     Q_INVOKABLE QString sendCurrentChatPhotoAlbum(const QStringList &pathOrSources, const QString &caption);
@@ -145,6 +149,9 @@ public:
     Q_INVOKABLE QString setNotificationDedupWindowDays(int days) const;
     Q_INVOKABLE int notificationDedupMaxEntries() const;
     Q_INVOKABLE QString setNotificationDedupMaxEntries(int entries) const;
+    QString selfName() const;
+    QString selfAvatarSource() const;
+    QString currentPeerDetail() const;
     bool authorized() const;
     bool authStateKnown() const;
     bool hasCachedChats() const;
@@ -163,6 +170,8 @@ signals:
     void uiTickChanged();
     void smsCodeRequestResultChanged();
     void privateChatReady(const QString &chatId, const QString &title);
+    void selfInfoChanged();
+    void currentPeerDetailChanged();
 private slots:
     void onSystemLanguageChanged();
     void onBackendStarted();
@@ -237,6 +246,11 @@ private:
     QMap<QString, QString> m_pendingMediaSavePaths;
     QMap<QString, QString> m_chatCacheLines;
     QString m_currentChatId;
+    QString m_selfName;
+    QString m_selfAvatarSource;
+    QString m_selfUserId;
+    QString m_selfPhotoId;
+    QString m_currentPeerDetail;
     QString m_statusText;
     QString m_smsCodeRequestResult;
     bool m_authorized;
