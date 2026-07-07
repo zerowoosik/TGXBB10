@@ -81,6 +81,8 @@ public:
     Q_INVOKABLE void startTelegram();
     Q_INVOKABLE void refreshChats();
     Q_INVOKABLE void openChat(const QString &chatId, const QString &title);
+    Q_INVOKABLE void requestChatTopics(const QString &chatId);
+    Q_INVOKABLE void openChatTopic(const QString &chatId, const QString &title, const QString &forumTopicId);
     Q_INVOKABLE void requestContacts();
     Q_INVOKABLE void openPrivateChat(const QString &userId);
     Q_INVOKABLE void openSavedMessages();
@@ -89,6 +91,7 @@ public:
     Q_INVOKABLE void shareInviteText();
     Q_INVOKABLE QString updateProfileName(const QString &firstName, const QString &lastName);
     Q_INVOKABLE QString updateProfileBio(const QString &bio);
+    Q_INVOKABLE QString updateProfilePhoto(const QString &pathOrSource);
     Q_INVOKABLE QString storageUsageSummary() const;
     Q_INVOKABLE void closeCurrentChat();
     Q_INVOKABLE void refreshCurrentChat();
@@ -234,6 +237,7 @@ private:
     bb::cascades::LocaleHandler* m_pLocaleHandler;
     bb::cascades::ArrayDataModel* m_chatModel;
     bb::cascades::ArrayDataModel* m_messageModel;
+    bb::cascades::ArrayDataModel* m_topicModel;
     bb::cascades::ArrayDataModel* m_mainMenuModel;
     bb::cascades::ArrayDataModel* m_contactModel;
     QProcess* m_backend;
@@ -256,6 +260,7 @@ private:
     QMap<QString, QString> m_pendingMediaSavePaths;
     QMap<QString, QString> m_chatCacheLines;
     QString m_currentChatId;
+    QString m_currentForumTopicId;
     QString m_selfName;
     QString m_selfFirstName;
     QString m_selfLastName;
@@ -275,6 +280,7 @@ private:
     bool m_backendVersionDiagnosticPending;
     bool m_simplePushRegistrationPending;
     bool m_chatsRequested;
+    bool m_pendingContactRequest;
     bool m_silentChatRefresh;
     bool m_loadingChats;
     bool m_historyRequested;

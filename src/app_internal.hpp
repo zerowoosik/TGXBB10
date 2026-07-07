@@ -82,8 +82,11 @@ int removeFileIfPresent(const QString &path);
 int removeFilesMatching(const QString &dirPath, const QStringList &filters);
 int removeDirectoryTree(const QString &path);
 int updateChatUnreadText(ArrayDataModel *model, const QString &chatId, const QString &unreadText);
+int updateChatLastMessageFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
+        QMap<QString, QString> *cacheLines);
 bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringList *seenIds,
         const QMap<QString, QString> *photoFileSources = 0);
+bool appendForumTopicRowFromLine(ArrayDataModel *model, const QString &line);
 int loadChatCacheIntoModel(ArrayDataModel *model, QStringList *seenIds, QMap<QString, QString> *cacheLines,
         const QMap<QString, QString> *photoFileSources);
 void writeChatCacheLines(const QMap<QString, QString> &lines);

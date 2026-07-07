@@ -241,6 +241,7 @@ ApplicationUI::ApplicationUI() :
         QObject(),
         m_chatModel(new ArrayDataModel(this)),
         m_messageModel(new ArrayDataModel(this)),
+        m_topicModel(new ArrayDataModel(this)),
         m_mainMenuModel(new ArrayDataModel(this)),
         m_contactModel(new ArrayDataModel(this)),
         m_backend(0),
@@ -262,6 +263,7 @@ ApplicationUI::ApplicationUI() :
         m_backendVersionDiagnosticPending(false),
         m_simplePushRegistrationPending(false),
         m_chatsRequested(false),
+        m_pendingContactRequest(false),
         m_silentChatRefresh(false),
         m_loadingChats(false),
         m_historyRequested(false),
@@ -318,6 +320,7 @@ ApplicationUI::ApplicationUI() :
     connect(Application::instance(), SIGNAL(thumbnail()), this, SLOT(onAppThumbnail()));
     connect(Application::instance(), SIGNAL(fullscreen()), this, SLOT(onAppFullscreen()));
 
+    appendMenuItem(m_mainMenuModel, "대화", "모든 대화", "asset:///icons/chat.png", "chats");
     appendMenuItem(m_mainMenuModel, "연락처", "텔레그램 연락처", "asset:///icons/contacts.png", "contacts");
     appendMenuItem(m_mainMenuModel, "저장한 메시지", "나에게 보내기", "asset:///icons/bookmark.png", "saved");
     appendMenuItem(m_mainMenuModel, "설정", "알림 및 계정", "asset:///icons/settings.png", "settings");
@@ -340,6 +343,7 @@ ApplicationUI::ApplicationUI() :
     qml->setContextProperty("app", this);
     qml->setContextProperty("chatModel", m_chatModel);
     qml->setContextProperty("messageModel", m_messageModel);
+    qml->setContextProperty("topicModel", m_topicModel);
     qml->setContextProperty("mainMenuModel", m_mainMenuModel);
     qml->setContextProperty("contactModel", m_contactModel);
 
@@ -560,13 +564,17 @@ void ApplicationUI::startTelegram()
 void ApplicationUI::requestContacts()
 {
     if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        m_pendingContactRequest = true;
         startBackend();
         return;
     }
     if (!m_authorized) {
+        m_pendingContactRequest = true;
         return;
     }
+    m_pendingContactRequest = false;
     m_backend->write("contacts\n");
+    m_backend->waitForBytesWritten(100);
     appendLog("async send command: contacts");
 }
 
@@ -633,6 +641,23 @@ QString ApplicationUI::updateProfileBio(const QString &bio)
     return QString::fromUtf8("소개를 변경했습니다.");
 }
 
+QString ApplicationUI::updateProfilePhoto(const QString &pathOrSource)
+{
+    const QString path = localPathFromPathOrSource(pathOrSource);
+    if (path.trimmed().isEmpty() || !QFileInfo(path).exists()) {
+        return QString::fromUtf8("사진 파일을 찾을 수 없습니다.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+
+    const QString command = QString("profile_photo64 %1\n")
+            .arg(QString::fromLatin1(path.toUtf8().toBase64().constData()));
+    m_backend->write(command.toLocal8Bit());
+    appendLog("async send command: profile_photo64");
+    return QString::fromUtf8("프로필 사진 변경을 요청했습니다.");
+}
+
 void ApplicationUI::shareInviteText()
 {
     static bb::system::InvokeManager invokeManager;
@@ -668,6 +693,7 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     }
 
     m_currentChatId = trimmedChatId;
+    m_currentForumTopicId.clear();
     m_currentPeerDetail.clear();
     m_peerBaseDetail.clear();
     m_peerTyping = false;
@@ -705,6 +731,64 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     markCurrentChatRead();
 }
 
+void ApplicationUI::requestChatTopics(const QString &chatId)
+{
+    const QString trimmedChatId = chatId.trimmed();
+    if (trimmedChatId.isEmpty()) {
+        return;
+    }
+    if (m_topicModel) {
+        m_topicModel->clear();
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return;
+    }
+    if (!m_authorized) {
+        return;
+    }
+    const QString command = QString("topics %1\n").arg(trimmedChatId);
+    m_backend->write(command.toLocal8Bit());
+    m_backend->waitForBytesWritten(100);
+    appendLog(QString("async send command: topics %1").arg(trimmedChatId));
+}
+
+void ApplicationUI::openChatTopic(const QString &chatId, const QString &title, const QString &forumTopicId)
+{
+    const QString trimmedChatId = chatId.trimmed();
+    const QString trimmedTopicId = forumTopicId.trimmed();
+    if (trimmedChatId.isEmpty() || trimmedTopicId.isEmpty()) {
+        setStatusText(QString::fromLatin1("Topic id is missing."));
+        return;
+    }
+
+    if (m_messageCacheWriteTimer && m_messageCacheWriteTimer->isActive()) {
+        m_messageCacheWriteTimer->stop();
+        onMessageCacheFlush();
+    }
+
+    m_currentChatId = trimmedChatId;
+    m_currentForumTopicId = trimmedTopicId;
+    m_currentPeerDetail.clear();
+    m_peerBaseDetail.clear();
+    m_peerTyping = false;
+    if (m_typingResetTimer) {
+        m_typingResetTimer->stop();
+    }
+    emit currentPeerDetailChanged();
+
+    m_messageModel->clear();
+    m_seenMessageIds.clear();
+    m_messageCount = 0;
+    emit messageCountChanged();
+    ++m_messageRevision;
+    emit messageRevisionChanged();
+    m_historyRequested = false;
+    m_loadingHistory = false;
+    setStatusText(QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("topic") : title));
+    requestHistoryFromBackend(m_currentChatId, true);
+}
+
 QString ApplicationUI::loadOlderMessages()
 {
     if (m_currentChatId.isEmpty() || !m_backend || m_backend->state() == QProcess::NotRunning
@@ -725,9 +809,11 @@ QString ApplicationUI::loadOlderMessages()
     }
 
     m_loadingHistory = true;
-    const QString command = QString("history_more %1 %2 50\n").arg(m_currentChatId, oldestId);
+    const QString command = m_currentForumTopicId.isEmpty()
+            ? QString("history_more %1 %2 50\n").arg(m_currentChatId, oldestId)
+            : QString("history_topic_more %1 %2 %3 50\n").arg(m_currentChatId, m_currentForumTopicId, oldestId);
     m_backend->write(command.toLocal8Bit());
-    appendLog(QString("async send command: history_more %1 from=%2").arg(m_currentChatId, oldestId));
+    appendLog(QString("async send command: %1").arg(command.trimmed()));
     return QString::fromLatin1("LOADING");
 }
 
@@ -737,7 +823,9 @@ void ApplicationUI::closeCurrentChat()
         m_messageCacheWriteTimer->stop();
     }
     if (!m_currentChatId.isEmpty() && m_backend && m_backend->state() != QProcess::NotRunning) {
-        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+        if (m_currentForumTopicId.isEmpty()) {
+            writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+        }
         const QString command = QString("close %1\n").arg(m_currentChatId);
         m_backend->write(command.toLocal8Bit());
         m_backend->waitForBytesWritten(100);
@@ -745,6 +833,7 @@ void ApplicationUI::closeCurrentChat()
     }
 
     m_currentChatId.clear();
+    m_currentForumTopicId.clear();
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
@@ -759,7 +848,9 @@ void ApplicationUI::refreshCurrentChat()
         setStatusText(QString::fromLatin1("No chat is open."));
         return;
     }
-    writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+    if (m_currentForumTopicId.isEmpty()) {
+        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+    }
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
@@ -787,9 +878,12 @@ QString ApplicationUI::sendCurrentChatMessage(const QString &text)
     }
 
     const QByteArray encoded = body.toUtf8().toBase64();
-    const QString command = QString("send64 %1 %2\n")
-            .arg(m_currentChatId)
-            .arg(QString::fromLatin1(encoded.constData()));
+    const QString command = m_currentForumTopicId.isEmpty()
+            ? QString("send64 %1 %2\n")
+                    .arg(m_currentChatId)
+                    .arg(QString::fromLatin1(encoded.constData()))
+            : QString("send64topic %1 %2 %3\n")
+                    .arg(m_currentChatId, m_currentForumTopicId, QString::fromLatin1(encoded.constData()));
     m_backend->write(command.toLocal8Bit());
     if (!m_backend->waitForBytesWritten(100)) {
         const QString message = QString::fromUtf8("메시지 전송 실패: %1").arg(m_backend->errorString());
@@ -798,7 +892,9 @@ QString ApplicationUI::sendCurrentChatMessage(const QString &text)
         return message;
     }
 
-    appendLog(QString("async send command: send64 %1 <text>").arg(m_currentChatId));
+    appendLog(QString("async send command: %1 <text>").arg(m_currentForumTopicId.isEmpty()
+            ? QString::fromLatin1("send64 %1").arg(m_currentChatId)
+            : QString::fromLatin1("send64topic %1 %2").arg(m_currentChatId, m_currentForumTopicId)));
     return QString::fromLatin1("SEND_QUEUED");
 }
 
@@ -820,10 +916,16 @@ QString ApplicationUI::sendCurrentChatReply(const QString &replyToMessageId, con
     }
 
     const QByteArray encoded = body.toUtf8().toBase64();
-    const QString command = QString("send64 %1 %2 %3\n")
-            .arg(m_currentChatId, replyId, QString::fromLatin1(encoded.constData()));
+    const QString command = m_currentForumTopicId.isEmpty()
+            ? QString("send64 %1 %2 %3\n").arg(m_currentChatId, replyId, QString::fromLatin1(encoded.constData()))
+            : QString("send64topic %1 %2 %3 %4\n")
+                    .arg(m_currentChatId, m_currentForumTopicId, replyId, QString::fromLatin1(encoded.constData()));
     m_backend->write(command.toLocal8Bit());
-    appendLog(QString("async send command: send64 %1 reply=%2 <text>").arg(m_currentChatId, replyId));
+    appendLog(QString("async send command: %1 reply=%2 <text>").arg(
+            m_currentForumTopicId.isEmpty()
+                    ? QString::fromLatin1("send64 %1").arg(m_currentChatId)
+                    : QString::fromLatin1("send64topic %1 %2").arg(m_currentChatId, m_currentForumTopicId),
+            replyId));
     return QString::fromLatin1("SEND_QUEUED");
 }
 
@@ -1242,9 +1344,11 @@ void ApplicationUI::requestHistoryFromBackend(const QString &chatId, bool clear)
     m_loadingHistory = true;
     setStatusText(QString::fromLatin1("Loading chat history..."));
 
-    const QString command = clear
-            ? QString("open %1\n").arg(chatId)
-            : QString("history %1 50\n").arg(chatId);
+    const QString command = !m_currentForumTopicId.isEmpty() && m_currentChatId == chatId
+            ? QString("open_topic %1 %2 50\n").arg(chatId, m_currentForumTopicId)
+            : (clear
+                    ? QString("open %1\n").arg(chatId)
+                    : QString("history %1 50\n").arg(chatId));
     m_backend->write(command.toLocal8Bit());
     if (!m_backend->waitForBytesWritten(100)) {
         appendLog(QString("async history write warning: %1").arg(m_backend->errorString()));

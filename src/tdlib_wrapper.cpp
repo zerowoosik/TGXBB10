@@ -727,6 +727,18 @@ std::string input_video_local_json(const std::string &path)
             + ",\"duration\":0,\"width\":0,\"height\":0,\"supports_streaming\":true}";
 }
 
+std::string input_profile_photo_local_json(const std::string &path)
+{
+    return "{\"@type\":\"inputChatPhotoStatic\",\"photo\":" + input_file_local_json(path) + "}";
+}
+
+std::string forum_topic_json(int forum_topic_id)
+{
+    return forum_topic_id > 0
+            ? "{\"@type\":\"messageTopicForum\",\"forum_topic_id\":" + std::to_string(forum_topic_id) + "}"
+            : "null";
+}
+
 void parse_optional_reply_arg(const std::vector<std::string> &parts, size_t first_payload_index,
         long long *reply_id, size_t *payload_index)
 {
@@ -789,9 +801,16 @@ std::string message_text(const std::string &message)
         if (emoji.empty()) {
             emoji = json_string_value(animated, "emoji");
         }
+        if (emoji.empty()) {
+            emoji = json_string_value(json_object_value(animated, "sticker"), "emoji");
+        }
+        if (emoji.empty()) {
+            emoji = json_string_value(json_object_value(content, "sticker"), "emoji");
+        }
         if (!emoji.empty()) {
             return emoji;
         }
+        return "\xF0\x9F\x98\x80";
     }
     if (type == "messageSticker") {
         std::string sticker = json_object_value(content, "sticker");
@@ -1191,13 +1210,43 @@ std::string cached_sender_name(long long sender_user_id, long long sender_chat_i
 std::string reactions_summary_from_info(const std::string &info)
 {
     std::string out;
+    const std::vector<std::string> reaction_objects = json_objects_from_array(json_array_value(info, "reactions"));
+    for (size_t i = 0; i < reaction_objects.size(); ++i) {
+        std::string emoji = json_string_value(reaction_objects[i], "emoji");
+        if (emoji.empty()) {
+            emoji = json_string_value(json_object_value(reaction_objects[i], "type"), "emoji");
+        }
+        if (emoji.empty()) {
+            emoji = json_string_value(json_object_value(reaction_objects[i], "reaction_type"), "emoji");
+        }
+        bool ok = false;
+        long long count = json_integer_value(reaction_objects[i], "total_count", &ok);
+        if (!ok || count <= 0) {
+            count = json_integer_value(reaction_objects[i], "count", &ok);
+        }
+        if (emoji.empty()) {
+            continue;
+        }
+        if (!out.empty()) {
+            out += "  ";
+        }
+        out += emoji;
+        if (count > 1) {
+            out += " " + std::to_string(count);
+        }
+    }
+    if (!out.empty()) {
+        return out;
+    }
+
     size_t pos = 0;
+    std::set<std::string> seen;
     while (true) {
-        size_t e = info.find("\"emoji\":\"", pos);
-        if (e == std::string::npos) {
+        const size_t key = info.find("\"emoji\":\"", pos);
+        if (key == std::string::npos) {
             break;
         }
-        e += 9;
+        size_t e = key + 9;
         size_t end = e;
         while (end < info.size() && info[end] != '"') {
             if (info[end] == '\\') {
@@ -1206,21 +1255,26 @@ std::string reactions_summary_from_info(const std::string &info)
             ++end;
         }
         const std::string emoji = json_unescape(info.substr(e, end - e));
+        pos = end + 1;
+        if (emoji.empty() || seen.count(emoji) > 0) {
+            continue;
+        }
+        seen.insert(emoji);
         long long count = 0;
         const size_t t = info.find("\"total_count\":", end);
-        if (t != std::string::npos) {
+        const size_t c = info.find("\"count\":", end);
+        if (t != std::string::npos && (c == std::string::npos || t < c)) {
             count = atoll(info.c_str() + t + 14);
+        } else if (c != std::string::npos) {
+            count = atoll(info.c_str() + c + 8);
         }
-        if (!emoji.empty()) {
-            if (!out.empty()) {
-                out += "  ";
-            }
-            out += emoji;
-            if (count > 1) {
-                out += " " + std::to_string(count);
-            }
+        if (!out.empty()) {
+            out += "  ";
         }
-        pos = end + 1;
+        out += emoji;
+        if (count > 1) {
+            out += " " + std::to_string(count);
+        }
     }
     return out;
 }
@@ -1242,6 +1296,8 @@ std::string make_message_event(const std::string &message, const char *event_typ
     const long long file_size = message_file_size(message);
     const std::string media_type = message_media_type(message, content_type);
     const std::string media_local_path = message_media_local_path(message);
+    const long long thread_message_id = message_topic_thread_id(message);
+    const int forum_topic_id = message_forum_topic_id(message);
     bool album_ok = false;
     const long long media_album_id = json_integer_value(message, "media_album_id", &album_ok);
 
@@ -1289,6 +1345,14 @@ std::string make_message_event(const std::string &message, const char *event_typ
     if (reply_to_id != 0) {
         out += ",\"reply_to_message_id\":";
         out += std::to_string(reply_to_id);
+    }
+    if (thread_message_id != 0) {
+        out += ",\"thread_message_id\":";
+        out += std::to_string(thread_message_id);
+    }
+    if (forum_topic_id > 0) {
+        out += ",\"forum_topic_id\":";
+        out += std::to_string(forum_topic_id);
     }
     if (file_id > 0) {
         out += ",\"file_id\":";
@@ -1343,6 +1407,7 @@ std::string chat_event(const std::string &chat)
     std::string last = json_object_value(chat, "last_message");
     const long long last_date = last.empty() ? 0 : json_integer_value(last, "date", &ok);
     const bool last_outgoing = last.empty() ? false : json_bool_value(last, "is_outgoing", false);
+    const bool is_forum = json_bool_value(chat, "is_forum", false);
     std::string photo = json_object_value(chat, "photo");
     std::string small = json_object_value(photo, "small");
     const long long photo_small_id = small.empty() ? 0 : json_integer_value(small, "id", &ok);
@@ -1365,10 +1430,55 @@ std::string chat_event(const std::string &chat)
     out += mute_for > 0 ? "true" : "false";
     out += ",\"last_outgoing\":";
     out += last_outgoing ? "true" : "false";
+    out += ",\"is_forum\":";
+    out += is_forum ? "true" : "false";
     if (photo_small_id > 0) {
         out += ",\"photo_small_id\":";
         out += std::to_string(photo_small_id);
     }
+    out += "}";
+    return out;
+}
+
+std::string forum_topic_event(long long chat_id, const std::string &topic)
+{
+    std::string info = json_object_value(topic, "info");
+    bool ok = false;
+    const long long info_chat_id = json_integer_value(info, "chat_id", &ok);
+    if (ok && info_chat_id != 0) {
+        chat_id = info_chat_id;
+    }
+    const long long forum_topic_id = json_integer_value(info, "forum_topic_id", &ok);
+    const std::string name = json_string_value(info, "name");
+    const bool is_general = json_bool_value(info, "is_general", false);
+    const bool is_closed = json_bool_value(info, "is_closed", false);
+    const bool is_hidden = json_bool_value(info, "is_hidden", false);
+    const long long unread = json_integer_value(topic, "unread_count", &ok);
+    const bool pinned = json_bool_value(topic, "is_pinned", false);
+    const std::string last = json_object_value(topic, "last_message");
+    const long long last_date = last.empty() ? 0 : json_integer_value(last, "date", &ok);
+    const std::string last_text = last.empty() ? "" : message_text(last);
+
+    std::string out = "{\"type\":\"forum_topic\",\"chat_id\":";
+    out += std::to_string(chat_id);
+    out += ",\"forum_topic_id\":";
+    out += std::to_string(forum_topic_id);
+    out += ",\"title\":\"";
+    out += json_escape(name.empty() ? (is_general ? "General" : "Topic") : name);
+    out += "\",\"last_text\":\"";
+    out += json_escape(last_text);
+    out += "\",\"last_date\":";
+    out += std::to_string(last_date);
+    out += ",\"unread_count\":";
+    out += std::to_string(unread);
+    out += ",\"is_general\":";
+    out += is_general ? "true" : "false";
+    out += ",\"is_closed\":";
+    out += is_closed ? "true" : "false";
+    out += ",\"is_hidden\":";
+    out += is_hidden ? "true" : "false";
+    out += ",\"is_pinned\":";
+    out += pinned ? "true" : "false";
     out += "}";
     return out;
 }
@@ -2173,8 +2283,21 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                     + ",\"error\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 6, "reply:") == 0) {
             g_pending_reply_requests.erase(extra.substr(6));
+        } else if (extra.compare(0, 5, "user:") == 0 || extra.compare(0, 13, "contact_user:") == 0) {
+            const std::string id_text = extra.compare(0, 5, "user:") == 0 ? extra.substr(5) : extra.substr(13);
+            const long long user_id = atoll(id_text.c_str());
+            if (user_id != 0) {
+                g_user_display_names[user_id] = "\xED\x83\x88\xED\x87\xB4\xED\x95\x9C \xED\x9A\x8C\xEC\x9B\x90";
+                g_pending_user_requests.erase(user_id);
+                emit_event("{\"type\":\"user\",\"id\":" + std::to_string(user_id)
+                        + ",\"name\":\"" + json_escape(g_user_display_names[user_id])
+                        + "\",\"is_bot\":false}");
+            }
         } else if (extra == "chats") {
             emit_event("{\"type\":\"chats_end\"}");
+        } else if (extra.compare(0, 7, "topics:") == 0) {
+            emit_event("{\"type\":\"forum_topics_end\",\"chat_id\":" + extra.substr(7)
+                    + ",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 7, "pinned:") == 0) {
             emit_event("{\"type\":\"pinned_none\",\"chat_id\":" + extra.substr(7) + "}");
         } else if (extra.compare(0, 12, "pinned_list:") == 0) {
@@ -2485,6 +2608,25 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                 emit_event("{\"type\":\"chats_end\"}");
             }
         }
+        return;
+    }
+
+    if (extra.compare(0, 7, "topics:") == 0 && type == "forumTopics") {
+        const long long chat_id = atoll(extra.c_str() + 7);
+        const std::vector<std::string> topics = json_objects_from_array(json_array_value(json, "topics"));
+        for (size_t i = 0; i < topics.size(); ++i) {
+            emit_event(forum_topic_event(chat_id, topics[i]));
+        }
+        emit_event("{\"type\":\"forum_topics_end\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"count\":" + std::to_string(topics.size()) + "}");
+        return;
+    }
+
+    if (type == "updateForumTopicInfo") {
+        const std::string info = json_object_value(json, "info");
+        bool ok = false;
+        const long long chat_id = json_integer_value(info, "chat_id", &ok);
+        emit_event(forum_topic_event(ok ? chat_id : 0, "{\"info\":" + info + "}"));
         return;
     }
 
@@ -2883,6 +3025,20 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         td_send_json(api, client, "{\"@type\":\"setBio\",\"bio\":\"" + json_escape(bio)
                 + "\",\"@extra\":\"profile_bio\"}");
         write_stdout_line("OK profile_bio64");
+    } else if (cmd == "profile_photo64" && parts.size() >= 2) {
+        std::string path;
+        if (!base64_decode(parts[1], &path)) {
+            write_stdout_line("ERR profile_photo64 bad_base64_path");
+            return;
+        }
+        if (!file_exists(path)) {
+            write_stdout_line("ERR profile_photo64 no_such_file");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"setProfilePhoto\",\"photo\":"
+                + input_profile_photo_local_json(path)
+                + ",\"is_public\":false,\"@extra\":\"profile_photo\"}");
+        write_stdout_line("OK profile_photo64");
     } else if (cmd == "resolve" && parts.size() >= 2) {
         td_send_json(api, client, "{\"@type\":\"searchPublicChat\",\"username\":\""
                 + json_escape(parts[1]) + "\",\"@extra\":\"resolve:" + json_escape(parts[1]) + "\"}");
@@ -2910,7 +3066,6 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         int limit = 50;
         bool explicit_anchor = false;
         long long thread_message_id = 0;
-        int forum_topic_id = 0;
         if (cmd == "open" && parts.size() >= 3) {
             anchor_id = atoll(parts[2].c_str());
             explicit_anchor = anchor_id > 0;
@@ -2926,29 +3081,45 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
             if (thread_it != state->chat_last_thread_message_ids.end()) {
                 thread_message_id = thread_it->second;
             }
-            std::map<long long, int>::const_iterator forum_it = state->chat_last_forum_topic_ids.find(chat_id);
-            if (forum_it != state->chat_last_forum_topic_ids.end()) {
-                forum_topic_id = forum_it->second;
-            }
         }
         td_send_json(api, client, "{\"@type\":\"openChat\",\"chat_id\":" + std::to_string(chat_id)
                 + ",\"@extra\":\"open:" + std::to_string(chat_id) + "\"}");
         const int effective_limit = limit > 0 ? limit : 50;
-        if (cmd == "open" && !explicit_anchor && forum_topic_id > 0) {
-            request_forum_history(api, client, chat_id, effective_limit, forum_topic_id, LLONG_MAX, 0, true, state);
-        } else if (cmd == "open" && !explicit_anchor && thread_message_id > 0) {
+        if (cmd == "open" && !explicit_anchor && thread_message_id > 0) {
             request_thread_history(api, client, chat_id, effective_limit, thread_message_id, LLONG_MAX, 0, true, state);
         } else {
             const long long from_message_id = cmd == "open" && !explicit_anchor ? LLONG_MAX : anchor_id;
             request_history(api, client, chat_id, effective_limit, from_message_id, explicit_anchor ? -25 : 0, true, true, state);
         }
         write_stdout_line(cmd == "open" ? "OK open" : "OK history");
+    } else if (cmd == "topics" && parts.size() >= 2) {
+        const long long chat_id = atoll(parts[1].c_str());
+        emit_event("{\"type\":\"forum_topics_begin\",\"chat_id\":" + std::to_string(chat_id) + "}");
+        td_send_json(api, client, "{\"@type\":\"getForumTopics\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"query\":\"\",\"offset_date\":0,\"offset_message_id\":0,\"offset_forum_topic_id\":0"
+                + ",\"limit\":50,\"@extra\":\"topics:" + std::to_string(chat_id) + "\"}");
+        write_stdout_line("OK topics");
+    } else if (cmd == "open_topic" && parts.size() >= 3) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const int forum_topic_id = atoi(parts[2].c_str());
+        const int limit = parts.size() >= 4 ? atoi(parts[3].c_str()) : 50;
+        td_send_json(api, client, "{\"@type\":\"openChat\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"@extra\":\"open:" + std::to_string(chat_id) + "\"}");
+        request_forum_history(api, client, chat_id, limit > 0 ? limit : 50, forum_topic_id, LLONG_MAX, 0, true, state);
+        write_stdout_line("OK open_topic");
     } else if (cmd == "history_more" && parts.size() >= 3) {
         const long long chat_id = atoll(parts[1].c_str());
         const long long from_id = atoll(parts[2].c_str());
         const int limit = parts.size() >= 4 ? atoi(parts[3].c_str()) : 50;
         request_history(api, client, chat_id, limit > 0 ? limit : 50, from_id, 0, false, false, state);
         write_stdout_line("OK history_more");
+    } else if (cmd == "history_topic_more" && parts.size() >= 4) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const int forum_topic_id = atoi(parts[2].c_str());
+        const long long from_id = atoll(parts[3].c_str());
+        const int limit = parts.size() >= 5 ? atoi(parts[4].c_str()) : 50;
+        request_forum_history(api, client, chat_id, limit > 0 ? limit : 50, forum_topic_id, from_id, 0, false, state);
+        write_stdout_line("OK history_topic_more");
     } else if (cmd == "history_jump" && parts.size() >= 3) {
         const long long chat_id = atoll(parts[1].c_str());
         const long long message_id = atoll(parts[2].c_str());
@@ -2979,6 +3150,26 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}";
         td_send_json(api, client, request);
         write_stdout_line("OK send64");
+    } else if (cmd == "send64topic" && (parts.size() == 4 || parts.size() == 5)) {
+        const long long chat_id = atoll(parts[1].c_str());
+        const int forum_topic_id = atoi(parts[2].c_str());
+        const bool has_reply = parts.size() == 5;
+        const long long reply_id = has_reply ? atoll(parts[3].c_str()) : 0;
+        const std::string b64 = has_reply ? parts[4] : parts[3];
+        std::string body;
+        if (!base64_decode(b64, &body)) {
+            write_stdout_line("ERR send64topic bad_base64");
+            return;
+        }
+        std::string request = "{\"@type\":\"sendMessage\",\"chat_id\":" + std::to_string(chat_id)
+                + ",\"topic_id\":" + forum_topic_json(forum_topic_id)
+                + ",\"reply_to\":" + reply_to_json(reply_id)
+                + ",\"options\":null,\"reply_markup\":null"
+                + ",\"input_message_content\":{\"@type\":\"inputMessageText\",\"text\":"
+                + formatted_text_json(body) + ",\"disable_web_page_preview\":false,\"clear_draft\":false}"
+                + ",\"@extra\":\"send:" + std::to_string(chat_id) + "\"}";
+        td_send_json(api, client, request);
+        write_stdout_line("OK send64topic");
     } else if (cmd == "send" && parts.size() >= 3) {
         const long long chat_id = atoll(parts[1].c_str());
         const std::string body = words_after_index(line, 2);

@@ -65,6 +65,9 @@ QString ApplicationUI::sendCurrentChatPhotoAlbum(const QStringList &pathOrSource
     if (m_currentChatId.isEmpty()) {
         return QString::fromUtf8("열린 대화방이 없습니다.");
     }
+    if (!m_currentForumTopicId.isEmpty()) {
+        return QString::fromUtf8("토픽에서는 현재 텍스트 메시지만 보낼 수 있습니다.");
+    }
     if (!m_backend || m_backend->state() == QProcess::NotRunning) {
         startBackend();
         return QString::fromUtf8("텔레그램에 연결 중입니다...");
@@ -140,6 +143,9 @@ QString ApplicationUI::sendCurrentChatLocalMedia(const QString &pathOrSource, co
     }
     if (m_currentChatId.isEmpty()) {
         return QString::fromUtf8("열린 대화방이 없습니다.");
+    }
+    if (!m_currentForumTopicId.isEmpty()) {
+        return QString::fromUtf8("토픽에서는 현재 텍스트 메시지만 보낼 수 있습니다.");
     }
     if (!m_backend || m_backend->state() == QProcess::NotRunning) {
         startBackend();

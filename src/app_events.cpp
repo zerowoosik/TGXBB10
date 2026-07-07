@@ -647,6 +647,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 if (m_selfName.isEmpty() && m_backend && m_backend->state() != QProcess::NotRunning) {
                     m_backend->write("me\n");
                 }
+                if (m_pendingContactRequest || contactSyncPreference() == QString::fromLatin1("allow")) {
+                    requestContacts();
+                }
                 if (!m_currentChatId.isEmpty() && !m_loadingHistory && m_messageCount <= 0) {
                     requestHistoryFromBackend(m_currentChatId, true);
                 } else if (!m_loadingChats) {
@@ -780,6 +783,26 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 }
             }
             appendLog(QString::fromLatin1("contacts received count=%1").arg(m_contactModel->size()));
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"forum_topics_begin\""))) {
+            if (m_topicModel) {
+                m_topicModel->clear();
+            }
+            setStatusText(QString::fromUtf8("토픽을 불러오는 중..."));
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"forum_topic\""))) {
+            appendForumTopicRowFromLine(m_topicModel, line);
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"forum_topics_end\""))) {
+            setStatusText(m_topicModel && m_topicModel->size() > 0
+                    ? QString::fromUtf8("토픽 %1개를 불러왔습니다.").arg(m_topicModel->size())
+                    : QString::fromUtf8("표시할 토픽이 없습니다."));
             continue;
         }
 
@@ -1002,7 +1025,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
             if (chatOk && QString::number(chatId) == m_currentChatId) {
                 const bool clear = jsonBoolValue(line, QString::fromLatin1("clear"), true);
-                if (clear && m_messageModel->size() == 0) {
+                if (clear && m_messageModel->size() == 0 && m_currentForumTopicId.isEmpty()) {
                     m_messageModel->clear();
                     m_seenMessageIds.clear();
                     m_messageCount = 0;
@@ -1138,10 +1161,17 @@ void ApplicationUI::handleBackendEvents(const QString &text)
         const qint64 messageLineChatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &messageLineChatOk);
         if (liveNewMessage && messageLineChatOk) {
             maybeNotifyNewMessage(line, QString::number(messageLineChatId));
+            updateChatLastMessageFromLine(m_chatModel, line, m_currentChatId, &m_chatCacheLines);
         }
+        bool messageForumOk = false;
+        const qint64 messageForumTopicId = jsonIntegerValue(line, QString::fromLatin1("forum_topic_id"), &messageForumOk);
+        const QString messageForumTopicIdText = messageForumOk && messageForumTopicId > 0
+                ? QString::number(messageForumTopicId) : QString();
         const bool currentMessageLine = isMessageEventLine(line)
                 && messageLineChatOk
-                && QString::number(messageLineChatId) == m_currentChatId;
+                && QString::number(messageLineChatId) == m_currentChatId
+                && (m_currentForumTopicId.isEmpty()
+                        || messageForumTopicIdText == m_currentForumTopicId);
         if (currentMessageLine) {
             const bool appended = appendMessageRowFromLine(m_messageModel, line, m_currentChatId, &m_seenMessageIds,
                     !liveNewMessage, &m_photoFileSources, &m_mediaFileSources);
@@ -1190,10 +1220,12 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                         QString::fromLatin1("history_end chat=%1").arg(m_currentChatId));
 #endif
                 if (m_messageCount > 0) {
-                    if (m_messageCacheWriteTimer) {
+                    if (m_currentForumTopicId.isEmpty() && m_messageCacheWriteTimer) {
                         m_messageCacheWriteTimer->stop();
                     }
-                    writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+                    if (m_currentForumTopicId.isEmpty()) {
+                        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+                    }
                     setStatusText(QString("Loaded %1 messages.").arg(m_messageCount));
                     markCurrentChatRead();
                 } else {

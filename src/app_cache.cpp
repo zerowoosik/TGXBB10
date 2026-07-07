@@ -705,6 +705,12 @@ QString normalizedMessageTextForLine(const QString &line, const QString &mediaTy
         text.clear();
     }
     if (text.isEmpty()) {
+        if (contentType == QString::fromLatin1("messageAnimatedEmoji")) {
+            return QString::fromUtf8("😀");
+        }
+        if (contentType == QString::fromLatin1("messageSticker")) {
+            return QString::fromUtf8("[스티커]");
+        }
         return (mediaType == QString::fromLatin1("photo") || mediaType == QString::fromLatin1("document"))
                 ? QString()
                 : (contentType.isEmpty() ? QString::fromLatin1("[message]") : contentType);
@@ -1617,6 +1623,102 @@ int updateChatUnreadText(ArrayDataModel *model, const QString &chatId, const QSt
     return updated;
 }
 
+QString chatRowToEventLine(const QVariantMap &row)
+{
+    QString line = QString::fromLatin1("{\"type\":\"chat\"");
+    line += QString::fromLatin1(",\"id\":") + jsonNumberOrZero(row.value(QString::fromLatin1("chatId")).toString());
+    line += QString::fromLatin1(",\"title\":\"")
+            + jsonEscapedFull(row.value(QString::fromLatin1("title")).toString()) + QString::fromLatin1("\"");
+    line += QString::fromLatin1(",\"last_text\":\"")
+            + jsonEscapedFull(row.value(QString::fromLatin1("lastText")).toString()) + QString::fromLatin1("\"");
+    line += QString::fromLatin1(",\"last_date\":")
+            + QString::number(row.value(QString::fromLatin1("dateValue")).toLongLong());
+    const QString unreadText = row.value(QString::fromLatin1("unreadText")).toString().trimmed();
+    line += QString::fromLatin1(",\"unread_count\":")
+            + (unreadText.isEmpty() ? QString::fromLatin1("0") : unreadText);
+    line += QString::fromLatin1(",\"chat_type\":\"")
+            + jsonEscapedFull(row.value(QString::fromLatin1("chatType")).toString()) + QString::fromLatin1("\"");
+    line += QString::fromLatin1(",\"muted\":")
+            + (row.value(QString::fromLatin1("muted")).toBool() ? QString::fromLatin1("true") : QString::fromLatin1("false"));
+    line += QString::fromLatin1(",\"last_outgoing\":")
+            + (row.value(QString::fromLatin1("lastOutgoing")).toBool() ? QString::fromLatin1("true") : QString::fromLatin1("false"));
+    line += QString::fromLatin1(",\"is_forum\":")
+            + (row.value(QString::fromLatin1("isForum")).toBool() ? QString::fromLatin1("true") : QString::fromLatin1("false"));
+    const QString photoSmallId = row.value(QString::fromLatin1("photoSmallId")).toString().trimmed();
+    if (!photoSmallId.isEmpty()) {
+        line += QString::fromLatin1(",\"photo_small_id\":") + jsonNumberOrZero(photoSmallId);
+    }
+    line += QString::fromLatin1("}");
+    return line;
+}
+
+int updateChatLastMessageFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
+        QMap<QString, QString> *cacheLines)
+{
+    if (!model || !isMessageEventLine(line)) {
+        return 0;
+    }
+
+    bool chatOk = false;
+    const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+    const QString chatIdText = chatOk ? QString::number(chatId) : QString();
+    if (chatIdText.isEmpty()) {
+        return 0;
+    }
+
+    int rowIndex = -1;
+    QVariantMap row;
+    for (int i = 0; i < model->size(); ++i) {
+        const QVariantMap candidate = model->value(i).toMap();
+        if (candidate.value(QString::fromLatin1("chatId")).toString() == chatIdText) {
+            row = candidate;
+            rowIndex = i;
+            break;
+        }
+    }
+    if (rowIndex < 0) {
+        return 0;
+    }
+
+    QString contentType = jsonStringValue(line, QString::fromLatin1("content_type"));
+    if (contentType.isEmpty()) {
+        contentType = jsonStringValue(line, QString::fromLatin1("@type"));
+    }
+    const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
+    const QString fileName = jsonStringValue(line, QString::fromLatin1("file_name"));
+    QString text = normalizedMessageTextForLine(line, mediaType, contentType, fileName);
+    if (text.isEmpty()) {
+        text = QString::fromLatin1("[message]");
+    }
+
+    bool dateOk = false;
+    const qint64 date = jsonIntegerValue(line, QString::fromLatin1("date"), &dateOk);
+    const bool outgoing = jsonBoolValue(line, QString::fromLatin1("outgoing"),
+            jsonBoolValue(line, QString::fromLatin1("is_outgoing")));
+    const bool currentChat = chatIdText == currentChatId;
+
+    row.insert(QString::fromLatin1("lastText"), text);
+    if (dateOk && date > 0) {
+        row.insert(QString::fromLatin1("dateText"), formatChatDate(date));
+        row.insert(QString::fromLatin1("dateValue"), date);
+    }
+    row.insert(QString::fromLatin1("lastOutgoing"), outgoing);
+    if (currentChat) {
+        row.insert(QString::fromLatin1("unreadText"), QString());
+    } else if (!outgoing) {
+        bool unreadNumberOk = false;
+        int unread = row.value(QString::fromLatin1("unreadText")).toString().toInt(&unreadNumberOk);
+        row.insert(QString::fromLatin1("unreadText"), QString::number((unreadNumberOk ? unread : 0) + 1));
+    }
+
+    model->removeAt(rowIndex);
+    model->insert(newestChatInsertIndex(model, row.value(QString::fromLatin1("dateValue")).toLongLong()), QVariant(row));
+    if (cacheLines) {
+        cacheLines->insert(chatIdText, chatRowToEventLine(row));
+    }
+    return 1;
+}
+
 bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringList *seenIds,
         const QMap<QString, QString> *photoFileSources)
 {
@@ -1675,12 +1777,71 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringLi
     row.insert(QString::fromLatin1("avatarCircleSource"), avatarCircleSourceForText(title));
     row.insert(QString::fromLatin1("muted"), muted);
     row.insert(QString::fromLatin1("lastOutgoing"), lastOutgoing);
+    row.insert(QString::fromLatin1("isForum"), jsonBoolValue(line, QString::fromLatin1("is_forum"), false));
 
     const bool inserted = upsertChatRowNewestFirst(model, row);
     if (seenIds && !chatIdText.isEmpty() && !seenIds->contains(chatIdText)) {
         seenIds->append(chatIdText);
     }
     return inserted;
+}
+
+bool appendForumTopicRowFromLine(ArrayDataModel *model, const QString &line)
+{
+    if (!model || !line.contains(QString::fromLatin1("\"type\":\"forum_topic\""))) {
+        return false;
+    }
+
+    bool chatOk = false;
+    const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+    bool topicOk = false;
+    const qint64 topicId = jsonIntegerValue(line, QString::fromLatin1("forum_topic_id"), &topicOk);
+    if (!chatOk || !topicOk || topicId <= 0) {
+        return false;
+    }
+
+    QString title = jsonStringValue(line, QString::fromLatin1("title"));
+    if (title.isEmpty()) {
+        title = QString::fromLatin1("Topic");
+    }
+    QString lastText = jsonStringValue(line, QString::fromLatin1("last_text"));
+    if (lastText.isEmpty()) {
+        lastText = QString::fromUtf8("메시지 없음");
+    }
+    bool dateOk = false;
+    const qint64 lastDate = jsonIntegerValue(line, QString::fromLatin1("last_date"), &dateOk);
+    bool unreadOk = false;
+    const qint64 unread = jsonIntegerValue(line, QString::fromLatin1("unread_count"), &unreadOk);
+
+    QVariantMap row;
+    row.insert(QString::fromLatin1("chatId"), QString::number(chatId));
+    row.insert(QString::fromLatin1("forumTopicId"), QString::number(topicId));
+    row.insert(QString::fromLatin1("title"), title);
+    row.insert(QString::fromLatin1("lastText"), lastText);
+    row.insert(QString::fromLatin1("dateText"), dateOk && lastDate > 0 ? formatChatDate(lastDate) : QString());
+    row.insert(QString::fromLatin1("dateValue"), dateOk ? lastDate : 0);
+    row.insert(QString::fromLatin1("unreadText"), unreadOk && unread > 0 ? QString::number(unread) : QString());
+    row.insert(QString::fromLatin1("isGeneral"), jsonBoolValue(line, QString::fromLatin1("is_general"), false));
+    row.insert(QString::fromLatin1("isClosed"), jsonBoolValue(line, QString::fromLatin1("is_closed"), false));
+    row.insert(QString::fromLatin1("isHidden"), jsonBoolValue(line, QString::fromLatin1("is_hidden"), false));
+    row.insert(QString::fromLatin1("isPinned"), jsonBoolValue(line, QString::fromLatin1("is_pinned"), false));
+    row.insert(QString::fromLatin1("avatarInitials"), avatarInitials(title));
+    row.insert(QString::fromLatin1("avatarCircleSource"), avatarCircleSourceForText(title));
+
+    for (int i = 0; i < model->size(); ++i) {
+        QVariantMap existing = model->value(i).toMap();
+        if (existing.value(QString::fromLatin1("chatId")).toString() == row.value(QString::fromLatin1("chatId")).toString()
+                && existing.value(QString::fromLatin1("forumTopicId")).toString() == row.value(QString::fromLatin1("forumTopicId")).toString()) {
+            if (existing == row) {
+                return false;
+            }
+            model->replace(i, QVariant(row));
+            return false;
+        }
+    }
+
+    model->append(QVariant(row));
+    return true;
 }
 
 int loadChatCacheIntoModel(ArrayDataModel *model, QStringList *seenIds, QMap<QString, QString> *cacheLines,
@@ -1985,7 +2146,7 @@ int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStr
 
 void ApplicationUI::scheduleMessageCacheWrite()
 {
-    if (m_currentChatId.isEmpty() || !m_messageCacheWriteTimer) {
+    if (m_currentChatId.isEmpty() || !m_currentForumTopicId.isEmpty() || !m_messageCacheWriteTimer) {
         return;
     }
     m_messageCacheWriteTimer->start();
@@ -1993,7 +2154,7 @@ void ApplicationUI::scheduleMessageCacheWrite()
 
 void ApplicationUI::onMessageCacheFlush()
 {
-    if (!m_currentChatId.isEmpty()) {
+    if (!m_currentChatId.isEmpty() && m_currentForumTopicId.isEmpty()) {
         writeMessageCacheFromModel(m_messageModel, m_currentChatId);
     }
 }

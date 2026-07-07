@@ -23,6 +23,9 @@ Page {
     property string currentChatId: ""
     property string currentChatTitle: ""
     property string currentChatType: ""
+    property string currentForumTopicId: ""
+    property string topicChatId: ""
+    property string topicChatTitle: ""
     property bool currentChatGroup: false
     property string focusedChatId: ""
     property string focusedMessageId: ""
@@ -42,6 +45,7 @@ Page {
     property int messageRevisionMirror: app.messageRevision
     property int uiTickMirror: app.uiTick
     property string notificationModeMirror: app.notificationMode()
+    property string privatePushVpsUrlMirror: app.privatePushVpsUrl()
     property string wakeConnectionStateMirror: app.wakeConnectionState()
     property string lastTelegramSyncTimeMirror: app.lastTelegramSyncTime()
     property int messageInputLines: 1
@@ -126,6 +130,7 @@ Page {
 
     function reloadNotificationSettings() {
         notificationModeMirror = app.notificationMode()
+        privatePushVpsUrlMirror = app.privatePushVpsUrl()
         wakeConnectionStateMirror = app.wakeConnectionState()
         lastTelegramSyncTimeMirror = app.lastTelegramSyncTime()
     }
@@ -164,6 +169,7 @@ Page {
             currentChatId = ""
             currentChatTitle = ""
             currentChatType = ""
+            currentForumTopicId = ""
             currentChatGroup = false
             focusedMessageId = ""
             attachmentMenuOpen = false
@@ -1423,11 +1429,27 @@ Page {
                 app.forwardChatMessage(row.chatId, forwardFromChatId, forwardMessageId)
                 cancelForward()
             }
+            if (row.isForum) {
+                topicChatId = row.chatId
+                topicChatTitle = row.title
+                focusedChatId = row.chatId
+                currentChatId = ""
+                currentChatTitle = ""
+                currentChatType = row.chatType ? row.chatType : ""
+                currentForumTopicId = ""
+                showMainMenu = false
+                screen = "topics"
+                localStatus = ""
+                app.logUiEvent("open_forum_topics chat=" + row.chatId)
+                app.requestChatTopics(row.chatId)
+                return
+            }
             focusedChatId = row.chatId
             currentChatId = row.chatId
             currentChatTitle = row.title
             currentChatAvatar = row.avatarSource ? row.avatarSource : ""
             currentChatType = row.chatType ? row.chatType : ""
+            currentForumTopicId = ""
             currentChatGroup = currentChatType.indexOf("group") >= 0 || currentChatType.indexOf("channel") >= 0
             focusedMessageId = ""
             attachmentMenuOpen = false
@@ -1442,6 +1464,31 @@ Page {
             app.logUiEvent((authorized ? "open_chat_online" : "open_chat_cached_first") + " chat=" + row.chatId)
             app.openChat(row.chatId, row.title)
         }
+    }
+
+    function openTopicRow(row) {
+        if (!row || !row.chatId || !row.forumTopicId) {
+            return
+        }
+        focusedChatId = row.chatId
+        currentChatId = row.chatId
+        currentChatTitle = topicChatTitle.length > 0 ? (topicChatTitle + " · " + row.title) : row.title
+        currentChatAvatar = ""
+        currentChatType = "forum"
+        currentForumTopicId = row.forumTopicId
+        currentChatGroup = true
+        focusedMessageId = ""
+        attachmentMenuOpen = false
+        olderLoadPending = false
+        clearPendingAttachment()
+        showMainMenu = false
+        screen = "chat"
+        localStatus = ""
+        scrollNextMessageModelChange = true
+        pendingOpenChatScrollPasses = 3
+        requestMessageScrollToBottom("open_topic", 8)
+        app.logUiEvent("open_forum_topic chat=" + row.chatId + " topic=" + row.forumTopicId)
+        app.openChatTopic(row.chatId, row.title, row.forumTopicId)
     }
 
     function openMainMenu() {
@@ -1468,9 +1515,14 @@ Page {
             return
         }
         closeMainMenu(false)
-        if (row.action == "contacts") {
+        if (row.action == "chats") {
+            setScreen("main")
+            activateTopTab(2)
+            app.refreshChats()
+        } else if (row.action == "contacts") {
             setScreen("main")
             activateTopTab(0)
+            app.requestContacts()
         } else if (row.action == "calls") {
             comingSoonToast.show()
         } else if (row.action == "saved") {
@@ -1504,6 +1556,9 @@ Page {
         if (screen == "search") {
             return "검색"
         }
+        if (screen == "topics") {
+            return topicChatTitle.length > 0 ? topicChatTitle : "토픽"
+        }
         if (screen == "help") {
             return "도움말"
         }
@@ -1522,6 +1577,9 @@ Page {
         }
         if (screen == "main" && activeTab == 2) {
             return app.statusText
+        }
+        if (screen == "topics") {
+            return "토픽"
         }
         return "BlackBerry 10 네이티브"
     }
@@ -1542,7 +1600,11 @@ Page {
                 scrollNextMessageModelChange = true
                 pendingOpenChatScrollPasses = 3
                 requestMessageScrollToBottom("authorized_open_chat", 8)
-                app.openChat(currentChatId, currentChatTitle)
+                if (currentForumTopicId.length > 0) {
+                    app.openChatTopic(currentChatId, currentChatTitle, currentForumTopicId)
+                } else {
+                    app.openChat(currentChatId, currentChatTitle)
+                }
             } else {
                 setScreen("main")
             }
@@ -1561,6 +1623,7 @@ Page {
             currentChatId = ""
             currentChatTitle = ""
             currentChatType = ""
+            currentForumTopicId = ""
             currentChatGroup = false
             focusedMessageId = ""
             attachmentMenuOpen = false
@@ -1671,6 +1734,8 @@ Page {
             onFinished: {
                 if (result == SystemUiResult.ConfirmButtonSelection) {
                     app.setContactSyncPreference("allow")
+                    app.requestContacts()
+                    contactSyncToast.show()
                 } else {
                     app.setContactSyncPreference("deny")
                 }
@@ -1841,6 +1906,23 @@ Page {
             }
         },
         FilePicker {
+            id: profilePhotoPicker
+            mode: FilePickerMode.Picker
+            type: FileType.Picture
+            title: "프로필 사진 선택"
+            directories: [ "/accounts/1000/shared/camera", "/accounts/1000/shared/photos", "/accounts/1000/shared/downloads" ]
+
+            onFileSelected: {
+                if (selectedFiles && selectedFiles.length > 0) {
+                    page.localStatus = app.updateProfilePhoto(selectedFiles[0])
+                }
+            }
+
+            onCanceled: {
+                page.localStatus = "프로필 사진 변경을 취소했습니다."
+            }
+        },
+        FilePicker {
             id: attachmentFilePicker
             mode: FilePickerMode.Picker
             type: FileType.Other
@@ -1968,7 +2050,7 @@ Page {
                     }
 
                     Label {
-                        visible: inChat && app.currentPeerDetail.length > 0
+                        visible: false
                         text: app.currentPeerDetail
                         leftMargin: 8
                         verticalAlignment: VerticalAlignment.Bottom
@@ -1981,9 +2063,9 @@ Page {
                 }
 
                 Label {
-                    text: headerSubtitle()
-                    visible: !inChat
-                    textStyle.color: Color.create("#9a9a9a")
+                    text: inChat ? app.currentPeerDetail : headerSubtitle()
+                    visible: (inChat && app.currentPeerDetail.length > 0) || !inChat
+                    textStyle.color: inChat ? Color.create("#8fb8e8") : Color.create("#9a9a9a")
                     textStyle.base: pretendardTextStyle.style
                     textStyle.fontSize: FontSize.XXSmall
                     multiline: false
@@ -2953,9 +3035,8 @@ Page {
                         horizontalAlignment: HorizontalAlignment.Center
                         verticalAlignment: VerticalAlignment.Fill
                         preferredWidth: 150
-                        focusPolicy: FocusPolicy.KeyAndTouch
-                        navigation.focusPolicy: NavigationFocusPolicy.Focusable
-                        background: tabFocused ? Color.create("#2c2c2c") : Color.Transparent
+                        focusPolicy: FocusPolicy.None
+                        background: Color.Transparent
                         layout: DockLayout {
                         }
                         onFocusedChanged: {
@@ -2965,17 +3046,11 @@ Page {
                                 page.clearChatFocus()
                             }
                         }
-                        onTouch: {
-                            if (event.touchType == TouchType.Up) {
-                                page.activateTopTab(2)
-                            }
-                        }
-
                         Label {
-                            text: "대화"
+                            text: activeTab == 0 ? "연락처" : "대화"
                             horizontalAlignment: HorizontalAlignment.Center
                             verticalAlignment: VerticalAlignment.Center
-                            textStyle.color: (activeTab == 2 || focusedTopTab == 2) ? Color.White : Color.create("#9b9b9b")
+                            textStyle.color: Color.White
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontWeight: FontWeight.Normal
                             textStyle.fontSize: FontSize.Medium
@@ -2983,11 +3058,12 @@ Page {
 
                         Button {
                             text: ""
+                            visible: false
+                            enabled: false
                             opacity: 0.01
                             horizontalAlignment: HorizontalAlignment.Fill
                             verticalAlignment: VerticalAlignment.Fill
-                            focusPolicy: FocusPolicy.KeyAndTouch
-                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
+                            focusPolicy: FocusPolicy.None
                             onFocusedChanged: {
                                 chatsTab.tabFocused = focused
                                 if (focused) {
@@ -3228,9 +3304,9 @@ Page {
                                         || (itemRoot.ListItem.view.folder == 3 && false)
 
                                 visible: rowVisible
-                                preferredHeight: rowVisible ? 112 : 0
-                                minHeight: rowVisible ? 112 : 0
-                                maxHeight: rowVisible ? 112 : 0
+                                preferredHeight: rowVisible ? (page.compactChatList ? 88 : 112) : 0
+                                minHeight: rowVisible ? (page.compactChatList ? 88 : 112) : 0
+                                maxHeight: rowVisible ? (page.compactChatList ? 88 : 112) : 0
                                 onFocusedChanged: {
                                     if (focused && rowVisible) {
                                         itemRoot.ListItem.view.focusIndexPath(itemRoot.ListItem.indexPath)
@@ -3345,6 +3421,7 @@ Page {
                                             }
 
                                             Label {
+                                                visible: !page.compactChatList
                                                 text: ListItemData.lastText
                                                 textStyle.color: Color.create("#9a9a9a")
                                                 textStyle.base: pretendardTextStyle.style
@@ -3767,6 +3844,145 @@ Page {
                         ]
                     }
                 }
+            }
+        }
+
+        Container {
+            id: topicsPane
+            visible: mainAvailable && screen == "topics"
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layoutProperties: StackLayoutProperties {
+                spaceQuota: 1
+            }
+            layout: StackLayout {
+            }
+
+            ListView {
+                id: topicList
+                dataModel: topicModel
+                focusPolicy: FocusPolicy.KeyAndTouch
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+
+                onTriggered: {
+                    page.openTopicRow(dataModel.data(indexPath))
+                }
+
+                listItemComponents: [
+                    ListItemComponent {
+                        type: ""
+
+                        CustomListItem {
+                            id: topicItem
+                            dividerVisible: false
+                            highlightAppearance: HighlightAppearance.None
+                            focusPolicy: FocusPolicy.KeyAndTouch
+                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                            Container {
+                                background: topicItem.focused || topicItem.ListItem.active || topicItem.ListItem.selected
+                                        ? Color.create("#1d1d1d") : Color.create("#050505")
+                                leftPadding: 0
+                                rightPadding: 16
+                                topPadding: 10
+                                bottomPadding: 10
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+
+                                Container {
+                                    preferredWidth: topicItem.focused ? 8 : 0
+                                    background: topicItem.focused ? Color.create("#5a5a5a") : Color.Transparent
+                                    verticalAlignment: VerticalAlignment.Fill
+                                }
+
+                                Container {
+                                    preferredWidth: 58
+                                    minWidth: 58
+                                    maxWidth: 58
+                                    preferredHeight: 58
+                                    minHeight: 58
+                                    maxHeight: 58
+                                    leftMargin: 14
+                                    background: ListItemData.isGeneral ? Color.create("#3e8bff") : Color.create("#2c2c2c")
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layout: DockLayout {
+                                    }
+
+                                    Label {
+                                        text: ListItemData.isGeneral ? "#" : (ListItemData.avatarInitials ? ListItemData.avatarInitials : "#")
+                                        horizontalAlignment: HorizontalAlignment.Center
+                                        verticalAlignment: VerticalAlignment.Center
+                                        textStyle.color: Color.White
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.Small
+                                    }
+                                }
+
+                                Container {
+                                    leftMargin: 16
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
+                                    }
+
+                                    Label {
+                                        text: ListItemData.title
+                                        textStyle.color: Color.White
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontWeight: FontWeight.Normal
+                                        textStyle.fontSize: FontSize.Small
+                                        multiline: false
+                                    }
+
+                                    Label {
+                                        text: ListItemData.lastText
+                                        textStyle.color: Color.create("#8f8f8f")
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.XSmall
+                                        multiline: false
+                                    }
+                                }
+
+                                Container {
+                                    preferredWidth: 86
+                                    verticalAlignment: VerticalAlignment.Center
+
+                                    Label {
+                                        text: ListItemData.dateText
+                                        horizontalAlignment: HorizontalAlignment.Right
+                                        textStyle.color: Color.create("#8f8f8f")
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.XXSmall
+                                    }
+
+                                    Container {
+                                        visible: ListItemData.unreadText && ListItemData.unreadText.length > 0
+                                        background: Color.create("#3a3a3a")
+                                        preferredWidth: 40
+                                        preferredHeight: 28
+                                        horizontalAlignment: HorizontalAlignment.Right
+                                        topMargin: 4
+
+                                        Label {
+                                            text: ListItemData.unreadText
+                                            horizontalAlignment: HorizontalAlignment.Center
+                                            verticalAlignment: VerticalAlignment.Center
+                                            textStyle.color: Color.White
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontSize: FontSize.XXSmall
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
             }
         }
 
@@ -5614,6 +5830,50 @@ Page {
                         }
 
                         Container {
+                            visible: notificationModeMirror == "private_vps_push"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 6
+                            rightPadding: 6
+                            topPadding: 12
+                            bottomPadding: 12
+                            layout: StackLayout {
+                            }
+
+                            Label {
+                                text: "VPS 서버 URL"
+                                textStyle.color: Color.White
+                                textStyle.base: pretendardTextStyle.style
+                                textStyle.fontSize: FontSize.Small
+                            }
+
+                            TextField {
+                                id: privatePushVpsUrlField
+                                topMargin: 8
+                                text: privatePushVpsUrlMirror
+                                hintText: "https://example.com"
+                                textFormat: TextFormat.Plain
+                                horizontalAlignment: HorizontalAlignment.Fill
+                            }
+
+                            Button {
+                                topMargin: 8
+                                text: "VPS URL 저장"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                onClicked: {
+                                    localStatus = app.setPrivatePushVpsUrl(privatePushVpsUrlField.text)
+                                    reloadNotificationSettings()
+                                }
+                            }
+                        }
+
+                        Container {
+                            visible: notificationModeMirror == "private_vps_push"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            preferredHeight: 2
+                            background: Color.create("#1c1c1c")
+                        }
+
+                        Container {
                             horizontalAlignment: HorizontalAlignment.Fill
                             layout: DockLayout {
                             }
@@ -6175,6 +6435,14 @@ Page {
                             }
                         }
 
+                        Label {
+                            text: "마지막 메시지 미리보기를 숨기고 행 높이를 줄여 한 화면에 더 많은 대화를 보여줍니다."
+                            textStyle.color: Color.create("#8f8f8f")
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XXSmall
+                            multiline: true
+                        }
+
                         CheckBox {
                             text: "Enter로 보내기"
                             checked: enterSendsMessage
@@ -6359,6 +6627,44 @@ Page {
                             textStyle.base: pretendardTextStyle.style
                             textStyle.fontSize: FontSize.Large
                             textStyle.fontWeight: FontWeight.Normal
+                        }
+
+                        Container {
+                            topMargin: 18
+                            horizontalAlignment: HorizontalAlignment.Center
+                            preferredWidth: 112
+                            preferredHeight: 112
+                            background: Color.create(colorForText(app.selfName))
+                            clipContentToBounds: true
+                            layout: DockLayout {
+                            }
+
+                            ImageView {
+                                visible: app.selfAvatarSource.length > 0
+                                imageSource: app.selfAvatarSource
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                scalingMethod: ScalingMethod.AspectFill
+                            }
+
+                            Label {
+                                visible: app.selfAvatarSource.length == 0
+                                text: app.selfName.length > 0 ? app.selfName.charAt(0).toUpperCase() : "T"
+                                horizontalAlignment: HorizontalAlignment.Center
+                                verticalAlignment: VerticalAlignment.Center
+                                textStyle.color: Color.White
+                                textStyle.base: pretendardTextStyle.style
+                                textStyle.fontSize: FontSize.Large
+                            }
+                        }
+
+                        Button {
+                            topMargin: 10
+                            text: "프로필 사진 변경"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: {
+                                profilePhotoPicker.open()
+                            }
                         }
 
                         TextField {
