@@ -83,6 +83,8 @@ Page {
     property bool compactChatList: false
     property bool emojiStripOpen: false
     property string storageSummaryText: ""
+    property double photoSlotTapMs: 0
+    property string currentChatAvatar: ""
     property variant quickEmojis: [ "😀", "😂", "😍", "👍", "🙏", "🎉", "😢", "😮", "❤️", "🔥", "✅", "🤔" ]
 
     function appendEmoji(value) {
@@ -1098,12 +1100,23 @@ Page {
 
     function openPhotoThumb(row, index) {
         var source = photoFullSource(row, index)
+        if (!source || source.length == 0) {
+            source = photoThumbSource(row, index)
+        }
         var fileId = photoThumbFileId(row, index)
         app.logUiEvent("photo_open id=" + (row && row.messageId ? row.messageId : "")
                 + " index=" + index
                 + " full=" + ((source && source.length > 0) ? "yes" : "no")
                 + " file=" + ((fileId && fileId.length > 0) ? fileId : ""))
         openImageViewer(source, fileId)
+    }
+
+    function openPhotoSlot(row, index) {
+        // a physical tap on a slot fires both this handler and the list's
+        // onTriggered; record the time so handleMessageMediaAction does not
+        // override it with the first image
+        photoSlotTapMs = new Date().getTime()
+        openPhotoThumb(row, index)
     }
 
     function logPhotoLayoutState(row, phase) {
@@ -1192,12 +1205,13 @@ Page {
         }
         if (isPhotoRow(row)) {
             if (row.albumCount && row.albumCount > 1) {
+                // a slot TapHandler within the last moment already opened the
+                // exact image the user touched; don't reopen the first one
+                if (new Date().getTime() - photoSlotTapMs < 700) {
+                    return
+                }
                 if (albumLoadedCount(row) > 0) {
-                    // per-image tap handlers open the touched slot; only fall
-                    // back to the first image when nothing is open yet
-                    if (imageViewerSource.length == 0) {
-                        openPhotoThumb(row, 0)
-                    }
+                    openPhotoThumb(row, 0)
                 } else {
                     downloadAlbumMedia(row)
                     localStatus = ""
@@ -1302,14 +1316,14 @@ Page {
         }
     }
 
-    function messagePreviewText(row) {
-        var t = row && row.text ? ("" + row.text) : ""
+    function previewFromFields(text, mediaType) {
+        var t = text ? ("" + text) : ""
         if (t.length == 0) {
-            if (row && row.mediaType == "photo") {
+            if (mediaType == "photo") {
                 t = "사진"
-            } else if (row && row.mediaType == "video") {
+            } else if (mediaType == "video") {
                 t = "동영상"
-            } else if (row && row.mediaType == "document") {
+            } else if (mediaType == "document") {
                 t = "파일"
             } else {
                 t = "메시지"
@@ -1318,24 +1332,26 @@ Page {
         return t.length > 60 ? t.substring(0, 60) + "..." : t
     }
 
-    function beginReplyToMessage(row) {
-        if (!row || !row.messageId) {
+    function beginReplyToMessage(messageId, text, mediaType) {
+        if (!messageId) {
             return
         }
         editTargetId = ""
-        replyTargetId = "" + row.messageId
-        replyPreview = messagePreviewText(row)
+        replyTargetId = "" + messageId
+        replyPreview = previewFromFields(text, mediaType)
+        emojiStripOpen = false
         messageField.requestFocus()
     }
 
-    function beginEditMessage(row) {
-        if (!row || !row.messageId || row.outgoing !== true) {
+    function beginEditMessage(messageId, outgoing, text) {
+        if (!messageId || outgoing !== true) {
+            localStatus = "본인이 보낸 문자 메시지만 편집할 수 있습니다."
             return
         }
         replyTargetId = ""
         replyPreview = ""
-        editTargetId = "" + row.messageId
-        messageField.text = row.text ? row.text : ""
+        editTargetId = "" + messageId
+        messageField.text = text ? text : ""
         updateMessageInputLines()
         messageField.requestFocus()
     }
@@ -1350,20 +1366,17 @@ Page {
         editTargetId = ""
     }
 
-    function copyMessageText(row) {
-        if (!row) {
-            return
-        }
-        localStatus = app.copyToClipboard(row.text ? row.text : "")
+    function copyMessageText(text) {
+        localStatus = app.copyToClipboard(text ? text : "")
     }
 
-    function beginForwardMessage(row) {
-        if (!row || !row.messageId) {
+    function beginForwardMessage(messageId, text, mediaType) {
+        if (!messageId) {
             return
         }
-        forwardMessageId = "" + row.messageId
+        forwardMessageId = "" + messageId
         forwardFromChatId = currentChatId
-        forwardPreview = messagePreviewText(row)
+        forwardPreview = previewFromFields(text, mediaType)
         closeChat()
     }
 
@@ -1373,11 +1386,11 @@ Page {
         forwardPreview = ""
     }
 
-    function requestDeleteMessage(row) {
-        if (!row || !row.messageId) {
+    function requestDeleteMessage(messageId) {
+        if (!messageId) {
             return
         }
-        pendingDeleteMessageId = "" + row.messageId
+        pendingDeleteMessageId = "" + messageId
         deleteMessageDialog.show()
     }
 
@@ -1390,6 +1403,7 @@ Page {
             focusedChatId = row.chatId
             currentChatId = row.chatId
             currentChatTitle = row.title
+            currentChatAvatar = row.avatarSource ? row.avatarSource : ""
             currentChatType = row.chatType ? row.chatType : ""
             currentChatGroup = currentChatType.indexOf("group") >= 0 || currentChatType.indexOf("channel") >= 0
             focusedMessageId = ""
@@ -1741,28 +1755,34 @@ Page {
                     }
 
                     Container {
-                        background: Color.create("#111111")
+                        background: Color.create("#cc000000")
                         horizontalAlignment: HorizontalAlignment.Fill
                         verticalAlignment: VerticalAlignment.Top
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 10
-                        bottomPadding: 10
+                        preferredHeight: 74
+                        minHeight: 74
+                        leftPadding: 14
+                        rightPadding: 8
+                        topPadding: 8
+                        bottomPadding: 8
                         layout: StackLayout {
                             orientation: LayoutOrientation.LeftToRight
                         }
 
-                        Container {
+                        Label {
+                            text: "사진"
+                            verticalAlignment: VerticalAlignment.Center
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
                             }
+                            textStyle.color: Color.White
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.Medium
                         }
 
-                        ImageButton {
-                            preferredWidth: 54
-                            preferredHeight: 54
-                            defaultImageSource: "asset:///icons/close.png"
-                            pressedImageSource: "asset:///icons/close.png"
+                        Button {
+                            text: "닫기"
+                            preferredWidth: 130
+                            verticalAlignment: VerticalAlignment.Center
                             onClicked: {
                                 page.closeImageViewer()
                             }
@@ -3921,7 +3941,7 @@ Page {
                                         title: "답장"
                                         imageSource: "asset:///icons/compose.png"
                                         onTriggered: {
-                                            page.beginReplyToMessage(ListItemData)
+                                            page.beginReplyToMessage(ListItemData.messageId, ListItemData.text, ListItemData.mediaType)
                                         }
                                     }
 
@@ -3930,7 +3950,7 @@ Page {
                                         imageSource: "asset:///icons/bookmark.png"
                                         enabled: ListItemData.text && ListItemData.text.length > 0
                                         onTriggered: {
-                                            page.copyMessageText(ListItemData)
+                                            page.copyMessageText(ListItemData.text)
                                         }
                                     }
 
@@ -3938,7 +3958,7 @@ Page {
                                         title: "전달"
                                         imageSource: "asset:///icons/send.png"
                                         onTriggered: {
-                                            page.beginForwardMessage(ListItemData)
+                                            page.beginForwardMessage(ListItemData.messageId, ListItemData.text, ListItemData.mediaType)
                                         }
                                     }
 
@@ -3948,14 +3968,14 @@ Page {
                                         enabled: ListItemData.outgoing === true
                                                 && ListItemData.text && ListItemData.text.length > 0
                                         onTriggered: {
-                                            page.beginEditMessage(ListItemData)
+                                            page.beginEditMessage(ListItemData.messageId, ListItemData.outgoing, ListItemData.text)
                                         }
                                     }
 
                                     DeleteActionItem {
                                         title: "삭제"
                                         onTriggered: {
-                                            page.requestDeleteMessage(ListItemData)
+                                            page.requestDeleteMessage(ListItemData.messageId)
                                         }
                                     }
                                 }
@@ -4147,7 +4167,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 0)
+                                                                page.openPhotoSlot(ListItemData, 0)
                                                             }
                                                         }
                                                     ]
@@ -4185,7 +4205,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 1)
+                                                                page.openPhotoSlot(ListItemData, 1)
                                                             }
                                                         }
                                                     ]
@@ -4223,7 +4243,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 2)
+                                                                page.openPhotoSlot(ListItemData, 2)
                                                             }
                                                         }
                                                     ]
@@ -4261,7 +4281,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 3)
+                                                                page.openPhotoSlot(ListItemData, 3)
                                                             }
                                                         }
                                                     ]
@@ -4299,7 +4319,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 4)
+                                                                page.openPhotoSlot(ListItemData, 4)
                                                             }
                                                         }
                                                     ]
@@ -4337,7 +4357,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 5)
+                                                                page.openPhotoSlot(ListItemData, 5)
                                                             }
                                                         }
                                                     ]
@@ -4375,7 +4395,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 6)
+                                                                page.openPhotoSlot(ListItemData, 6)
                                                             }
                                                         }
                                                     ]
@@ -4413,7 +4433,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 7)
+                                                                page.openPhotoSlot(ListItemData, 7)
                                                             }
                                                         }
                                                     ]
@@ -4451,7 +4471,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 8)
+                                                                page.openPhotoSlot(ListItemData, 8)
                                                             }
                                                         }
                                                     ]
@@ -4489,7 +4509,7 @@ Page {
                                                     gestureHandlers: [
                                                         TapHandler {
                                                             onTapped: {
-                                                                page.openPhotoThumb(ListItemData, 9)
+                                                                page.openPhotoSlot(ListItemData, 9)
                                                             }
                                                         }
                                                     ]
@@ -5288,11 +5308,15 @@ Page {
 
                         Container {
                             horizontalAlignment: HorizontalAlignment.Center
-                            preferredWidth: 96
-                            preferredHeight: 96
+                            preferredWidth: 110
+                            preferredHeight: 110
                             background: Color.create("#2a2a2a")
+                            clipContentToBounds: true
+                            layout: DockLayout {
+                            }
 
                             Label {
+                                visible: currentChatAvatar.length == 0
                                 text: currentChatTitle.length > 0 ? currentChatTitle.charAt(0).toUpperCase() : "T"
                                 horizontalAlignment: HorizontalAlignment.Center
                                 verticalAlignment: VerticalAlignment.Center
@@ -5301,6 +5325,25 @@ Page {
                                 textStyle.fontSize: FontSize.XLarge
                                 textStyle.fontWeight: FontWeight.Normal
                             }
+
+                            ImageView {
+                                visible: currentChatAvatar.length > 0
+                                imageSource: currentChatAvatar
+                                preferredWidth: 110
+                                preferredHeight: 110
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                scalingMethod: ScalingMethod.AspectFill
+                            }
+                        }
+
+                        Label {
+                            text: currentChatGroup ? "그룹 대화" : "1:1 대화"
+                            horizontalAlignment: HorizontalAlignment.Center
+                            topMargin: 6
+                            textStyle.color: Color.create("#8f8f8f")
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XSmall
                         }
 
                         Label {
@@ -5477,6 +5520,24 @@ Page {
                             onClicked: {
                                 selectNotificationMode("tbbx_local")
                             }
+                        }
+
+                        Button {
+                            text: "테스트 알림 보내기"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            topMargin: 8
+                            onClicked: {
+                                localStatus = app.sendTestLocalNotification()
+                            }
+                        }
+
+                        Label {
+                            topMargin: 4
+                            text: "테스트 알림은 BlackBerry Hub에 표시됩니다. 앱을 최소화한 상태에서 메시지가 오면 알림이 나타납니다."
+                            textStyle.color: Color.create("#8f8f8f")
+                            textStyle.base: pretendardTextStyle.style
+                            textStyle.fontSize: FontSize.XSmall
+                            multiline: true
                         }
 
                         Label {

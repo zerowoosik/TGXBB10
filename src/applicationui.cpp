@@ -4901,6 +4901,8 @@ void ApplicationUI::maybeNotifyNewMessage(const QString &line, const QString &ch
     invokeRequest.setMimeType(QString::fromLatin1("text/plain"));
     notification->setInvokeRequest(invokeRequest);
     notification->notify();
+    // keep the object alive long enough for the Hub to consume it, then free it
+    QTimer::singleShot(8000, notification, SLOT(deleteLater()));
     appendLog(QString::fromLatin1("push.notify message posted chat=%1 id=%2")
             .arg(chatIdText)
             .arg(idOk ? QString::number(messageId) : QString::fromLatin1("?")));
