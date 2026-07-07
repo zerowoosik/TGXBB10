@@ -91,6 +91,20 @@ Page {
         messageField.text = messageField.text + value
     }
 
+    function colorForText(text) {
+        var palette = [ "#e17076", "#7bc862", "#65aadd", "#a695e7", "#ee7aae",
+                        "#6ec9cb", "#faa774", "#5caa89", "#d67c8b", "#8e85c3" ]
+        var s = text ? ("" + text) : ""
+        var hash = 0
+        for (var i = 0; i < s.length; ++i) {
+            hash = (hash * 31 + s.charCodeAt(i)) % 100000
+        }
+        if (hash < 0) {
+            hash = -hash
+        }
+        return palette[hash % palette.length]
+    }
+
     actionBarVisibility: ChromeVisibility.Hidden
     actionBarAutoHideBehavior: ActionBarAutoHideBehavior.Disabled
 
@@ -3932,25 +3946,32 @@ Page {
                             focusPolicy: FocusPolicy.KeyAndTouch
                             navigation.focusPolicy: NavigationFocusPolicy.Focusable
 
+                            // ListItemData is not reliably in scope inside
+                            // contextActions, so mirror the fields on the root
+                            property string ctxMessageId: ListItemData.messageId ? "" + ListItemData.messageId : ""
+                            property string ctxText: ListItemData.text ? "" + ListItemData.text : ""
+                            property string ctxMediaType: ListItemData.mediaType ? "" + ListItemData.mediaType : ""
+                            property bool ctxOutgoing: ListItemData.outgoing === true
+
                             contextActions: [
                                 ActionSet {
-                                    title: ListItemData.sender ? ListItemData.sender : "메시지"
-                                    subtitle: ListItemData.text ? ListItemData.text : ""
+                                    title: messageRoot.ctxOutgoing ? "나" : "메시지"
+                                    subtitle: messageRoot.ctxText
 
                                     ActionItem {
                                         title: "답장"
                                         imageSource: "asset:///icons/compose.png"
                                         onTriggered: {
-                                            page.beginReplyToMessage(ListItemData.messageId, ListItemData.text, ListItemData.mediaType)
+                                            page.beginReplyToMessage(messageRoot.ctxMessageId, messageRoot.ctxText, messageRoot.ctxMediaType)
                                         }
                                     }
 
                                     ActionItem {
                                         title: "복사"
                                         imageSource: "asset:///icons/bookmark.png"
-                                        enabled: ListItemData.text && ListItemData.text.length > 0
+                                        enabled: messageRoot.ctxText.length > 0
                                         onTriggered: {
-                                            page.copyMessageText(ListItemData.text)
+                                            page.copyMessageText(messageRoot.ctxText)
                                         }
                                     }
 
@@ -3958,24 +3979,23 @@ Page {
                                         title: "전달"
                                         imageSource: "asset:///icons/send.png"
                                         onTriggered: {
-                                            page.beginForwardMessage(ListItemData.messageId, ListItemData.text, ListItemData.mediaType)
+                                            page.beginForwardMessage(messageRoot.ctxMessageId, messageRoot.ctxText, messageRoot.ctxMediaType)
                                         }
                                     }
 
                                     ActionItem {
                                         title: "편집"
                                         imageSource: "asset:///icons/edit.png"
-                                        enabled: ListItemData.outgoing === true
-                                                && ListItemData.text && ListItemData.text.length > 0
+                                        enabled: messageRoot.ctxOutgoing && messageRoot.ctxText.length > 0
                                         onTriggered: {
-                                            page.beginEditMessage(ListItemData.messageId, ListItemData.outgoing, ListItemData.text)
+                                            page.beginEditMessage(messageRoot.ctxMessageId, messageRoot.ctxOutgoing, messageRoot.ctxText)
                                         }
                                     }
 
                                     DeleteActionItem {
                                         title: "삭제"
                                         onTriggered: {
-                                            page.requestDeleteMessage(ListItemData.messageId)
+                                            page.requestDeleteMessage(messageRoot.ctxMessageId)
                                         }
                                     }
                                 }
@@ -4164,14 +4184,6 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 0)
-                                                            }
-                                                        }
-                                                    ]
-
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4179,6 +4191,17 @@ Page {
                                                         preferredHeight: 90
                                                         imageSource: ListItemData.photoThumbSource0 ? ListItemData.photoThumbSource0 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 0)
+                                                        }
                                                     }
                                                 }
 
@@ -4201,14 +4224,6 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
-
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 1)
-                                                            }
-                                                        }
-                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -4218,6 +4233,17 @@ Page {
                                                         imageSource: ListItemData.photoThumbSource1 ? ListItemData.photoThumbSource1 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
                                                     }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 1)
+                                                        }
+                                                    }
                                                 }
 
                                                 Container {
@@ -4239,14 +4265,6 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
-
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 2)
-                                                            }
-                                                        }
-                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -4256,6 +4274,17 @@ Page {
                                                         imageSource: ListItemData.photoThumbSource2 ? ListItemData.photoThumbSource2 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
                                                     }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 2)
+                                                        }
+                                                    }
                                                 }
 
                                                 Container {
@@ -4278,14 +4307,6 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 3)
-                                                            }
-                                                        }
-                                                    ]
-
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4293,6 +4314,17 @@ Page {
                                                         preferredHeight: 90
                                                         imageSource: ListItemData.photoThumbSource3 ? ListItemData.photoThumbSource3 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 3)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -4316,14 +4348,6 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 4)
-                                                            }
-                                                        }
-                                                    ]
-
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4331,6 +4355,17 @@ Page {
                                                         preferredHeight: 90
                                                         imageSource: ListItemData.photoThumbSource4 ? ListItemData.photoThumbSource4 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 4)
+                                                        }
                                                     }
                                                 }
 
@@ -4353,14 +4388,6 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
-
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 5)
-                                                            }
-                                                        }
-                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -4370,6 +4397,17 @@ Page {
                                                         imageSource: ListItemData.photoThumbSource5 ? ListItemData.photoThumbSource5 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
                                                     }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 5)
+                                                        }
+                                                    }
                                                 }
 
                                                 Container {
@@ -4391,14 +4429,6 @@ Page {
                                                     clipContentToBounds: true
                                                     layout: DockLayout {
                                                     }
-
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 6)
-                                                            }
-                                                        }
-                                                    ]
 
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
@@ -4408,6 +4438,17 @@ Page {
                                                         imageSource: ListItemData.photoThumbSource6 ? ListItemData.photoThumbSource6 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
                                                     }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 6)
+                                                        }
+                                                    }
                                                 }
 
                                                 Container {
@@ -4430,14 +4471,6 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 7)
-                                                            }
-                                                        }
-                                                    ]
-
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4445,6 +4478,17 @@ Page {
                                                         preferredHeight: 90
                                                         imageSource: ListItemData.photoThumbSource7 ? ListItemData.photoThumbSource7 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 7)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -4468,14 +4512,6 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 8)
-                                                            }
-                                                        }
-                                                    ]
-
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4483,6 +4519,17 @@ Page {
                                                         preferredHeight: 90
                                                         imageSource: ListItemData.photoThumbSource8 ? ListItemData.photoThumbSource8 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 8)
+                                                        }
                                                     }
                                                 }
 
@@ -4506,14 +4553,6 @@ Page {
                                                     layout: DockLayout {
                                                     }
 
-                                                    gestureHandlers: [
-                                                        TapHandler {
-                                                            onTapped: {
-                                                                page.openPhotoSlot(ListItemData, 9)
-                                                            }
-                                                        }
-                                                    ]
-
                                                     ImageView {
                                                         horizontalAlignment: HorizontalAlignment.Fill
                                                         verticalAlignment: VerticalAlignment.Fill
@@ -4521,6 +4560,17 @@ Page {
                                                         preferredHeight: 90
                                                         imageSource: ListItemData.photoThumbSource9 ? ListItemData.photoThumbSource9 : ""
                                                         scalingMethod: ScalingMethod.AspectFill
+                                                    }
+                                                    ImageButton {
+                                                        defaultImageSource: "asset:///icons/transparent.png"
+                                                        pressedImageSource: "asset:///icons/transparent.png"
+                                                        preferredWidth: 90
+                                                        preferredHeight: 90
+                                                        horizontalAlignment: HorizontalAlignment.Fill
+                                                        verticalAlignment: VerticalAlignment.Fill
+                                                        onClicked: {
+                                                            page.openPhotoSlot(ListItemData, 9)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -5310,7 +5360,7 @@ Page {
                             horizontalAlignment: HorizontalAlignment.Center
                             preferredWidth: 110
                             preferredHeight: 110
-                            background: Color.create("#2a2a2a")
+                            background: Color.create(colorForText(currentChatTitle))
                             clipContentToBounds: true
                             layout: DockLayout {
                             }
