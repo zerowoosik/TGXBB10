@@ -16,6 +16,10 @@
 #include <bb/cascades/ArrayDataModel>
 #include <bb/cascades/LocaleHandler>
 #include <bb/cascades/QmlDocument>
+#include <bb/pim/contacts/Contact>
+#include <bb/pim/contacts/ContactAttribute>
+#include <bb/pim/contacts/ContactListFilters>
+#include <bb/pim/contacts/ContactService>
 
 #include <QDateTime>
 #include <QDir>
@@ -244,6 +248,7 @@ ApplicationUI::ApplicationUI() :
         m_topicModel(new ArrayDataModel(this)),
         m_mainMenuModel(new ArrayDataModel(this)),
         m_contactModel(new ArrayDataModel(this)),
+        m_searchResultModel(new ArrayDataModel(this)),
         m_backend(0),
         m_wakeNetwork(new QNetworkAccessManager(this)),
         m_wakePollReply(0),
@@ -277,7 +282,8 @@ ApplicationUI::ApplicationUI() :
         m_chatCount(0),
         m_messageCount(0),
         m_messageRevision(0),
-        m_uiTick(0)
+        m_uiTick(0),
+        m_searchReqCounter(0)
 {
     // a previous app instance (or its backend) still running would hold the
     // TDLib database lock and break every auth request in this instance
@@ -345,6 +351,7 @@ ApplicationUI::ApplicationUI() :
     qml->setContextProperty("topicModel", m_topicModel);
     qml->setContextProperty("mainMenuModel", m_mainMenuModel);
     qml->setContextProperty("contactModel", m_contactModel);
+    qml->setContextProperty("searchResultModel", m_searchResultModel);
 
     if (qml->hasErrors()) {
         const QList<QDeclarativeError> errors = qml->errors();
@@ -575,6 +582,139 @@ void ApplicationUI::requestContacts()
     m_backend->write("contacts\n");
     m_backend->waitForBytesWritten(100);
     appendLog("async send command: contacts");
+}
+
+namespace {
+
+QString jsonEscapedText(const QString &value)
+{
+    QString escaped;
+    escaped.reserve(value.length() + 8);
+    for (int i = 0; i < value.length(); ++i) {
+        const QChar ch = value.at(i);
+        if (ch == QLatin1Char('\\')) {
+            escaped += QString::fromLatin1("\\\\");
+        } else if (ch == QLatin1Char('"')) {
+            escaped += QString::fromLatin1("\\\"");
+        } else if (ch.unicode() < 0x20) {
+            escaped += QLatin1Char(' ');
+        } else {
+            escaped += ch;
+        }
+    }
+    return escaped;
+}
+
+}
+
+QString ApplicationUI::importDeviceContacts()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return QString::fromUtf8("텔레그램에 연결 중입니다. 잠시 후 다시 시도해 주세요.");
+    }
+    if (!m_authorized) {
+        return QString::fromUtf8("로그인이 필요합니다.");
+    }
+
+    bb::pim::contacts::ContactService service;
+    bb::pim::contacts::ContactListFilters filters;
+    const int pageSize = 100;
+    filters.setLimit(pageSize);
+
+    QString payload = QString::fromLatin1("[");
+    int total = 0;
+    QList<bb::pim::contacts::Contact> pageList = service.contacts(filters);
+    int guard = 0;
+    while (!pageList.isEmpty() && guard < 100) {
+        ++guard;
+        for (int i = 0; i < pageList.count(); ++i) {
+            const bb::pim::contacts::Contact detail = service.contactDetails(pageList.at(i).id());
+            const QList<bb::pim::contacts::ContactAttribute> phones = detail.phoneNumbers();
+            if (phones.isEmpty()) {
+                continue;
+            }
+            QString firstName = detail.firstName();
+            QString lastName = detail.lastName();
+            if (firstName.isEmpty() && lastName.isEmpty()) {
+                firstName = detail.displayName();
+            }
+            QString number = phones.at(0).value().trimmed();
+            // TDLib matches international format only; normalize Korean
+            // domestic numbers (010-1234-5678 → +821012345678).
+            QString digits;
+            for (int c = 0; c < number.length(); ++c) {
+                const QChar ch = number.at(c);
+                if (ch.isDigit() || (c == 0 && ch == QLatin1Char('+'))) {
+                    digits += ch;
+                }
+            }
+            number = digits;
+            if (number.startsWith(QString::fromLatin1("00"))) {
+                number = QString::fromLatin1("+") + number.mid(2);
+            } else if (number.startsWith(QLatin1Char('0'))) {
+                number = QString::fromLatin1("+82") + number.mid(1);
+            }
+            if (number.length() < 8) {
+                continue;
+            }
+            if (total > 0) {
+                payload += QLatin1Char(',');
+            }
+            payload += QString::fromLatin1("{\"p\":\"%1\",\"f\":\"%2\",\"l\":\"%3\"}")
+                    .arg(jsonEscapedText(number), jsonEscapedText(firstName), jsonEscapedText(lastName));
+            ++total;
+        }
+        if (pageList.count() < pageSize) {
+            break;
+        }
+        filters.setAnchorId(pageList.last().id());
+        pageList = service.contacts(filters);
+    }
+    payload += QLatin1Char(']');
+
+    appendLog(QString::fromLatin1("device contacts scanned total=%1").arg(total));
+    if (total == 0) {
+        return QString::fromUtf8("전화번호가 있는 기기 연락처가 없습니다.");
+    }
+
+    const QString command = QString::fromLatin1("import64 %1\n")
+            .arg(QString::fromLatin1(payload.toUtf8().toBase64().constData()));
+    m_backend->write(command.toLocal8Bit());
+    m_backend->waitForBytesWritten(300);
+    appendLog(QString::fromLatin1("async send command: import64 contacts=%1").arg(total));
+    return QString::fromUtf8("연락처 %1건을 텔레그램에 등록하는 중입니다...").arg(total);
+}
+
+int ApplicationUI::searchResultCount() const
+{
+    return m_searchResultModel ? m_searchResultModel->size() : 0;
+}
+
+void ApplicationUI::searchAccounts(const QString &query)
+{
+    if (m_searchResultModel && m_searchResultModel->size() > 0) {
+        m_searchResultModel->clear();
+        emit searchResultsChanged();
+    }
+    const QString trimmed = query.trimmed();
+    if (trimmed.isEmpty()) {
+        return;
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        startBackend();
+        return;
+    }
+    if (!m_authorized) {
+        return;
+    }
+    m_searchReqId = QString::number(++m_searchReqCounter);
+    const QString command = QString("search_server64 %1 %2 20\n")
+            .arg(m_searchReqId,
+                    QString::fromLatin1(trimmed.toUtf8().toBase64().constData()));
+    m_backend->write(command.toLocal8Bit());
+    m_backend->waitForBytesWritten(100);
+    appendLog(QString("async send command: search_server64 req=%1").arg(m_searchReqId));
 }
 
 void ApplicationUI::openPrivateChat(const QString &userId)

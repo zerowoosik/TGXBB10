@@ -147,6 +147,10 @@ Page {
     function selectNotificationMode(mode) {
         localStatus = app.setNotificationMode(mode)
         reloadNotificationSettings()
+        if (mode == "private_vps_push") {
+            vpsUrlPrompt.inputField.defaultText = app.privatePushVpsUrl()
+            vpsUrlPrompt.show()
+        }
     }
 
     function showMain() {
@@ -1752,12 +1756,13 @@ Page {
             onFinished: {
                 if (result == SystemUiResult.ConfirmButtonSelection) {
                     app.setContactSyncPreference("allow")
+                    localStatus = app.importDeviceContacts()
                     app.requestContacts()
                     contactSyncToast.show()
                 } else {
                     app.setContactSyncPreference("deny")
+                    localStatus = ""
                 }
-                localStatus = ""
             }
         },
         SystemToast {
@@ -1767,6 +1772,21 @@ Page {
         SystemToast {
             id: contactSyncToast
             body: "연락처를 동기화하는 중입니다."
+        },
+        SystemPrompt {
+            id: vpsUrlPrompt
+            title: "VPS 서버 URL"
+            body: "알림을 받을 개인 VPS 푸시 서버 주소를 입력해 주세요."
+            inputField.emptyText: "http://vps.example.com:8443"
+            confirmButton.label: "저장"
+            cancelButton.label: "취소"
+
+            onFinished: {
+                if (result == SystemUiResult.ConfirmButtonSelection) {
+                    localStatus = app.setPrivatePushVpsUrl(inputFieldTextEntry())
+                    reloadNotificationSettings()
+                }
+            }
         },
         SystemDialog {
             id: destructiveActionDialog
@@ -3550,6 +3570,7 @@ Page {
                     text: "연락처 동기화"
                     horizontalAlignment: HorizontalAlignment.Fill
                     onClicked: {
+                        localStatus = app.importDeviceContacts()
                         app.requestContacts()
                         contactSyncToast.show()
                     }
@@ -3687,8 +3708,11 @@ Page {
                     defaultImageSource: "asset:///icons/compose.png"
                     pressedImageSource: "asset:///icons/compose.png"
                     onClicked: {
+                        app.logUiEvent("compose_fab")
+                        setScreen("main")
                         activateTopTab(0)
-                        localStatus = "연락처에서 새 대화를 시작해 주세요."
+                        app.requestContacts()
+                        localStatus = "연락처에서 대화 상대를 선택해 주세요."
                     }
                 }
             }
@@ -4047,18 +4071,146 @@ Page {
                 bottomPadding: 12
                 background: Color.create("#050505")
                 horizontalAlignment: HorizontalAlignment.Fill
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
 
                 TextField {
                     id: searchField
-                    hintText: "검색"
+                    hintText: "대화 및 계정 검색"
                     text: page.searchQuery
                     clearButtonVisible: true
                     textFormat: TextFormat.Plain
-                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Center
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
                     onTextChanged: {
                         page.searchQuery = text
                     }
+                    input {
+                        submitKey: SubmitKey.Search
+                        onSubmitted: {
+                            app.searchAccounts(searchField.text)
+                        }
+                    }
                 }
+
+                Button {
+                    text: "계정 검색"
+                    leftMargin: 10
+                    preferredWidth: 220
+                    verticalAlignment: VerticalAlignment.Center
+                    onClicked: {
+                        app.searchAccounts(searchField.text)
+                    }
+                }
+            }
+
+            Container {
+                visible: app.searchResultCount > 0
+                horizontalAlignment: HorizontalAlignment.Fill
+                background: Color.create("#050505")
+                leftPadding: 16
+                rightPadding: 16
+                topPadding: 4
+                bottomPadding: 4
+
+                Label {
+                    text: "계정 및 공개 채팅"
+                    textStyle.color: Color.create("#8fb8e8")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+            }
+
+            ListView {
+                id: accountSearchList
+                visible: app.searchResultCount > 0
+                dataModel: searchResultModel
+                horizontalAlignment: HorizontalAlignment.Fill
+                preferredHeight: Math.min(app.searchResultCount, 3) * 96
+                onTriggered: {
+                    var row = dataModel.data(indexPath)
+                    if (row && row.chatId) {
+                        app.logUiEvent("search_open chat=" + row.chatId)
+                        page.openChatRow({ chatId: "" + row.chatId,
+                                title: row.title ? row.title : "",
+                                chatType: row.chatType ? row.chatType : "" })
+                    }
+                }
+
+                listItemComponents: [
+                    ListItemComponent {
+                        type: ""
+
+                        CustomListItem {
+                            dividerVisible: true
+                            highlightAppearance: HighlightAppearance.Default
+                            focusPolicy: FocusPolicy.KeyAndTouch
+                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                            Container {
+                                leftPadding: 16
+                                rightPadding: 16
+                                topPadding: 10
+                                bottomPadding: 10
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+
+                                Container {
+                                    preferredWidth: 56
+                                    minWidth: 56
+                                    maxWidth: 56
+                                    preferredHeight: 56
+                                    minHeight: 56
+                                    maxHeight: 56
+                                    clipContentToBounds: true
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layout: DockLayout {
+                                    }
+
+                                    ImageView {
+                                        preferredWidth: 56
+                                        preferredHeight: 56
+                                        imageSource: ListItemData.avatarCircleSource ? ListItemData.avatarCircleSource : ""
+                                        scalingMethod: ScalingMethod.AspectFill
+                                    }
+
+                                    Label {
+                                        horizontalAlignment: HorizontalAlignment.Center
+                                        verticalAlignment: VerticalAlignment.Center
+                                        text: ListItemData.avatarInitials ? ListItemData.avatarInitials : "?"
+                                        textStyle.color: Color.White
+                                        textStyle.base: SystemDefaults.TextStyles.SmallText
+                                    }
+                                }
+
+                                Label {
+                                    leftMargin: 14
+                                    verticalAlignment: VerticalAlignment.Center
+                                    text: ListItemData.title ? ListItemData.title : ""
+                                    textStyle.color: Color.White
+                                    textStyle.fontSize: FontSize.Small
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
+                                    }
+                                    multiline: false
+                                }
+
+                                Label {
+                                    verticalAlignment: VerticalAlignment.Center
+                                    text: ListItemData.typeLabel ? ListItemData.typeLabel : ""
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: false
+                                }
+                            }
+                        }
+                    }
+                ]
             }
 
             ListView {

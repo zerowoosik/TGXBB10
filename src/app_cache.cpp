@@ -230,12 +230,26 @@ bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
     }
 
     const QString chatId = row.value(QString::fromLatin1("chatId")).toString();
+    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
     bool inserted = true;
     if (!chatId.isEmpty()) {
         for (int i = 0; i < model->size(); ++i) {
             const QVariantMap existing = model->value(i).toMap();
             if (existing.value(QString::fromLatin1("chatId")).toString() == chatId) {
                 if (existing == row) {
+                    return false;
+                }
+                // If the updated row keeps its position, replace in place —
+                // remove+insert resets list focus and stutters the trackpad
+                // highlight on Q-series devices.
+                const qint64 prevDate = i > 0
+                        ? model->value(i - 1).toMap().value(QString::fromLatin1("dateValue")).toLongLong()
+                        : Q_INT64_C(0x7fffffffffffffff);
+                const qint64 nextDate = i < model->size() - 1
+                        ? model->value(i + 1).toMap().value(QString::fromLatin1("dateValue")).toLongLong()
+                        : Q_INT64_C(-0x7fffffffffffffff);
+                if (prevDate >= rowDate && rowDate >= nextDate) {
+                    model->replace(i, QVariant(row));
                     return false;
                 }
                 model->removeAt(i);
@@ -245,7 +259,6 @@ bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
         }
     }
 
-    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
     model->insert(newestChatInsertIndex(model, rowDate), QVariant(row));
     return inserted;
 }

@@ -2,11 +2,15 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -37,6 +41,7 @@ const char *g_log_path = 0;
 const char *g_events_path = 0;
 std::map<long long, std::string> g_user_display_names;
 std::map<long long, long long> g_user_photo_small_ids;
+std::set<long long> g_deleted_user_ids;
 long long g_self_user_id = 0;
 std::map<long long, std::string> g_chat_display_names;
 std::map<long long, long long> g_chat_photo_small_ids;
@@ -1397,6 +1402,37 @@ std::string last_message_text(const std::string &chat)
     return message_text(last);
 }
 
+long long private_chat_peer_id(const std::string &chat)
+{
+    std::string type_obj = json_object_value(chat, "type");
+    const std::string chat_type = json_string_value(type_obj, "@type");
+    if (chat_type != "chatTypePrivate" && chat_type != "chatTypeSecret") {
+        return 0;
+    }
+    bool ok = false;
+    const long long user_id = json_integer_value(type_obj, "user_id", &ok);
+    return ok ? user_id : 0;
+}
+
+bool chat_in_main_list(const std::string &chat)
+{
+    const std::vector<std::string> positions = json_objects_from_array(json_array_value(chat, "positions"));
+    for (size_t i = 0; i < positions.size(); ++i) {
+        const std::string list_type = json_string_value(json_object_value(positions[i], "list"), "@type");
+        if (list_type != "chatListMain") {
+            continue;
+        }
+        // TDLib emits int64 order either as a JSON string or a number.
+        const std::string order_text = json_string_value(positions[i], "order");
+        bool ok = false;
+        const long long order_int = json_integer_value(positions[i], "order", &ok);
+        if ((!order_text.empty() && order_text != "0") || (ok && order_int != 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string chat_event(const std::string &chat)
 {
     bool ok = false;
@@ -1415,6 +1451,11 @@ std::string chat_event(const std::string &chat)
     // The chat with yourself is Telegram's "Saved Messages"; show it as such.
     if (is_private && peer_user_id != 0 && peer_user_id == g_self_user_id) {
         resolved_title = "\xEC\xA0\x80\xEC\x9E\xA5\xED\x95\x9C \xEB\xA9\x94\xEC\x8B\x9C\xEC\xA7\x80";
+    }
+    // A known-deleted peer overrides even a stale non-empty title from TDLib.
+    if (peer_user_id != 0 && g_deleted_user_ids.count(peer_user_id)) {
+        resolved_title = "\xED\x83\x88\xED\x87\xB4\xED\x95\x9C \xED\x9A\x8C\xEC\x9B\x90";
+        deleted_account = true;
     }
     if (resolved_title.empty() && peer_user_id != 0) {
         std::map<long long, std::string>::const_iterator nameIt = g_user_display_names.find(peer_user_id);
@@ -1693,9 +1734,11 @@ void remember_user_object(const std::string &user)
     const std::string user_type = json_string_value(json_object_value(user, "type"), "@type");
     if (user_type == "userTypeDeleted" || user_type == "userTypeUnknown") {
         g_user_display_names[id] = "\xED\x83\x88\xED\x87\xB4\xED\x95\x9C \xED\x9A\x8C\xEC\x9B\x90";
+        g_deleted_user_ids.insert(id);
         g_pending_user_requests.erase(id);
         return;
     }
+    g_deleted_user_ids.erase(id);
     const std::string username = json_string_value(user, "username");
     const std::string fallback = username.empty() ? ("user " + std::to_string(id)) : username;
     const std::string name = join_display_name(json_string_value(user, "first_name"),
@@ -2308,15 +2351,28 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                     + ",\"error\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 6, "reply:") == 0) {
             g_pending_reply_requests.erase(extra.substr(6));
-        } else if (extra.compare(0, 5, "user:") == 0 || extra.compare(0, 13, "contact_user:") == 0) {
-            const std::string id_text = extra.compare(0, 5, "user:") == 0 ? extra.substr(5) : extra.substr(13);
+        } else if (extra.compare(0, 5, "user:") == 0 || extra.compare(0, 13, "contact_user:") == 0
+                || extra.compare(0, 9, "chatuser:") == 0) {
+            std::string id_text;
+            if (extra.compare(0, 5, "user:") == 0) {
+                id_text = extra.substr(5);
+            } else if (extra.compare(0, 13, "contact_user:") == 0) {
+                id_text = extra.substr(13);
+            } else {
+                id_text = extra.substr(9);
+            }
             const long long user_id = atoll(id_text.c_str());
             if (user_id != 0) {
                 g_user_display_names[user_id] = "\xED\x83\x88\xED\x87\xB4\xED\x95\x9C \xED\x9A\x8C\xEC\x9B\x90";
+                g_deleted_user_ids.insert(user_id);
                 g_pending_user_requests.erase(user_id);
                 emit_event("{\"type\":\"user\",\"id\":" + std::to_string(user_id)
                         + ",\"name\":\"" + json_escape(g_user_display_names[user_id])
                         + "\",\"is_bot\":false}");
+                if (extra.compare(0, 9, "chatuser:") == 0) {
+                    td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(user_id)
+                            + ",\"@extra\":\"chatrefresh:" + std::to_string(user_id) + "\"}");
+                }
             }
         } else if (extra == "chats") {
             emit_event("{\"type\":\"chats_end\"}");
@@ -2475,6 +2531,25 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (type == "updateChatPosition") {
+        bool ok = false;
+        const long long chat_id = json_integer_value(json, "chat_id", &ok);
+        const std::string position = json_object_value(json, "position");
+        const std::string list_type = json_string_value(json_object_value(position, "list"), "@type");
+        if (ok && chat_id != 0 && list_type == "chatListMain") {
+            const std::string order_text = json_string_value(position, "order");
+            bool order_ok = false;
+            const long long order_int = json_integer_value(position, "order", &order_ok);
+            const bool removed = (order_text.empty() || order_text == "0")
+                    && (!order_ok || order_int == 0);
+            if (removed) {
+                // Chat left the main list (left/deleted) — drop the row.
+                emit_event("{\"type\":\"chat_removed\",\"chat_id\":" + std::to_string(chat_id) + "}");
+            }
+        }
+        return;
+    }
+
     if (type == "updateChatLastMessage") {
         const long long chat_id = json_integer_value(json, "chat_id");
         const std::string last_message = json_object_value(json, "last_message");
@@ -2577,6 +2652,21 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (extra == "import_contacts" && type == "importedContacts") {
+        const std::vector<long long> ids = json_ints_from_array(json_array_value(json, "user_ids"));
+        int found = 0;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (ids[i] != 0) {
+                ++found;
+            }
+        }
+        emit_event("{\"type\":\"contacts_imported\",\"found\":" + std::to_string(found)
+                + ",\"total\":" + std::to_string(ids.size()) + "}");
+        // Refresh the contact list with the newly matched users.
+        td_send_json(api, client, "{\"@type\":\"getContacts\",\"@extra\":\"contacts_list\"}");
+        return;
+    }
+
     if (extra == "self_info" && type == "user") {
         remember_user_object(json);
         bool ok = false;
@@ -2640,6 +2730,16 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
     if (extra.compare(0, 5, "chat:") == 0 && type == "chat") {
         remember_chat_last_from_chat(state, json);
         emit_event(chat_event(json));
+        // Fetch unknown private peers so deleted accounts get relabeled once
+        // the user object comes back (see chatuser: handler below).
+        const long long peer_user_id = private_chat_peer_id(json);
+        if (peer_user_id != 0
+                && g_user_display_names.find(peer_user_id) == g_user_display_names.end()
+                && g_pending_user_requests.find(peer_user_id) == g_pending_user_requests.end()) {
+            g_pending_user_requests.insert(peer_user_id);
+            td_send_json(api, client, "{\"@type\":\"getUser\",\"user_id\":" + std::to_string(peer_user_id)
+                    + ",\"@extra\":\"chatuser:" + std::to_string(peer_user_id) + "\"}");
+        }
         if (state->pending_chats > 0) {
             --state->pending_chats;
             if (state->pending_chats == 0) {
@@ -2651,7 +2751,29 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
 
     if (extra.compare(0, 12, "chatrefresh:") == 0 && type == "chat") {
         remember_chat_last_from_chat(state, json);
+        // A chat that lost its main-list position was left/deleted; tell the
+        // client to drop the row instead of re-adding it.
+        if (!chat_in_main_list(json)) {
+            bool ok = false;
+            const long long chat_id = json_integer_value(json, "id", &ok);
+            if (ok && chat_id != 0) {
+                emit_event("{\"type\":\"chat_removed\",\"chat_id\":" + std::to_string(chat_id) + "}");
+            }
+            return;
+        }
         emit_event(chat_event(json));
+        return;
+    }
+
+    if (extra.compare(0, 9, "chatuser:") == 0 && type == "user") {
+        remember_user_object(json);
+        bool ok = false;
+        const long long user_id = json_integer_value(json, "id", &ok);
+        if (ok && user_id != 0 && g_deleted_user_ids.count(user_id)) {
+            // Re-emit the chat row with the corrected 탈퇴한 회원 title.
+            td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(user_id)
+                    + ",\"@extra\":\"chatrefresh:" + std::to_string(user_id) + "\"}");
+        }
         return;
     }
 
@@ -2715,8 +2837,15 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         size_t colon = rest.find(':');
         std::string req = colon == std::string::npos ? rest : rest.substr(0, colon);
         std::string idx = colon == std::string::npos ? "0" : rest.substr(colon + 1);
-        emit_event("{\"type\":\"search_chat\",\"req\":\"" + json_escape(req)
-                + "\",\"idx\":" + idx + ",\"chat\":" + chat_event(json) + "}");
+        // Emit a flat event (chat_event fields inlined) — the client parses
+        // event lines with flat key scanning, so nested objects don't work.
+        const std::string chat_ev = chat_event(json);
+        const std::string prefix = "{\"type\":\"chat\",";
+        std::string fields = chat_ev.compare(0, prefix.size(), prefix) == 0
+                ? chat_ev.substr(prefix.size())
+                : std::string("\"id\":0}");
+        emit_event("{\"type\":\"search_result\",\"req\":\"" + json_escape(req)
+                + "\",\"idx\":" + std::to_string(atoll(idx.c_str())) + "," + fields);
         return;
     }
 
@@ -3033,6 +3162,37 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
     } else if (cmd == "contacts") {
         td_send_json(api, client, "{\"@type\":\"getContacts\",\"@extra\":\"contacts_list\"}");
         write_stdout_line("OK contacts");
+    } else if (cmd == "import64" && parts.size() >= 2) {
+        std::string payload;
+        if (!base64_decode(parts[1], &payload)) {
+            write_stdout_line("ERR import64 bad_base64");
+            return;
+        }
+        const std::vector<std::string> entries = json_objects_from_array(payload);
+        std::string contacts = "[";
+        int count = 0;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const std::string phone = json_string_value(entries[i], "p");
+            if (phone.empty()) {
+                continue;
+            }
+            if (count > 0) {
+                contacts += ",";
+            }
+            contacts += "{\"@type\":\"importedContact\",\"phone_number\":\"" + json_escape(phone)
+                    + "\",\"first_name\":\"" + json_escape(json_string_value(entries[i], "f"))
+                    + "\",\"last_name\":\"" + json_escape(json_string_value(entries[i], "l"))
+                    + "\",\"note\":null}";
+            ++count;
+        }
+        contacts += "]";
+        if (count == 0) {
+            write_stdout_line("ERR import64 no_contacts");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"importContacts\",\"contacts\":" + contacts
+                + ",\"@extra\":\"import_contacts\"}");
+        write_stdout_line("OK import64 count=" + std::to_string(count));
     } else if (cmd == "open_user" && parts.size() >= 2) {
         td_send_json(api, client, "{\"@type\":\"createPrivateChat\",\"user_id\":" + parts[1]
                 + ",\"force\":false,\"@extra\":\"open_user:" + parts[1] + "\"}");
@@ -3100,9 +3260,13 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         const int limit = parts.size() >= 4 ? atoi(parts[3].c_str()) : 20;
         emit_event("{\"type\":\"search_begin\",\"req\":\"" + json_escape(parts[1])
                 + "\",\"query\":\"" + json_escape(query) + "\"}");
+        // Known chats by title (local) + public accounts by username (server);
+        // both return "chats" so results merge through the same search: extra.
+        td_send_json(api, client, "{\"@type\":\"searchChats\",\"query\":\""
+                + json_escape(query) + "\",\"limit\":" + std::to_string(limit > 0 ? limit : 20)
+                + ",\"@extra\":\"search:" + json_escape(parts[1]) + "\"}");
         td_send_json(api, client, "{\"@type\":\"searchPublicChats\",\"query\":\""
                 + json_escape(query) + "\",\"@extra\":\"search:" + json_escape(parts[1]) + "\"}");
-        (void)limit;
         write_stdout_line("OK search_server64");
     } else if ((cmd == "open" || cmd == "history") && parts.size() >= 2) {
         const long long chat_id = atoll(parts[1].c_str());
@@ -3713,10 +3877,477 @@ int run_backend_lite(int argc, char **argv)
 
 } // namespace
 
+// ---------------------------------------------------------------------------
+// Headless push daemon (--push-daemon)
+//
+// Long-polls the private VPS push relay with the same HMAC wire format the
+// Cascades app uses, entirely without Qt, so it can run on a rooted device
+// while the UI app is closed. See docs/VPS_PUSH_DEPLOY.md.
+// ---------------------------------------------------------------------------
+
+namespace pushdaemon {
+
+// --- SHA-256 (FIPS 180-4, compact self-contained implementation) -----------
+
+struct Sha256 {
+    uint32_t state[8];
+    uint64_t bitlen;
+    unsigned char buffer[64];
+    size_t buffer_len;
+};
+
+const uint32_t kSha256K[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+};
+
+inline uint32_t rotr32(uint32_t value, unsigned bits)
+{
+    return (value >> bits) | (value << (32 - bits));
+}
+
+void sha256_init(Sha256 *ctx)
+{
+    ctx->state[0] = 0x6a09e667; ctx->state[1] = 0xbb67ae85;
+    ctx->state[2] = 0x3c6ef372; ctx->state[3] = 0xa54ff53a;
+    ctx->state[4] = 0x510e527f; ctx->state[5] = 0x9b05688c;
+    ctx->state[6] = 0x1f83d9ab; ctx->state[7] = 0x5be0cd19;
+    ctx->bitlen = 0;
+    ctx->buffer_len = 0;
+}
+
+void sha256_transform(Sha256 *ctx, const unsigned char block[64])
+{
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i) {
+        w[i] = (uint32_t(block[i * 4]) << 24) | (uint32_t(block[i * 4 + 1]) << 16)
+                | (uint32_t(block[i * 4 + 2]) << 8) | uint32_t(block[i * 4 + 3]);
+    }
+    for (int i = 16; i < 64; ++i) {
+        const uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        const uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = ctx->state[0], b = ctx->state[1], c = ctx->state[2], d = ctx->state[3];
+    uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
+    for (int i = 0; i < 64; ++i) {
+        const uint32_t s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+        const uint32_t ch = (e & f) ^ (~e & g);
+        const uint32_t temp1 = h + s1 + ch + kSha256K[i] + w[i];
+        const uint32_t s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+        const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        const uint32_t temp2 = s0 + maj;
+        h = g; g = f; f = e; e = d + temp1;
+        d = c; c = b; b = a; a = temp1 + temp2;
+    }
+    ctx->state[0] += a; ctx->state[1] += b; ctx->state[2] += c; ctx->state[3] += d;
+    ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
+}
+
+void sha256_update(Sha256 *ctx, const unsigned char *data, size_t len)
+{
+    ctx->bitlen += uint64_t(len) * 8;
+    while (len > 0) {
+        const size_t take = len < (64 - ctx->buffer_len) ? len : (64 - ctx->buffer_len);
+        memcpy(ctx->buffer + ctx->buffer_len, data, take);
+        ctx->buffer_len += take;
+        data += take;
+        len -= take;
+        if (ctx->buffer_len == 64) {
+            sha256_transform(ctx, ctx->buffer);
+            ctx->buffer_len = 0;
+        }
+    }
+}
+
+void sha256_final(Sha256 *ctx, unsigned char digest[32])
+{
+    const uint64_t bitlen = ctx->bitlen;
+    const unsigned char pad = 0x80;
+    sha256_update(ctx, &pad, 1);
+    const unsigned char zero = 0x00;
+    while (ctx->buffer_len != 56) {
+        sha256_update(ctx, &zero, 1);
+        // bitlen must not grow from padding; rewind the counter.
+        ctx->bitlen -= 8;
+    }
+    ctx->bitlen -= 8;
+    unsigned char lenbytes[8];
+    for (int i = 0; i < 8; ++i) {
+        lenbytes[i] = static_cast<unsigned char>((bitlen >> (56 - i * 8)) & 0xff);
+    }
+    sha256_update(ctx, lenbytes, 8);
+    ctx->bitlen = bitlen;
+    for (int i = 0; i < 8; ++i) {
+        digest[i * 4] = static_cast<unsigned char>((ctx->state[i] >> 24) & 0xff);
+        digest[i * 4 + 1] = static_cast<unsigned char>((ctx->state[i] >> 16) & 0xff);
+        digest[i * 4 + 2] = static_cast<unsigned char>((ctx->state[i] >> 8) & 0xff);
+        digest[i * 4 + 3] = static_cast<unsigned char>(ctx->state[i] & 0xff);
+    }
+}
+
+void sha256(const unsigned char *data, size_t len, unsigned char digest[32])
+{
+    Sha256 ctx;
+    sha256_init(&ctx);
+    sha256_update(&ctx, data, len);
+    sha256_final(&ctx, digest);
+}
+
+void hmac_sha256(const std::string &key, const std::string &message, unsigned char digest[32])
+{
+    unsigned char key_block[64];
+    memset(key_block, 0, sizeof(key_block));
+    if (key.size() > 64) {
+        sha256(reinterpret_cast<const unsigned char *>(key.data()), key.size(), key_block);
+    } else {
+        memcpy(key_block, key.data(), key.size());
+    }
+    unsigned char ipad[64];
+    unsigned char opad[64];
+    for (int i = 0; i < 64; ++i) {
+        ipad[i] = static_cast<unsigned char>(key_block[i] ^ 0x36);
+        opad[i] = static_cast<unsigned char>(key_block[i] ^ 0x5c);
+    }
+    Sha256 inner;
+    sha256_init(&inner);
+    sha256_update(&inner, ipad, 64);
+    sha256_update(&inner, reinterpret_cast<const unsigned char *>(message.data()), message.size());
+    unsigned char inner_digest[32];
+    sha256_final(&inner, inner_digest);
+
+    Sha256 outer;
+    sha256_init(&outer);
+    sha256_update(&outer, opad, 64);
+    sha256_update(&outer, inner_digest, 32);
+    sha256_final(&outer, digest);
+}
+
+std::string base64_encode_bytes(const unsigned char *data, size_t len)
+{
+    static const char *alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((len + 2) / 3) * 4);
+    for (size_t i = 0; i < len; i += 3) {
+        const unsigned b0 = data[i];
+        const unsigned b1 = i + 1 < len ? data[i + 1] : 0;
+        const unsigned b2 = i + 2 < len ? data[i + 2] : 0;
+        out += alphabet[b0 >> 2];
+        out += alphabet[((b0 & 0x03) << 4) | (b1 >> 4)];
+        out += i + 1 < len ? alphabet[((b1 & 0x0f) << 2) | (b2 >> 6)] : '=';
+        out += i + 2 < len ? alphabet[b2 & 0x3f] : '=';
+    }
+    return out;
+}
+
+// --- Minimal HTTP client (plain http:// only) -------------------------------
+
+struct HttpUrl {
+    std::string host;
+    int port;
+    std::string path;
+};
+
+bool parse_http_url(const std::string &url, HttpUrl *out)
+{
+    const std::string prefix = "http://";
+    if (url.compare(0, prefix.size(), prefix) != 0) {
+        return false;
+    }
+    std::string rest = url.substr(prefix.size());
+    const size_t slash = rest.find('/');
+    std::string hostport = slash == std::string::npos ? rest : rest.substr(0, slash);
+    out->path = slash == std::string::npos ? "/" : rest.substr(slash);
+    const size_t colon = hostport.find(':');
+    out->host = colon == std::string::npos ? hostport : hostport.substr(0, colon);
+    out->port = colon == std::string::npos ? 80 : atoi(hostport.c_str() + colon + 1);
+    return !out->host.empty() && out->port > 0;
+}
+
+// Performs one blocking GET and returns the response body (empty on failure).
+// status_out receives the HTTP status code or 0 on transport failure.
+std::string http_get(const HttpUrl &url, const std::string &device_id,
+        const std::string &secret, int timeout_seconds, int *status_out)
+{
+    *status_out = 0;
+    char port_text[16];
+    snprintf(port_text, sizeof(port_text), "%d", url.port);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *result = 0;
+    if (getaddrinfo(url.host.c_str(), port_text, &hints, &result) != 0 || !result) {
+        return std::string();
+    }
+    int fd = -1;
+    for (struct addrinfo *rp = result; rp; rp = rp->ai_next) {
+        fd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (fd < 0) {
+            continue;
+        }
+        if (connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) {
+            break;
+        }
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(result);
+    if (fd < 0) {
+        return std::string();
+    }
+
+    struct timeval tv;
+    tv.tv_sec = timeout_seconds;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    // Authorization: TGXBB10-HMAC <ts>:<base64(HMAC-SHA256(secret,
+    //   "GET\n<path>\n<ts>\n<device-id>"))> — matches app_push.cpp.
+    char ts_text[32];
+    snprintf(ts_text, sizeof(ts_text), "%lld", static_cast<long long>(time(0)));
+    const std::string message = std::string("GET\n") + url.path + "\n" + ts_text + "\n" + device_id;
+    unsigned char digest[32];
+    hmac_sha256(secret, message, digest);
+    const std::string signature = base64_encode_bytes(digest, sizeof(digest));
+
+    std::string request = "GET " + url.path + " HTTP/1.1\r\n"
+            + "Host: " + url.host + "\r\n"
+            + "Accept: application/json\r\n"
+            + "Connection: close\r\n"
+            + "X-TGXBB10-Transport: push_daemon\r\n"
+            + "X-TGXBB10-Device-Id: " + device_id + "\r\n"
+            + "X-TGXBB10-Timestamp: " + ts_text + "\r\n"
+            + "Authorization: TGXBB10-HMAC " + ts_text + ":" + signature + "\r\n"
+            + "\r\n";
+    size_t sent = 0;
+    while (sent < request.size()) {
+        const ssize_t n = send(fd, request.data() + sent, request.size() - sent, 0);
+        if (n <= 0) {
+            close(fd);
+            return std::string();
+        }
+        sent += static_cast<size_t>(n);
+    }
+
+    std::string response;
+    char buffer[4096];
+    for (;;) {
+        const ssize_t n = recv(fd, buffer, sizeof(buffer), 0);
+        if (n <= 0) {
+            break;
+        }
+        response.append(buffer, static_cast<size_t>(n));
+        if (response.size() > 1024 * 1024) {
+            break;
+        }
+    }
+    close(fd);
+
+    if (response.compare(0, 5, "HTTP/") != 0) {
+        return std::string();
+    }
+    const size_t status_pos = response.find(' ');
+    if (status_pos != std::string::npos) {
+        *status_out = atoi(response.c_str() + status_pos + 1);
+    }
+    const size_t body_pos = response.find("\r\n\r\n");
+    return body_pos == std::string::npos ? std::string() : response.substr(body_pos + 4);
+}
+
+// --- Config + notification delivery -----------------------------------------
+
+struct DaemonConfig {
+    std::string url;        // http://host:port/tgxbb10/device/<device-id>
+    std::string device_id;
+    std::string secret;
+    int idle_delay_seconds;
+    int poll_timeout_seconds;
+    bool launch_app;
+    std::string launch_dname;
+
+    // poll_timeout must exceed the server's poll-hold window
+    // (TGXBB10_PUSH_POLL_HOLD_SECONDS, default 240s).
+    DaemonConfig() : idle_delay_seconds(5), poll_timeout_seconds(300), launch_app(false) {}
+};
+
+const char *kDaemonConfigPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.conf";
+const char *kDaemonSpoolPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon_events.jsonl";
+const char *kDaemonLogPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.log";
+
+void daemon_log(const char *fmt, ...)
+{
+    FILE *fp = fopen(kDaemonLogPath, "a");
+    if (!fp) {
+        return;
+    }
+    char stamp[32];
+    const time_t now = time(0);
+    struct tm parts;
+    localtime_r(&now, &parts);
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &parts);
+    fprintf(fp, "[%s] ", stamp);
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(fp, fmt, args);
+    va_end(args);
+    fprintf(fp, "\n");
+    fclose(fp);
+}
+
+bool load_daemon_config(DaemonConfig *config)
+{
+    FILE *fp = fopen(kDaemonConfigPath, "r");
+    if (!fp) {
+        return false;
+    }
+    char line[1024];
+    while (fgets(line, sizeof(line), fp)) {
+        std::string text(line);
+        while (!text.empty() && (text[text.size() - 1] == '\n' || text[text.size() - 1] == '\r')) {
+            text.erase(text.size() - 1);
+        }
+        const size_t eq = text.find('=');
+        if (eq == std::string::npos || text.empty() || text[0] == '#') {
+            continue;
+        }
+        const std::string key = text.substr(0, eq);
+        const std::string value = text.substr(eq + 1);
+        if (key == "url") {
+            config->url = value;
+        } else if (key == "device_id") {
+            config->device_id = value;
+        } else if (key == "secret") {
+            config->secret = value;
+        } else if (key == "idle_delay_seconds") {
+            config->idle_delay_seconds = atoi(value.c_str());
+        } else if (key == "poll_timeout_seconds") {
+            config->poll_timeout_seconds = atoi(value.c_str());
+        } else if (key == "launch_app") {
+            config->launch_app = value == "1" || value == "true";
+        } else if (key == "launch_dname") {
+            config->launch_dname = value;
+        }
+    }
+    fclose(fp);
+    return !config->url.empty() && !config->device_id.empty() && !config->secret.empty();
+}
+
+void spool_payload(const std::string &payload)
+{
+    FILE *fp = fopen(kDaemonSpoolPath, "a");
+    if (!fp) {
+        return;
+    }
+    fprintf(fp, "%s\n", payload.c_str());
+    fclose(fp);
+}
+
+// Best-effort Hub notification via the PPS notify interface. The Cascades
+// bb::platform::Notification path is unavailable outside the app process;
+// this raw PPS write is EXPERIMENTAL and may be ignored by the Hub — the
+// spool file plus optional app launch are the reliable fallbacks.
+void attempt_pps_notification(const std::string &text)
+{
+    FILE *fp = fopen("/pps/services/notify/control", "w");
+    if (!fp) {
+        daemon_log("pps notify open failed errno=%d", errno);
+        return;
+    }
+    std::string safe;
+    for (size_t i = 0; i < text.size() && i < 160; ++i) {
+        const char ch = text[i];
+        safe += (ch == '\n' || ch == '\r') ? ' ' : ch;
+    }
+    fprintf(fp, "msg::notify\ndat:json:{\"title\":\"TGXBB10\",\"text\":\"%s\"}\n", safe.c_str());
+    fclose(fp);
+}
+
+void launch_ui_app(const std::string &dname)
+{
+    if (dname.empty()) {
+        return;
+    }
+    FILE *fp = fopen("/pps/services/launcher/control", "w");
+    if (!fp) {
+        daemon_log("launcher pps open failed errno=%d", errno);
+        return;
+    }
+    fprintf(fp, "msg::start\ndat::%s\n", dname.c_str());
+    fclose(fp);
+    daemon_log("launch requested dname=%s", dname.c_str());
+}
+
+int run(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    DaemonConfig config;
+    if (!load_daemon_config(&config)) {
+        fprintf(stderr, "push-daemon: missing or incomplete %s\n", kDaemonConfigPath);
+        fprintf(stderr, "expected lines: url=, device_id=, secret= (see docs/VPS_PUSH_DEPLOY.md)\n");
+        return 1;
+    }
+    HttpUrl url;
+    if (!parse_http_url(config.url, &url)) {
+        fprintf(stderr, "push-daemon: only plain http:// URLs are supported, got %s\n",
+                config.url.c_str());
+        return 1;
+    }
+
+    daemon_log("push daemon started url_host=%s port=%d device=%s launch_app=%d",
+            url.host.c_str(), url.port, config.device_id.substr(0, 6).c_str(),
+            config.launch_app ? 1 : 0);
+
+    int consecutive_failures = 0;
+    for (;;) {
+        int status = 0;
+        const std::string body = http_get(url, config.device_id, config.secret,
+                config.poll_timeout_seconds, &status);
+        if (status == 200 && !body.empty() && body != "{}"
+                && body.find("\"telegram_wake\"") != std::string::npos) {
+            consecutive_failures = 0;
+            daemon_log("wake payload received len=%d", static_cast<int>(body.size()));
+            spool_payload(body);
+            attempt_pps_notification("\xEC\x83\x88 \xEB\xA9\x94\xEC\x8B\x9C\xEC\xA7\x80\xEA\xB0\x80 \xEB\x8F\x84\xEC\xB0\xA9\xED\x96\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4.");
+            if (config.launch_app) {
+                launch_ui_app(config.launch_dname);
+            }
+        } else if (status == 200 || status == 204) {
+            consecutive_failures = 0;
+        } else {
+            ++consecutive_failures;
+            daemon_log("poll failed status=%d failures=%d", status, consecutive_failures);
+        }
+
+        int delay = config.idle_delay_seconds;
+        if (consecutive_failures > 0) {
+            delay = consecutive_failures > 6 ? 300 : (10 << (consecutive_failures - 1));
+            if (delay > 300) {
+                delay = 300;
+            }
+        }
+        sleep(delay > 0 ? delay : 1);
+    }
+    return 0;
+}
+
+} // namespace pushdaemon
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && argv[1] && strcmp(argv[1], "--backend-lite") == 0) {
         return run_backend_lite(argc, argv);
+    }
+    if (argc > 1 && argv[1] && strcmp(argv[1], "--push-daemon") == 0) {
+        return pushdaemon::run(argc, argv);
     }
     return run_smoke(argc, argv);
 }

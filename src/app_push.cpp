@@ -1016,6 +1016,27 @@ QString ApplicationUI::startWakeChannel()
     m_wakeCurrentBackoffSeconds = 0;
     writeSetting(kPrivatePushTransportKey, QString::fromLatin1("poll_fallback"));
     setWakeLastError(QString::fromLatin1("none"));
+
+    // Export credentials for the headless --push-daemon so it can keep
+    // long-polling after the UI app is closed (docs/VPS_PUSH_DEPLOY.md).
+    {
+        QUrl daemonUrl(httpsUrl);
+        daemonUrl.setScheme(QString::fromLatin1("http"));
+        QFile daemonConfig(QString::fromLatin1("/accounts/1000/shared/misc/TGXBB10/push_daemon.conf"));
+        if (daemonConfig.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            QTextStream out(&daemonConfig);
+            out.setCodec("UTF-8");
+            out << "url=" << daemonUrl.toString() << "\n";
+            out << "device_id=" << deviceId << "\n";
+            out << "secret=" << deviceSecret << "\n";
+            out << "idle_delay_seconds=5\n";
+            out << "poll_timeout_seconds=300\n";
+            out << "launch_app=0\n";
+            daemonConfig.close();
+            appendLog(QString::fromLatin1("push.daemon config exported deviceId=%1")
+                    .arg(maskedDeviceId(deviceId)));
+        }
+    }
     appendLog(QString::fromLatin1("push.wake_channel start transport=poll_fallback websocket=unavailable wake=%1 deviceId=%2 heartbeat=%3")
             .arg(urlSummary(wakeUrl), maskedDeviceId(deviceId))
             .arg(privatePushHeartbeatSeconds()));

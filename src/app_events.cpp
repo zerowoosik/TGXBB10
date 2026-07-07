@@ -786,6 +786,63 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"search_result\""))) {
+            const QString req = jsonStringValue(line, QString::fromLatin1("req"));
+            if (req == m_searchReqId && m_searchResultModel) {
+                bool idOk = false;
+                const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+                const QString chatIdText = idOk && chatId != 0 ? QString::number(chatId) : QString();
+                QString title = jsonStringValue(line, QString::fromLatin1("title"));
+                if (!chatIdText.isEmpty()) {
+                    bool duplicate = false;
+                    for (int i = 0; i < m_searchResultModel->size(); ++i) {
+                        if (m_searchResultModel->value(i).toMap()
+                                .value(QString::fromLatin1("chatId")).toString() == chatIdText) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (!duplicate) {
+                        if (title.isEmpty()) {
+                            title = QString::fromLatin1("Untitled");
+                        }
+                        const QString chatType = jsonStringValue(line, QString::fromLatin1("chat_type"));
+                        QVariantMap row;
+                        row.insert(QString::fromLatin1("chatId"), chatIdText);
+                        row.insert(QString::fromLatin1("title"), title);
+                        row.insert(QString::fromLatin1("chatType"), chatType);
+                        row.insert(QString::fromLatin1("typeLabel"),
+                                chatType.contains(QString::fromLatin1("Private"))
+                                        ? QString::fromUtf8("계정")
+                                        : (chatType.contains(QString::fromLatin1("Channel"))
+                                                ? QString::fromUtf8("채널")
+                                                : QString::fromUtf8("그룹")));
+                        row.insert(QString::fromLatin1("avatarInitials"), avatarInitials(title));
+                        row.insert(QString::fromLatin1("avatarCircleSource"), avatarCircleSourceForText(title));
+                        m_searchResultModel->append(QVariant(row));
+                        emit searchResultsChanged();
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"search_begin\""))
+                || line.contains(QString::fromLatin1("\"type\":\"search_end\""))) {
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"contacts_imported\""))) {
+            bool foundOk = false;
+            const qint64 found = jsonIntegerValue(line, QString::fromLatin1("found"), &foundOk);
+            bool totalOk = false;
+            const qint64 total = jsonIntegerValue(line, QString::fromLatin1("total"), &totalOk);
+            setStatusText(QString::fromUtf8("연락처 %1건 중 %2명이 텔레그램 사용자입니다.")
+                    .arg(totalOk ? total : 0)
+                    .arg(foundOk ? found : 0));
+            continue;
+        }
+
         if (line.contains(QString::fromLatin1("\"type\":\"forum_topics_begin\""))) {
             if (m_topicModel) {
                 m_topicModel->clear();
@@ -1234,6 +1291,16 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 emit messageCountChanged();
                 ++m_messageRevision;
                 emit messageRevisionChanged();
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chat_removed\""))
+                || line.contains(QString::fromLatin1("\"type\":\"chat_deleted\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            if (chatOk && chatId != 0) {
+                removeChatFromList(QString::number(chatId));
             }
             continue;
         }

@@ -55,6 +55,7 @@ class ApplicationUI : public QObject
     Q_PROPERTY(int messageCount READ messageCount NOTIFY messageCountChanged)
     Q_PROPERTY(int messageRevision READ messageRevision NOTIFY messageRevisionChanged)
     Q_PROPERTY(int uiTick READ uiTick NOTIFY uiTickChanged)
+    Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(QString smsCodeRequestResult READ smsCodeRequestResult NOTIFY smsCodeRequestResultChanged)
     Q_PROPERTY(QString selfName READ selfName NOTIFY selfInfoChanged)
     Q_PROPERTY(QString selfFirstName READ selfFirstName NOTIFY selfInfoChanged)
@@ -84,6 +85,8 @@ public:
     Q_INVOKABLE void requestChatTopics(const QString &chatId);
     Q_INVOKABLE void openChatTopic(const QString &chatId, const QString &title, const QString &forumTopicId);
     Q_INVOKABLE void requestContacts();
+    Q_INVOKABLE QString importDeviceContacts();
+    Q_INVOKABLE void searchAccounts(const QString &query);
     Q_INVOKABLE void openPrivateChat(const QString &userId);
     Q_INVOKABLE void openSavedMessages();
     Q_INVOKABLE QString uiPreference(const QString &key, const QString &fallback) const;
@@ -169,6 +172,7 @@ public:
     int messageCount() const;
     int messageRevision() const;
     int uiTick() const;
+    int searchResultCount() const;
     QString smsCodeRequestResult() const;
 signals:
     void authorizedChanged();
@@ -182,6 +186,7 @@ signals:
     void privateChatReady(const QString &chatId, const QString &title);
     void selfInfoChanged();
     void currentPeerDetailChanged();
+    void searchResultsChanged();
 private slots:
     void onSystemLanguageChanged();
     void onBackendStarted();
@@ -241,6 +246,7 @@ private:
     bb::cascades::ArrayDataModel* m_topicModel;
     bb::cascades::ArrayDataModel* m_mainMenuModel;
     bb::cascades::ArrayDataModel* m_contactModel;
+    bb::cascades::ArrayDataModel* m_searchResultModel;
     QProcess* m_backend;
     QNetworkAccessManager* m_wakeNetwork;
     QNetworkReply* m_wakePollReply;
@@ -268,6 +274,8 @@ private:
     QString m_selfBio;
     QString m_selfAvatarSource;
     QString m_selfUserId;
+    QString m_searchReqId;
+    int m_searchReqCounter;
     QString m_selfPhotoId;
     QString m_currentPeerDetail;
     QString m_peerBaseDetail;
