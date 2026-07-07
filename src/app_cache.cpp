@@ -685,6 +685,11 @@ bool isMediaFallbackText(const QString &text, const QString &mediaType, const QS
             || trimmed == QString::fromLatin1("[messageDocument]")) {
         return true;
     }
+    if (trimmed.startsWith(QString::fromLatin1("[message"))
+            && trimmed.endsWith(QLatin1Char(']'))
+            && !trimmed.contains(QLatin1Char(' '))) {
+        return true;
+    }
     if (mediaType == QString::fromLatin1("photo")
             && trimmed == QString::fromLatin1("Photo")) {
         return true;
@@ -756,6 +761,11 @@ int updateExistingMessageMediaInfoFromLine(ArrayDataModel *model, const QString 
     const QString fileSizeValue = fileSizeOk && fileSize > 0 ? QString::number(fileSize) : QString();
     const QString fileName = jsonStringValue(line, QString::fromLatin1("file_name"));
     const QString incomingText = normalizedMessageTextForLine(line, mediaType, contentType, fileName);
+    // Fresh backend text (not a placeholder) is authoritative over stale cached text.
+    const bool incomingTextAuthoritative = !incomingText.isEmpty()
+            && incomingText != contentType
+            && !isMediaFallbackText(incomingText, mediaType, fileName);
+    const QString incomingReactions = jsonStringValue(line, QString::fromLatin1("reactions"));
     QString mediaSource = jsonStringValue(line, QString::fromLatin1("media_source"));
     const QString mediaLocalPath = jsonStringValue(line, QString::fromLatin1("media_local_path"));
     if (mediaSource.isEmpty() && mediaFileSources && !fileIdText.isEmpty()) {
@@ -826,15 +836,22 @@ int updateExistingMessageMediaInfoFromLine(ArrayDataModel *model, const QString 
         }
 
         const QString existingText = row.value(QString::fromLatin1("text")).toString();
-        if (!incomingText.isEmpty()
+        if (!incomingText.isEmpty() && incomingText != existingText
                 && (existingText.trimmed().isEmpty()
-                    || isMediaFallbackText(existingText, mediaType, fileName))) {
+                    || isMediaFallbackText(existingText, mediaType, fileName)
+                    || (directMessage && incomingTextAuthoritative))) {
             row.insert(QString::fromLatin1("text"), incomingText);
             changed = true;
         } else if (incomingText.isEmpty()
                 && (mediaType == QString::fromLatin1("photo") || mediaType == QString::fromLatin1("document"))
                 && isMediaFallbackText(existingText, mediaType, fileName)) {
             row.insert(QString::fromLatin1("text"), QString());
+            changed = true;
+        }
+
+        if (directMessage && !incomingReactions.isEmpty()
+                && row.value(QString::fromLatin1("reactionsText")).toString() != incomingReactions) {
+            row.insert(QString::fromLatin1("reactionsText"), incomingReactions);
             changed = true;
         }
 

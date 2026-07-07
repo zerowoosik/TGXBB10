@@ -2453,7 +2453,19 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
     if (type == "updateChatLastMessage") {
         const long long chat_id = json_integer_value(json, "chat_id");
         const std::string last_message = json_object_value(json, "last_message");
-        remember_chat_last_message_id(state, chat_id, json_integer_value(last_message, "id"));
+        const long long last_id = json_integer_value(last_message, "id");
+        bool advanced = false;
+        if (state && chat_id != 0 && last_id > 0) {
+            std::map<long long, long long>::const_iterator it = state->chat_last_message_ids.find(chat_id);
+            advanced = it == state->chat_last_message_ids.end() || last_id > it->second;
+        }
+        remember_chat_last_message_id(state, chat_id, last_id);
+        // Refresh the chat row so the chat list updates without waiting for
+        // the next full chat sync. getChat is answered from TDLib's cache.
+        if (advanced && state && state->pending_chats == 0) {
+            td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"@extra\":\"chatrefresh:" + std::to_string(chat_id) + "\"}");
+        }
         return;
     }
 
@@ -2608,6 +2620,12 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                 emit_event("{\"type\":\"chats_end\"}");
             }
         }
+        return;
+    }
+
+    if (extra.compare(0, 12, "chatrefresh:") == 0 && type == "chat") {
+        remember_chat_last_from_chat(state, json);
+        emit_event(chat_event(json));
         return;
     }
 
