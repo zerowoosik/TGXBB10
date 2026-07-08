@@ -42,6 +42,7 @@ const char *g_events_path = 0;
 std::map<long long, std::string> g_user_display_names;
 std::map<long long, long long> g_user_photo_small_ids;
 std::set<long long> g_deleted_user_ids;
+std::set<long long> g_forum_supergroup_ids;
 long long g_self_user_id = 0;
 std::map<long long, std::string> g_chat_display_names;
 std::map<long long, long long> g_chat_photo_small_ids;
@@ -823,6 +824,9 @@ std::string message_text(const std::string &message)
         std::string emoji = json_string_value(sticker, "emoji");
         return emoji.empty() ? "[\xEC\x8A\xA4\xED\x8B\xB0\xEC\xBB\xA4]" : emoji + " [\xEC\x8A\xA4\xED\x8B\xB0\xEC\xBB\xA4]";
     }
+    if (type == "messageVideo") {
+        return "[\xEB\x8F\x99\xEC\x98\x81\xEC\x83\x81]";
+    }
     if (type == "messageAnimation") {
         return "[GIF]";
     }
@@ -846,6 +850,66 @@ std::string message_text(const std::string &message)
     }
     if (type == "messageCall") {
         return "[\xED\x86\xB5\xED\x99\x94]";
+    }
+    // Service messages — render as readable Korean lines instead of raw
+    // [messageXxx] placeholders.
+    if (type == "messageChatAddMembers") {
+        const std::vector<long long> ids = json_ints_from_array(json_array_value(content, "member_user_ids"));
+        std::string names;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            std::map<long long, std::string>::const_iterator it = g_user_display_names.find(ids[i]);
+            if (it == g_user_display_names.end() || it->second.empty()) {
+                continue;
+            }
+            if (!names.empty()) {
+                names += ", ";
+            }
+            names += it->second;
+        }
+        // "님이 대화에 참여했습니다"
+        return (names.empty() ? std::string("\xEC\x83\x88 \xEB\xA9\xA4\xEB\xB2\x84") : names)
+                + "\xEB\x8B\x98\xEC\x9D\xB4 \xEB\x8C\x80\xED\x99\x94\xEC\x97\x90 \xEC\xB0\xB8\xEC\x97\xAC\xED\x96\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4";
+    }
+    if (type == "messageChatDeleteMember") {
+        bool ok = false;
+        const long long user_id = json_integer_value(content, "user_id", &ok);
+        std::string name;
+        if (ok) {
+            std::map<long long, std::string>::const_iterator it = g_user_display_names.find(user_id);
+            if (it != g_user_display_names.end()) {
+                name = it->second;
+            }
+        }
+        // "님이 나갔습니다"
+        return (name.empty() ? std::string("\xEB\xA9\xA4\xEB\xB2\x84") : name)
+                + "\xEB\x8B\x98\xEC\x9D\xB4 \xEB\x82\x98\xEA\xB0\x94\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4";
+    }
+    if (type == "messageChatJoinByLink") {
+        return "\xEC\xB4\x88\xEB\x8C\x80 \xEB\xA7\x81\xED\x81\xAC\xEB\xA1\x9C \xEC\xB0\xB8\xEC\x97\xAC\xED\x96\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4"; // 초대 링크로 참여했습니다
+    }
+    if (type == "messageChatChangeTitle") {
+        const std::string title = json_string_value(content, "title");
+        // 대화방 이름을 "..."(으)로 바꿨습니다
+        return "\xEB\x8C\x80\xED\x99\x94\xEB\xB0\xA9 \xEC\x9D\xB4\xEB\xA6\x84\xEC\x9D\x84 \""
+                + title + "\"\xEB\xA1\x9C \xEB\xB0\x94\xEA\xBF\xA8\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4";
+    }
+    if (type == "messageChatChangePhoto") {
+        return "\xEB\x8C\x80\xED\x99\x94\xEB\xB0\xA9 \xEC\x82\xAC\xEC\xA7\x84\xEC\x9D\x84 \xEB\xB0\x94\xEA\xBF\xA8\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4"; // 대화방 사진을 바꿨습니다
+    }
+    if (type == "messagePinMessage") {
+        return "\xEB\xA9\x94\xEC\x8B\x9C\xEC\xA7\x80\xEB\xA5\xBC \xEA\xB3\xA0\xEC\xA0\x95\xED\x96\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4"; // 메시지를 고정했습니다
+    }
+    if (type == "messageBasicGroupChatCreate" || type == "messageSupergroupChatCreate") {
+        return "\xEB\x8C\x80\xED\x99\x94\xEB\xB0\xA9\xEC\x9D\xB4 \xEC\x83\x9D\xEC\x84\xB1\xEB\x90\x98\xEC\x97\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4"; // 대화방이 생성되었습니다
+    }
+    if (type == "messageChatUpgradeTo" || type == "messageChatUpgradeFrom") {
+        return "\xEA\xB7\xB8\xEB\xA3\xB9\xEC\x9D\xB4 \xEC\x8A\x88\xED\x8D\xBC\xEA\xB7\xB8\xEB\xA3\xB9\xEC\x9C\xBC\xEB\xA1\x9C \xEC\xA0\x84\xED\x99\x98\xEB\x90\x98\xEC\x97\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4"; // 그룹이 슈퍼그룹으로 전환되었습니다
+    }
+    if (type == "messageContactRegistered") {
+        return "\xED\x85\x94\xEB\xA0\x88\xEA\xB7\xB8\xEB\x9E\xA8\xEC\x97\x90 \xEA\xB0\x80\xEC\x9E\x85\xED\x96\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4"; // 텔레그램에 가입했습니다
+    }
+    if (type == "messageChatSetMessageAutoDeleteTime") {
+        return "\xEC\x9E\x90\xEB\x8F\x99 \xEC\x82\xAD\xEC\xA0\x9C \xEC\x84\xA4\xEC\xA0\x95\xEC\x9D\xB4 \xEB\xB3\x80\xEA\xB2\xBD\xEB\x90\x98\xEC\x97\x88\xEC\x8A\xB5\xEB\x8B\x88\xEB\x8B\xA4"; // 자동 삭제 설정이 변경되었습니다
     }
     if (!type.empty()) {
         return "[" + type + "]";
@@ -1471,7 +1535,14 @@ std::string chat_event(const std::string &chat)
     std::string last = json_object_value(chat, "last_message");
     const long long last_date = last.empty() ? 0 : json_integer_value(last, "date", &ok);
     const bool last_outgoing = last.empty() ? false : json_bool_value(last, "is_outgoing", false);
-    const bool is_forum = json_bool_value(chat, "is_forum", false);
+    // chat.is_forum no longer exists in this TDLib — resolve through the
+    // supergroup registry populated by updateSupergroup.
+    bool is_forum = json_bool_value(chat, "is_forum", false);
+    if (!is_forum && chat_type == "chatTypeSupergroup") {
+        bool sgOk = false;
+        const long long supergroup_id = json_integer_value(type_obj, "supergroup_id", &sgOk);
+        is_forum = sgOk && supergroup_id != 0 && g_forum_supergroup_ids.count(supergroup_id) > 0;
+    }
     std::string photo = json_object_value(chat, "photo");
     std::string small = json_object_value(photo, "small");
     const long long photo_small_id = small.empty() ? 0 : json_integer_value(small, "id", &ok);
@@ -1589,6 +1660,17 @@ void emit_event(const std::string &line)
     if ((!g_events_path || !g_events_path[0])
             || mirror_stdout == "1" || mirror_stdout == "true" || mirror_stdout == "yes") {
         write(STDOUT_FILENO, with_newline.c_str(), with_newline.size());
+        return;
+    }
+    // Nudge the app over stdout so its readyRead slot polls the events file
+    // immediately instead of waiting for the next timer tick (idle polling
+    // is 1.5s foreground / 5s background). Rate-limited to once per second;
+    // once the app sees events it switches back to the 300ms active pace.
+    static time_t last_nudge = 0;
+    const time_t now = time(0);
+    if (now != last_nudge) {
+        last_nudge = now;
+        write(STDOUT_FILENO, "EVT\n", 4);
     }
 }
 
@@ -2527,6 +2609,23 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
             request_sender_details_for_message(api, client, message);
             request_reply_preview_for_message(api, client, message);
             emit_event(make_message_event(message, "message_new"));
+        }
+        return;
+    }
+
+    if (type == "updateSupergroup") {
+        // chat objects in this TDLib no longer carry is_forum — it lives on
+        // the supergroup object, which TDLib always sends before any chat
+        // that references it.
+        const std::string supergroup = json_object_value(json, "supergroup");
+        bool ok = false;
+        const long long supergroup_id = json_integer_value(supergroup, "id", &ok);
+        if (ok && supergroup_id != 0) {
+            if (json_bool_value(supergroup, "is_forum", false)) {
+                g_forum_supergroup_ids.insert(supergroup_id);
+            } else {
+                g_forum_supergroup_ids.erase(supergroup_id);
+            }
         }
         return;
     }

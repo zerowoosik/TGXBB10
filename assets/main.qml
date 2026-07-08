@@ -202,6 +202,11 @@ Page {
             closeAttachmentMenu()
             return
         }
+        if (inChat && emojiStripOpen) {
+            // back closes the emoji strip instead of leaving the chat
+            emojiStripOpen = false
+            return
+        }
         if (showMainMenu) {
             closeMainMenu(true)
         } else if (inChat) {
@@ -5301,14 +5306,14 @@ Page {
                                     orientation: LayoutOrientation.LeftToRight
                                 }
 
-                                Label { text: quickEmojis[0]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[0]) } } ] }
-                                Label { text: quickEmojis[1]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[1]) } } ] }
-                                Label { text: quickEmojis[2]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[2]) } } ] }
-                                Label { text: quickEmojis[3]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[3]) } } ] }
-                                Label { text: quickEmojis[4]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[4]) } } ] }
-                                Label { text: quickEmojis[5]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[5]) } } ] }
-                                Label { text: quickEmojis[6]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[6]) } } ] }
-                                Label { text: quickEmojis[7]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[7]) } } ] }
+                                Button { text: quickEmojis[0]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[0]) } }
+                                Button { text: quickEmojis[1]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[1]) } }
+                                Button { text: quickEmojis[2]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[2]) } }
+                                Button { text: quickEmojis[3]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[3]) } }
+                                Button { text: quickEmojis[4]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[4]) } }
+                                Button { text: quickEmojis[5]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[5]) } }
+                                Button { text: quickEmojis[6]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[6]) } }
+                                Button { text: quickEmojis[7]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[7]) } }
                             }
 
                             Container {
@@ -5317,14 +5322,14 @@ Page {
                                 }
                                 topMargin: 10
 
-                                Label { text: quickEmojis[8]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[8]) } } ] }
-                                Label { text: quickEmojis[9]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[9]) } } ] }
-                                Label { text: quickEmojis[10]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[10]) } } ] }
-                                Label { text: quickEmojis[11]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[11]) } } ] }
-                                Label { text: quickEmojis[12]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[12]) } } ] }
-                                Label { text: quickEmojis[13]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[13]) } } ] }
-                                Label { text: quickEmojis[14]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[14]) } } ] }
-                                Label { text: quickEmojis[15]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[15]) } } ] }
+                                Button { text: quickEmojis[8]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[8]) } }
+                                Button { text: quickEmojis[9]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[9]) } }
+                                Button { text: quickEmojis[10]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[10]) } }
+                                Button { text: quickEmojis[11]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[11]) } }
+                                Button { text: quickEmojis[12]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[12]) } }
+                                Button { text: quickEmojis[13]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[13]) } }
+                                Button { text: quickEmojis[14]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[14]) } }
+                                Button { text: quickEmojis[15]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[15]) } }
                             }
 
                             Container {
@@ -5333,14 +5338,14 @@ Page {
                                 }
                                 topMargin: 10
 
-                                Label { text: quickEmojis[16]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[16]) } } ] }
-                                Label { text: quickEmojis[17]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[17]) } } ] }
-                                Label { text: quickEmojis[18]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[18]) } } ] }
-                                Label { text: quickEmojis[19]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[19]) } } ] }
-                                Label { text: quickEmojis[20]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[20]) } } ] }
-                                Label { text: quickEmojis[21]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[21]) } } ] }
-                                Label { text: quickEmojis[22]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[22]) } } ] }
-                                Label { text: quickEmojis[23]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[23]) } } ] }
+                                Button { text: quickEmojis[16]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[16]) } }
+                                Button { text: quickEmojis[17]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[17]) } }
+                                Button { text: quickEmojis[18]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[18]) } }
+                                Button { text: quickEmojis[19]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[19]) } }
+                                Button { text: quickEmojis[20]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[20]) } }
+                                Button { text: quickEmojis[21]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[21]) } }
+                                Button { text: quickEmojis[22]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[22]) } }
+                                Button { text: quickEmojis[23]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[23]) } }
                             }
 
                             Container {
@@ -5349,14 +5354,14 @@ Page {
                                 }
                                 topMargin: 10
 
-                                Label { text: quickEmojis[24]; textStyle.fontSize: FontSize.Large; leftMargin: 12; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[24]) } } ] }
-                                Label { text: quickEmojis[25]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[25]) } } ] }
-                                Label { text: quickEmojis[26]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[26]) } } ] }
-                                Label { text: quickEmojis[27]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[27]) } } ] }
-                                Label { text: quickEmojis[28]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[28]) } } ] }
-                                Label { text: quickEmojis[29]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[29]) } } ] }
-                                Label { text: quickEmojis[30]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[30]) } } ] }
-                                Label { text: quickEmojis[31]; textStyle.fontSize: FontSize.Large; leftMargin: 20; gestureHandlers: [ TapHandler { onTapped: { appendEmoji(quickEmojis[31]) } } ] }
+                                Button { text: quickEmojis[24]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[24]) } }
+                                Button { text: quickEmojis[25]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[25]) } }
+                                Button { text: quickEmojis[26]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[26]) } }
+                                Button { text: quickEmojis[27]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[27]) } }
+                                Button { text: quickEmojis[28]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[28]) } }
+                                Button { text: quickEmojis[29]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[29]) } }
+                                Button { text: quickEmojis[30]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[30]) } }
+                                Button { text: quickEmojis[31]; preferredWidth: 88; preferredHeight: 76; leftMargin: 6; onClicked: { appendEmoji(quickEmojis[31]) } }
                             }
                         }
                     }
