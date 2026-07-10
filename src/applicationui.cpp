@@ -1262,6 +1262,28 @@ void ApplicationUI::onDeferredStartup()
             && privatePushPairingStatus() != QString::fromLatin1("unpaired")) {
         startWakeChannel();
     }
+    maybeStartPushDaemon();
+}
+
+void ApplicationUI::maybeStartPushDaemon()
+{
+    // The headless daemon keeps long-polling the private VPS after the UI
+    // app is closed. Root shells cannot exec app binaries (pathtrust), so
+    // the app itself spawns the daemon detached; the daemon setsid()s and
+    // refuses to double-start via its pid file.
+    if (!QFile::exists(QString::fromLatin1("/accounts/1000/shared/misc/TGXBB10/push_daemon.conf"))) {
+        return;
+    }
+    const QString wrapperPath = QDir::currentPath()
+            + QString::fromLatin1("/app/native/gcc9-runtime/tdlib_wrapper");
+    if (!QFile::exists(wrapperPath)) {
+        appendLog(QString::fromLatin1("push.daemon spawn skipped: wrapper missing"));
+        return;
+    }
+    const bool started = QProcess::startDetached(wrapperPath,
+            QStringList() << QString::fromLatin1("--push-daemon"));
+    appendLog(QString::fromLatin1("push.daemon spawn %1")
+            .arg(started ? QString::fromLatin1("ok") : QString::fromLatin1("failed")));
 }
 
 void ApplicationUI::setBackendPollInterval(int intervalMs)

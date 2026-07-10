@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -4280,6 +4281,21 @@ struct DaemonConfig {
 const char *kDaemonConfigPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.conf";
 const char *kDaemonSpoolPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon_events.jsonl";
 const char *kDaemonLogPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.log";
+const char *kDaemonPidPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.pid";
+
+bool another_daemon_running()
+{
+    FILE *fp = fopen(kDaemonPidPath, "r");
+    if (!fp) {
+        return false;
+    }
+    long long pid = 0;
+    if (fscanf(fp, "%lld", &pid) != 1) {
+        pid = 0;
+    }
+    fclose(fp);
+    return pid > 0 && kill(static_cast<pid_t>(pid), 0) == 0;
+}
 
 void daemon_log(const char *fmt, ...)
 {
@@ -4388,10 +4404,26 @@ int run(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
+    if (another_daemon_running()) {
+        fprintf(stderr, "push-daemon: already running\n");
+        return 0;
+    }
+    // Detach from the launching app's session so closing the UI app does not
+    // take the daemon down with it (the app spawns us via startDetached; a
+    // root shell cannot exec app binaries directly — pathtrust blocks it).
+    setsid();
+    {
+        FILE *pf = fopen(kDaemonPidPath, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", static_cast<int>(getpid()));
+            fclose(pf);
+        }
+    }
     DaemonConfig config;
     if (!load_daemon_config(&config)) {
         fprintf(stderr, "push-daemon: missing or incomplete %s\n", kDaemonConfigPath);
         fprintf(stderr, "expected lines: url=, device_id=, secret= (see docs/VPS_PUSH_DEPLOY.md)\n");
+        daemon_log("config missing or incomplete; exiting");
         return 1;
     }
     HttpUrl url;

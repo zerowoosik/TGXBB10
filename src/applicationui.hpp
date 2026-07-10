@@ -236,6 +236,7 @@ private:
     void markCurrentChatRead();
     void markCurrentChatReadAtMessage(const QString &messageId);
     void removeChatFromList(const QString &chatId);
+    void maybeStartPushDaemon();
     QString sendCurrentChatLocalMedia(const QString &pathOrSource, const QString &caption,
             const QString &commandName, const QString &busyMessage);
 
