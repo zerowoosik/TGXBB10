@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+    <id>com.tgxbb10.pushd</id>
+    <configuration name="Device-Debug">
+       <platformArchitecture>armle-v7</platformArchitecture>
+       <asset path="gcc9-runtime/tdlib_wrapper" entry="true" type="Qnx/Elf">tgxbb10-pushd</asset>
+    </configuration>
+
+    <name>TGXBB10 Push</name>
+    <versionNumber>1.0.0</versionNumber>
+    <buildId>1</buildId>
+    <description>TGXBB10 headless push wake daemon</description>
+    <author>Example Inc.</author>
+
+    <initialWindow>
+        <autoOrients>false</autoOrients>
+        <systemChrome>none</systemChrome>
+    </initialWindow>
+
+    <icon>
+        <image>icon-release.png</image>
+    </icon>
+    <asset path="icon-release.png">icon-release.png</asset>
+
+    <asset path="gcc9-runtime/tdlib-gcc9/lib/libstdc++.so.6">gcc9-runtime/tdlib-gcc9/lib/libstdc++.so.6</asset>
+    <asset path="gcc9-runtime/tdlib-gcc9/lib/libcrypto.so.2">gcc9-runtime/tdlib-gcc9/lib/libcrypto.so.2</asset>
+    <asset path="gcc9-runtime/tdlib-gcc9/lib/libssl.so.2">gcc9-runtime/tdlib-gcc9/lib/libssl.so.2</asset>
+    <asset path="gcc9-runtime/tdlib-gcc9/lib/libgcc_s.so.1">gcc9-runtime/tdlib-gcc9/lib/libgcc_s.so.1</asset>
+    <asset path="gcc9-runtime/tdlib-gcc9/lib/libz.so.2">gcc9-runtime/tdlib-gcc9/lib/libz.so.2</asset>
+
+    <permission system="true">run_native</permission>
+    <permission>access_internet</permission>
+    <permission>access_shared</permission>
+    <permission>run_when_backgrounded</permission>
+    <permission>post_notification</permission>
+
+    <env var="TGXBB10_ROLE" value="push-daemon"/>
+    <env var="LD_LIBRARY_PATH" value="app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:/usr/lib/qt4/lib"/>
+</qnx>

@@ -4477,7 +4477,11 @@ int main(int argc, char **argv)
     if (argc > 1 && argv[1] && strcmp(argv[1], "--backend-lite") == 0) {
         return run_backend_lite(argc, argv);
     }
-    if (argc > 1 && argv[1] && strcmp(argv[1], "--push-daemon") == 0) {
+    // BAR entry points can't pass argv, so the standalone headless daemon BAR
+    // selects daemon mode via an env var set in its bar-descriptor.
+    const char *role = getenv("TGXBB10_ROLE");
+    if ((argc > 1 && argv[1] && strcmp(argv[1], "--push-daemon") == 0)
+            || (role && strcmp(role, "push-daemon") == 0)) {
         return pushdaemon::run(argc, argv);
     }
     return run_smoke(argc, argv);

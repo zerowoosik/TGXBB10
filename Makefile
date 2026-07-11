@@ -13,7 +13,7 @@ BAR_DEBUG := $(APP_NAME)-Device-Debug.bar
 BAR_RELEASE := $(APP_NAME)-Device-Release-unsigned.bar
 BAR_DEBUG_DESCRIPTOR := bar-descriptor-debug.xml
 
-.PHONY: all qmake compat gcc9-runtime rebuild-gcc9-runtime check-runtime debug release clean icon-dev icon-release debug-descriptor package-debug package-debug-full package-dev package-release package-release-full list-bar list-manifest
+.PHONY: all qmake compat gcc9-runtime rebuild-gcc9-runtime check-runtime debug release clean icon-dev icon-release debug-descriptor package-debug package-debug-full package-dev package-release package-release-full package-pushd list-bar list-manifest
 
 all: debug
 
@@ -61,6 +61,9 @@ package-debug-full: rebuild-gcc9-runtime package-dev
 
 package-release: icon-release gcc9-runtime compat release check-runtime
 	$(PACKAGER) -package $(BAR_RELEASE) -devMode -configuration Device-Release bar-descriptor.xml
+
+package-pushd: gcc9-runtime
+	$(PACKAGER) -package TGXBB10-Pushd-Device.bar -devMode -configuration Device-Debug bar-descriptor-pushd.xml
 
 package-release-full: rebuild-gcc9-runtime package-release
 
