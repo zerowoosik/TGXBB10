@@ -82,7 +82,9 @@ Page {
     property string forwardPreview: ""
     property string pendingDeleteMessageId: ""
     property bool olderLoadPending: false
+    property bool olderLoadRetryPending: false
     property int olderLoadAnchorCount: 0
+    property int olderLoadTickMirror: app.olderLoadTick
     property bool messageAtEnd: true
     property bool enterSendsMessage: true
     property bool compactChatList: false
@@ -189,6 +191,7 @@ Page {
             pendingOpenChatScrollPasses = 0
             scrollNextMessageModelChange = false
             olderLoadPending = false
+            olderLoadRetryPending = false
             emojiStripOpen = false
             cancelComposerContext()
             clearPendingAttachment()
@@ -1471,6 +1474,7 @@ Page {
             focusedMessageId = ""
             attachmentMenuOpen = false
             olderLoadPending = false
+            olderLoadRetryPending = false
             messageAtEnd = true
             clearPendingAttachment()
             showMainMenu = false
@@ -1498,6 +1502,7 @@ Page {
         focusedMessageId = ""
         attachmentMenuOpen = false
         olderLoadPending = false
+        olderLoadRetryPending = false
         messageAtEnd = true
         clearPendingAttachment()
         showMainMenu = false
@@ -1682,6 +1687,30 @@ Page {
         scrollNextMessageModelChange = false
     }
 
+    function tryLoadOlderMessages() {
+        if (!inChat || messageCountMirror <= 0 || olderLoadPending) {
+            return
+        }
+        var loadResult = app.loadOlderMessages()
+        if (loadResult == "LOADING") {
+            // Server page in flight; repositioning happens on olderLoadTick.
+            olderLoadAnchorCount = messageCountMirror
+            olderLoadPending = true
+        } else if (loadResult.indexOf("CACHED") == 0) {
+            // Rows came synchronously from the local cache queue; keep the
+            // previously-top message on screen so the view visibly grows up.
+            var cachedCount = parseInt(loadResult.substring(7), 10)
+            if (cachedCount > 0) {
+                messageList.scrollToItem([ cachedCount ], ScrollAnimation.None)
+            }
+        } else if (loadResult == "BUSY") {
+            // The initial history is still streaming. atBeginning only fires
+            // on transitions, so retry on a tick instead of going dead.
+            olderLoadRetryPending = true
+            app.requestUiTick(400)
+        }
+    }
+
     onMessageCountMirrorChanged: {
         if (olderLoadPending) {
             return
@@ -1700,11 +1729,8 @@ Page {
 
     onMessageRevisionMirrorChanged: {
         if (olderLoadPending) {
-            var inserted = messageCountMirror - olderLoadAnchorCount
-            olderLoadPending = false
-            if (inserted > 0) {
-                messageList.scrollToItem([ inserted ], ScrollAnimation.None)
-            }
+            // An older page is streaming in above the viewport; repositioning
+            // happens on olderLoadTick, not on unrelated revision bumps.
             return
         }
         if (inChat && pendingOpenChatScrollPasses > 0) {
@@ -1713,8 +1739,25 @@ Page {
         }
     }
 
+    onOlderLoadTickMirrorChanged: {
+        if (!olderLoadPending) {
+            return
+        }
+        olderLoadPending = false
+        var inserted = app.olderLoadInserted()
+        if (inserted > 0) {
+            messageList.scrollToItem([ inserted ], ScrollAnimation.None)
+        }
+    }
+
     onUiTickMirrorChanged: {
         runPendingMessageScroll()
+        if (olderLoadRetryPending) {
+            olderLoadRetryPending = false
+            if (inChat && messageScrollState.atBeginning) {
+                tryLoadOlderMessages()
+            }
+        }
     }
 
     onSmsCodeRequestResultMirrorChanged: {
@@ -4401,11 +4444,7 @@ Page {
                         onAtBeginningChanged: {
                             if (atBeginning && inChat && messageCountMirror > 0 && !olderLoadPending) {
                                 page.cancelAutoScroll()
-                                var loadResult = app.loadOlderMessages()
-                                if (loadResult == "LOADING") {
-                                    olderLoadAnchorCount = messageCountMirror
-                                    olderLoadPending = true
-                                }
+                                page.tryLoadOlderMessages()
                             }
                         }
 

@@ -1064,6 +1064,13 @@ const char *kAvatarSourceCachePath = "/accounts/1000/shared/misc/TGXBB10/avatar_
 
 const int kMaxAlbumItems = 10;
 
+// How many of the newest cached messages go into the model when a chat opens
+// (the rest wait in m_olderCacheLines), and how many messages each scroll-to-
+// top load pulls in — from that older-line list first, then from the server.
+const int kMessageCacheTailRows = 50;
+
+const int kOlderPageRows = 15;
+
 bool ensureAppDataDir(QString *error)
 {
     const QString path = QString::fromLatin1(kLogDir);
@@ -2023,7 +2030,8 @@ void writeChatCacheLines(const QMap<QString, QString> &lines)
             .arg(lines.size()).arg(timer.elapsed()));
 }
 
-void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId)
+void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId,
+        const QStringList *olderCacheLines)
 {
     if (!model || chatId.trimmed().isEmpty()) {
         return;
@@ -2039,6 +2047,15 @@ void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId)
     }
 
     int written = 0;
+    // Cached lines older than anything in the model come first so scrollback
+    // survives even though only the tail of the cache was loaded on open.
+    if (olderCacheLines) {
+        for (int i = 0; i < olderCacheLines->count(); ++i) {
+            file.write(olderCacheLines->at(i).toUtf8());
+            file.write("\n");
+            ++written;
+        }
+    }
     for (int i = 0; i < model->size(); ++i) {
         QVariantMap row = model->value(i).toMap();
         if (row.value(QString::fromLatin1("chatId")).toString() != chatId) {
@@ -2234,8 +2251,12 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
 }
 
 int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStringList *seenIds,
-        const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources)
+        const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources,
+        QStringList *olderCacheLines, int maxRows)
 {
+    if (olderCacheLines) {
+        olderCacheLines->clear();
+    }
     if (!model || chatId.trimmed().isEmpty()) {
         return 0;
     }
@@ -2247,17 +2268,37 @@ int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStr
 
     QTime timer;
     timer.start();
-    int loaded = 0;
+    QStringList lines;
     while (!file.atEnd()) {
         const QByteArray bytes = file.readLine();
         const QString line = QString::fromUtf8(bytes.constData(), bytes.size()).trimmed();
-        if (appendMessageRowFromLine(model, line, chatId, seenIds, true, photoFileSources, mediaFileSources)) {
+        if (!line.isEmpty()) {
+            lines.append(line);
+        }
+    }
+
+    // Only the newest maxRows go into the model so the chat opens instantly;
+    // the earlier lines stay queued (ascending) for scroll-up paging.
+    int firstModelLine = 0;
+    if (olderCacheLines && maxRows > 0 && lines.count() > maxRows) {
+        firstModelLine = lines.count() - maxRows;
+        for (int i = 0; i < firstModelLine; ++i) {
+            olderCacheLines->append(lines.at(i));
+        }
+    }
+
+    int loaded = 0;
+    for (int i = firstModelLine; i < lines.count(); ++i) {
+        if (appendMessageRowFromLine(model, lines.at(i), chatId, seenIds, true,
+                photoFileSources, mediaFileSources)) {
             ++loaded;
         }
     }
     if (loaded > 0) {
-        appendLog(QString::fromLatin1("message cache load chat=%1 count=%2 elapsed_ms=%3")
-                .arg(chatId).arg(loaded).arg(timer.elapsed()));
+        appendLog(QString::fromLatin1("message cache load chat=%1 count=%2 queued_older=%3 elapsed_ms=%4")
+                .arg(chatId).arg(loaded)
+                .arg(olderCacheLines ? olderCacheLines->count() : 0)
+                .arg(timer.elapsed()));
     }
     return loaded;
 }
@@ -2273,7 +2314,7 @@ void ApplicationUI::scheduleMessageCacheWrite()
 void ApplicationUI::onMessageCacheFlush()
 {
     if (!m_currentChatId.isEmpty() && m_currentForumTopicId.isEmpty()) {
-        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+        writeMessageCacheFromModel(m_messageModel, m_currentChatId, &m_olderCacheLines);
     }
 }
 

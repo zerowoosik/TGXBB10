@@ -1095,7 +1095,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     m_seenMessageIds.clear();
                     m_messageCount = 0;
                     m_messageCount = loadMessageCacheIntoModel(m_messageModel, m_currentChatId, &m_seenMessageIds,
-                            &m_photoFileSources, &m_mediaFileSources);
+                            &m_photoFileSources, &m_mediaFileSources, &m_olderCacheLines, kMessageCacheTailRows);
                     emit messageCountChanged();
                 } else if (clear) {
                     appendLog(QString::fromLatin1("message cache reload skipped chat=%1 rows=%2")
@@ -1289,7 +1289,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                         m_messageCacheWriteTimer->stop();
                     }
                     if (m_currentForumTopicId.isEmpty()) {
-                        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+                        writeMessageCacheFromModel(m_messageModel, m_currentChatId, &m_olderCacheLines);
                     }
                     setStatusText(QString("Loaded %1 messages.").arg(m_messageCount));
                     markCurrentChatRead();
@@ -1299,6 +1299,14 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 emit messageCountChanged();
                 ++m_messageRevision;
                 emit messageRevisionChanged();
+                if (m_olderLoadPending) {
+                    m_olderLoadPending = false;
+                    m_olderLoadInserted = m_messageModel->size() - m_olderLoadAnchorCount;
+                    ++m_olderLoadTick;
+                    emit olderLoadTickChanged();
+                    appendLog(QString::fromLatin1("older load from server chat=%1 inserted=%2")
+                            .arg(m_currentChatId).arg(m_olderLoadInserted));
+                }
             }
             continue;
         }

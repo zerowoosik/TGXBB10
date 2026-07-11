@@ -283,7 +283,11 @@ ApplicationUI::ApplicationUI() :
         m_messageCount(0),
         m_messageRevision(0),
         m_uiTick(0),
-        m_searchReqCounter(0)
+        m_searchReqCounter(0),
+        m_olderLoadPending(false),
+        m_olderLoadAnchorCount(0),
+        m_olderLoadTick(0),
+        m_olderLoadInserted(0)
 {
     // a previous app instance (or its backend) still running would hold the
     // TDLib database lock and break every auth request in this instance
@@ -490,6 +494,16 @@ int ApplicationUI::messageCount() const
 int ApplicationUI::messageRevision() const
 {
     return m_messageRevision;
+}
+
+int ApplicationUI::olderLoadTick() const
+{
+    return m_olderLoadTick;
+}
+
+int ApplicationUI::olderLoadInserted() const
+{
+    return m_olderLoadInserted;
 }
 
 int ApplicationUI::uiTick() const
@@ -851,12 +865,13 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     m_seenMessageIds.clear();
     m_messageCount = 0;
     m_messageCount = loadMessageCacheIntoModel(m_messageModel, m_currentChatId, &m_seenMessageIds,
-            &m_photoFileSources, &m_mediaFileSources);
+            &m_photoFileSources, &m_mediaFileSources, &m_olderCacheLines, kMessageCacheTailRows);
     emit messageCountChanged();
     ++m_messageRevision;
     emit messageRevisionChanged();
     m_historyRequested = false;
     m_loadingHistory = false;
+    m_olderLoadPending = false;
     setStatusText(m_messageCount > 0
             ? QString("Loaded %1 cached messages.").arg(m_messageCount)
             : QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("chat") : title));
@@ -919,26 +934,53 @@ void ApplicationUI::openChatTopic(const QString &chatId, const QString &title, c
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
+    m_olderCacheLines.clear();
     emit messageCountChanged();
     ++m_messageRevision;
     emit messageRevisionChanged();
     m_historyRequested = false;
     m_loadingHistory = false;
+    m_olderLoadPending = false;
     setStatusText(QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("topic") : title));
     requestHistoryFromBackend(m_currentChatId, true);
 }
 
 QString ApplicationUI::loadOlderMessages()
 {
-    if (m_currentChatId.isEmpty() || !m_backend || m_backend->state() == QProcess::NotRunning
-            || !m_authorized) {
+    if (m_currentChatId.isEmpty() || m_messageModel->size() <= 0) {
+        return QString();
+    }
+    if (m_olderLoadPending) {
+        return QString::fromLatin1("BUSY");
+    }
+
+    // Serve queued cache lines first: instant, works offline, and keeps the
+    // backend out of the loop until the local scrollback is exhausted.
+    if (m_currentForumTopicId.isEmpty() && !m_olderCacheLines.isEmpty()) {
+        int inserted = 0;
+        while (inserted < kOlderPageRows && !m_olderCacheLines.isEmpty()) {
+            const QString line = m_olderCacheLines.takeLast();
+            if (appendMessageRowFromLine(m_messageModel, line, m_currentChatId, &m_seenMessageIds,
+                    true, &m_photoFileSources, &m_mediaFileSources)) {
+                ++inserted;
+            }
+        }
+        if (inserted > 0) {
+            m_messageCount += inserted;
+            emit messageCountChanged();
+            appendLog(QString::fromLatin1("older load from cache chat=%1 inserted=%2 queued_left=%3")
+                    .arg(m_currentChatId).arg(inserted).arg(m_olderCacheLines.count()));
+            return QString::fromLatin1("CACHED %1").arg(inserted);
+        }
+    }
+
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
         return QString();
     }
     if (m_loadingHistory) {
+        // The initial open history is still streaming; the QML side retries
+        // shortly instead of losing the one-shot atBeginning trigger.
         return QString::fromLatin1("BUSY");
-    }
-    if (m_messageModel->size() <= 0) {
-        return QString();
     }
 
     const QVariantMap oldestRow = m_messageModel->value(0).toMap();
@@ -948,9 +990,11 @@ QString ApplicationUI::loadOlderMessages()
     }
 
     m_loadingHistory = true;
+    m_olderLoadPending = true;
+    m_olderLoadAnchorCount = m_messageModel->size();
     const QString command = m_currentForumTopicId.isEmpty()
-            ? QString("history_more %1 %2 50\n").arg(m_currentChatId, oldestId)
-            : QString("history_topic_more %1 %2 %3 50\n").arg(m_currentChatId, m_currentForumTopicId, oldestId);
+            ? QString("history_more %1 %2 %3\n").arg(m_currentChatId, oldestId).arg(kOlderPageRows)
+            : QString("history_topic_more %1 %2 %3 %4\n").arg(m_currentChatId, m_currentForumTopicId, oldestId).arg(kOlderPageRows);
     m_backend->write(command.toLocal8Bit());
     appendLog(QString("async send command: %1").arg(command.trimmed()));
     return QString::fromLatin1("LOADING");
@@ -963,7 +1007,7 @@ void ApplicationUI::closeCurrentChat()
     }
     if (!m_currentChatId.isEmpty() && m_backend && m_backend->state() != QProcess::NotRunning) {
         if (m_currentForumTopicId.isEmpty()) {
-            writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+            writeMessageCacheFromModel(m_messageModel, m_currentChatId, &m_olderCacheLines);
         }
         const QString command = QString("close %1\n").arg(m_currentChatId);
         m_backend->write(command.toLocal8Bit());
@@ -976,8 +1020,10 @@ void ApplicationUI::closeCurrentChat()
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
+    m_olderCacheLines.clear();
     m_historyRequested = false;
     m_loadingHistory = false;
+    m_olderLoadPending = false;
     emit messageCountChanged();
 }
 
@@ -988,11 +1034,12 @@ void ApplicationUI::refreshCurrentChat()
         return;
     }
     if (m_currentForumTopicId.isEmpty()) {
-        writeMessageCacheFromModel(m_messageModel, m_currentChatId);
+        writeMessageCacheFromModel(m_messageModel, m_currentChatId, &m_olderCacheLines);
     }
     m_messageModel->clear();
     m_seenMessageIds.clear();
     m_messageCount = 0;
+    m_olderLoadPending = false;
     emit messageCountChanged();
     m_historyRequested = false;
     requestHistoryFromBackend(m_currentChatId, true);
@@ -1655,6 +1702,7 @@ void ApplicationUI::onBackendFinished(int exitCode, QProcess::ExitStatus exitSta
     m_loadingChats = false;
     m_historyRequested = false;
     m_loadingHistory = false;
+    m_olderLoadPending = false;
     if (m_backendPollTimer) {
         m_backendPollTimer->stop();
     }

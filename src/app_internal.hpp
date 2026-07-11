@@ -35,6 +35,8 @@ extern const char *kExportLogPath;
 extern const char *kChatCachePath;
 extern const char *kAvatarSourceCachePath;
 extern const int kMaxAlbumItems;
+extern const int kMessageCacheTailRows;
+extern const int kOlderPageRows;
 
 // --- shared constants defined in app_auth.cpp ---
 extern const char *kBackendEventsPath;
@@ -93,12 +95,14 @@ bool appendForumTopicRowFromLine(ArrayDataModel *model, const QString &line);
 int loadChatCacheIntoModel(ArrayDataModel *model, QStringList *seenIds, QMap<QString, QString> *cacheLines,
         const QMap<QString, QString> *photoFileSources);
 void writeChatCacheLines(const QMap<QString, QString> &lines);
-void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId);
+void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId,
+        const QStringList *olderCacheLines = 0);
 bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
         QStringList *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources = 0,
         const QMap<QString, QString> *mediaFileSources = 0);
 int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStringList *seenIds,
-        const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources);
+        const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources,
+        QStringList *olderCacheLines = 0, int maxRows = 0);
 
 // --- shared helpers defined in app_auth.cpp ---
 QString backendProgramPath();

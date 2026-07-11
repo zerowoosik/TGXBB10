@@ -54,6 +54,7 @@ class ApplicationUI : public QObject
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(int messageCount READ messageCount NOTIFY messageCountChanged)
     Q_PROPERTY(int messageRevision READ messageRevision NOTIFY messageRevisionChanged)
+    Q_PROPERTY(int olderLoadTick READ olderLoadTick NOTIFY olderLoadTickChanged)
     Q_PROPERTY(int uiTick READ uiTick NOTIFY uiTickChanged)
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
     Q_PROPERTY(QString smsCodeRequestResult READ smsCodeRequestResult NOTIFY smsCodeRequestResultChanged)
@@ -99,6 +100,7 @@ public:
     Q_INVOKABLE void closeCurrentChat();
     Q_INVOKABLE void refreshCurrentChat();
     Q_INVOKABLE QString loadOlderMessages();
+    Q_INVOKABLE int olderLoadInserted() const;
     Q_INVOKABLE QString sendCurrentChatMessage(const QString &text);
     Q_INVOKABLE QString sendCurrentChatReply(const QString &replyToMessageId, const QString &text);
     Q_INVOKABLE QString editChatMessage(const QString &messageId, const QString &text);
@@ -173,6 +175,7 @@ public:
     QString statusText() const;
     int messageCount() const;
     int messageRevision() const;
+    int olderLoadTick() const;
     int uiTick() const;
     int searchResultCount() const;
     QString smsCodeRequestResult() const;
@@ -183,6 +186,7 @@ signals:
     void statusTextChanged();
     void messageCountChanged();
     void messageRevisionChanged();
+    void olderLoadTickChanged();
     void uiTickChanged();
     void smsCodeRequestResultChanged();
     void privateChatReady(const QString &chatId, const QString &title);
@@ -306,6 +310,13 @@ private:
     int m_messageCount;
     int m_messageRevision;
     int m_uiTick;
+    // Cached message lines for the current chat that are older than the
+    // model's oldest row (ascending); consumed 15 at a time on scroll-up.
+    QStringList m_olderCacheLines;
+    bool m_olderLoadPending;
+    int m_olderLoadAnchorCount;
+    int m_olderLoadTick;
+    int m_olderLoadInserted;
 };
 
 #endif /* ApplicationUI_HPP_ */
