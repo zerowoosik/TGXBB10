@@ -138,6 +138,7 @@ public:
     Q_INVOKABLE QString simplePushRegistrationStatus() const;
     Q_INVOKABLE void setSimplePushRegistrationStatus(const QString &status) const;
     Q_INVOKABLE QString registerSimplePushEndpoint(const QString &endpoint);
+    Q_INVOKABLE bool pushDaemonAppInstalled() const;
     Q_INVOKABLE void applyPushDaemonState();
     Q_INVOKABLE QString startWakeChannel();
     Q_INVOKABLE QString stopWakeChannel();

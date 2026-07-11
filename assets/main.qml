@@ -130,11 +130,14 @@ Page {
         }
     }
 
+    property bool pushDaemonAvailableMirror: true
+
     function reloadNotificationSettings() {
         notificationModeMirror = app.notificationMode()
         privatePushVpsUrlMirror = app.privatePushVpsUrl()
         wakeConnectionStateMirror = app.wakeConnectionState()
         lastTelegramSyncTimeMirror = app.lastTelegramSyncTime()
+        pushDaemonAvailableMirror = app.pushDaemonAppInstalled()
     }
 
     function notificationModeLabel(mode) {
@@ -6481,15 +6484,17 @@ Page {
 
                                 Label {
                                     text: (notificationModeMirror == "private_vps_push" ? "✓ " : "") + "개인 VPS 푸시"
-                                    textStyle.color: Color.White
+                                    textStyle.color: pushDaemonAvailableMirror ? Color.White : Color.create("#5a5a5a")
                                     textStyle.base: pretendardTextStyle.style
                                     textStyle.fontSize: FontSize.Small
                                     multiline: false
                                 }
 
                                 Label {
-                                    text: "개인 VPS 서버를 통해 앱이 꺼져 있어도 알림을 받습니다"
-                                    textStyle.color: Color.create("#8f8f8f")
+                                    text: pushDaemonAvailableMirror
+                                            ? "개인 VPS 서버를 통해 앱이 꺼져 있어도 알림을 받습니다"
+                                            : "이 기능을 쓰려면 'TGXBB10 Push' 헬퍼 앱을 먼저 설치하세요"
+                                    textStyle.color: pushDaemonAvailableMirror ? Color.create("#8f8f8f") : Color.create("#e17076")
                                     textStyle.base: pretendardTextStyle.style
                                     textStyle.fontSize: FontSize.XXSmall
                                     multiline: true
@@ -6501,8 +6506,13 @@ Page {
                                 pressedImageSource: "asset:///icons/transparent.png"
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 verticalAlignment: VerticalAlignment.Fill
+                                enabled: pushDaemonAvailableMirror
                                 onClicked: {
-                                    selectNotificationMode("private_vps_push")
+                                    if (pushDaemonAvailableMirror) {
+                                        selectNotificationMode("private_vps_push")
+                                    } else {
+                                        localStatus = "TGXBB10 Push 헬퍼 앱이 설치되어 있지 않습니다."
+                                    }
                                 }
                             }
                         }

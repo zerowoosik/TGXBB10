@@ -1265,6 +1265,17 @@ void ApplicationUI::onDeferredStartup()
     applyPushDaemonState();
 }
 
+bool ApplicationUI::pushDaemonAppInstalled() const
+{
+    // The wake daemon is a separate installed app (com.tgxbb10.pushd.*); VPS
+    // push can only work if it is present. /apps is world-readable, so a
+    // sandboxed app can check directly.
+    const QStringList matches = QDir(QString::fromLatin1("/apps"))
+            .entryList(QStringList() << QString::fromLatin1("com.tgxbb10.pushd*"),
+                    QDir::Dirs | QDir::NoDotAndDotDot);
+    return !matches.isEmpty();
+}
+
 void ApplicationUI::applyPushDaemonState()
 {
     // The wake daemon lives in its own installed app (com.tgxbb10.pushd) so it
@@ -1275,8 +1286,10 @@ void ApplicationUI::applyPushDaemonState()
     //   OFF -> remove the config; the daemon self-exits on its next poll cycle
     const QString configPath =
             QString::fromLatin1("/accounts/1000/shared/misc/TGXBB10/push_daemon.conf");
+    // Without the helper app there is nothing to run; treat as "off".
     const bool wantDaemon =
-            storedNotificationMode() == QString::fromLatin1("private_vps_push")
+            pushDaemonAppInstalled()
+            && storedNotificationMode() == QString::fromLatin1("private_vps_push")
             && privatePushPairingStatus() != QString::fromLatin1("unpaired");
 
     if (!wantDaemon) {
