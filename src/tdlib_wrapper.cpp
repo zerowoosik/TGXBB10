@@ -4282,19 +4282,26 @@ const char *kDaemonConfigPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.
 const char *kDaemonSpoolPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon_events.jsonl";
 const char *kDaemonLogPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.log";
 const char *kDaemonPidPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.pid";
+const char *kDaemonLockPath = "/accounts/1000/shared/misc/TGXBB10/push_daemon.lock";
 
-bool another_daemon_running()
+// Returns a held lock fd on success, or -1 if another instance owns the lock.
+// An exclusive fcntl lock is race-free even when navigator starts several
+// copies in the same second (the pid-file check alone was not).
+int acquire_daemon_lock()
 {
-    FILE *fp = fopen(kDaemonPidPath, "r");
-    if (!fp) {
-        return false;
+    const int fd = open(kDaemonLockPath, O_RDWR | O_CREAT, 0644);
+    if (fd < 0) {
+        return -1;
     }
-    long long pid = 0;
-    if (fscanf(fp, "%lld", &pid) != 1) {
-        pid = 0;
+    struct flock fl;
+    memset(&fl, 0, sizeof(fl));
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    if (fcntl(fd, F_SETLK, &fl) != 0) {
+        close(fd);
+        return -1;
     }
-    fclose(fp);
-    return pid > 0 && kill(static_cast<pid_t>(pid), 0) == 0;
+    return fd;
 }
 
 void daemon_log(const char *fmt, ...)
@@ -4404,14 +4411,14 @@ int run(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    if (another_daemon_running()) {
+    // Detach from the launching app's session first (the app spawns us via
+    // startDetached; a root shell cannot exec app binaries — pathtrust).
+    setsid();
+    const int lock_fd = acquire_daemon_lock();
+    if (lock_fd < 0) {
         fprintf(stderr, "push-daemon: already running\n");
         return 0;
     }
-    // Detach from the launching app's session so closing the UI app does not
-    // take the daemon down with it (the app spawns us via startDetached; a
-    // root shell cannot exec app binaries directly — pathtrust blocks it).
-    setsid();
     {
         FILE *pf = fopen(kDaemonPidPath, "w");
         if (pf) {
