@@ -86,6 +86,12 @@ Page {
     property int olderLoadAnchorCount: 0
     property int olderLoadTickMirror: app.olderLoadTick
     property bool messageAtEnd: true
+    // True once the view has actually reached the bottom after opening a
+    // chat. Before that, auto-scroll may force the view down; afterwards it
+    // may only follow while the user is still at the bottom — trackpad
+    // scrolling never fires onTouch, so streamed-in rows used to yank a
+    // reading user back to the newest message.
+    property bool chatBottomReached: false
     property bool enterSendsMessage: true
     property bool compactChatList: false
     property string pendingDestructiveAction: ""
@@ -192,6 +198,7 @@ Page {
             scrollNextMessageModelChange = false
             olderLoadPending = false
             olderLoadRetryPending = false
+            chatBottomReached = false
             emojiStripOpen = false
             cancelComposerContext()
             clearPendingAttachment()
@@ -1476,6 +1483,7 @@ Page {
             olderLoadPending = false
             olderLoadRetryPending = false
             messageAtEnd = true
+            chatBottomReached = false
             clearPendingAttachment()
             showMainMenu = false
             screen = "chat"
@@ -1504,6 +1512,7 @@ Page {
         olderLoadPending = false
         olderLoadRetryPending = false
         messageAtEnd = true
+        chatBottomReached = false
         clearPendingAttachment()
         showMainMenu = false
         screen = "chat"
@@ -1633,6 +1642,7 @@ Page {
             if (inChat && currentChatId.length > 0) {
                 scrollNextMessageModelChange = true
                 pendingOpenChatScrollPasses = 3
+                chatBottomReached = false
                 requestMessageScrollToBottom("authorized_open_chat", 8)
                 if (currentForumTopicId.length > 0) {
                     app.openChatTopic(currentChatId, currentChatTitle, currentForumTopicId)
@@ -1718,7 +1728,7 @@ Page {
         if (focusNextOutgoingMessage) {
             focusLatestOutgoingMessage()
             focusNextOutgoingMessage = false
-        } else if (scrollNextMessageModelChange) {
+        } else if (scrollNextMessageModelChange && (!chatBottomReached || messageAtEnd)) {
             requestMessageScrollToBottom("message_count", 6)
         } else if (messageAtEnd) {
             // Follow new incoming messages only when the user is already at
@@ -1735,7 +1745,9 @@ Page {
         }
         if (inChat && pendingOpenChatScrollPasses > 0) {
             pendingOpenChatScrollPasses = pendingOpenChatScrollPasses - 1
-            requestMessageScrollToBottom("message_revision", 8)
+            if (!chatBottomReached || messageAtEnd) {
+                requestMessageScrollToBottom("message_revision", 8)
+            }
         }
     }
 
@@ -4450,6 +4462,9 @@ Page {
 
                         onAtEndChanged: {
                             page.messageAtEnd = atEnd
+                            if (atEnd) {
+                                page.chatBottomReached = true
+                            }
                         }
                     }
                 ]
