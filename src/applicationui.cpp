@@ -1262,28 +1262,43 @@ void ApplicationUI::onDeferredStartup()
             && privatePushPairingStatus() != QString::fromLatin1("unpaired")) {
         startWakeChannel();
     }
-    maybeStartPushDaemon();
+    applyPushDaemonState();
 }
 
-void ApplicationUI::maybeStartPushDaemon()
+void ApplicationUI::applyPushDaemonState()
 {
-    // The headless daemon keeps long-polling the private VPS after the UI
-    // app is closed. Root shells cannot exec app binaries (pathtrust), so
-    // the app itself spawns the daemon detached; the daemon setsid()s and
-    // refuses to double-start via its pid file.
-    if (!QFile::exists(QString::fromLatin1("/accounts/1000/shared/misc/TGXBB10/push_daemon.conf"))) {
+    // The wake daemon lives in its own installed app (com.tgxbb10.pushd) so it
+    // survives this UI app being closed — a child process would die with our
+    // sandbox. We can't exec or kill another app from here, so control is:
+    //   ON  -> config written by startWakeChannel + invoke the daemon app
+    //          (the daemon's fcntl lock makes a duplicate invoke a no-op)
+    //   OFF -> remove the config; the daemon self-exits on its next poll cycle
+    const QString configPath =
+            QString::fromLatin1("/accounts/1000/shared/misc/TGXBB10/push_daemon.conf");
+    const bool wantDaemon =
+            storedNotificationMode() == QString::fromLatin1("private_vps_push")
+            && privatePushPairingStatus() != QString::fromLatin1("unpaired");
+
+    if (!wantDaemon) {
+        if (QFile::exists(configPath)) {
+            QFile::remove(configPath);
+            appendLog(QString::fromLatin1("push.daemon disabled: config removed, daemon will self-exit"));
+        }
         return;
     }
-    const QString wrapperPath = QDir::currentPath()
-            + QString::fromLatin1("/app/native/gcc9-runtime/tdlib_wrapper");
-    if (!QFile::exists(wrapperPath)) {
-        appendLog(QString::fromLatin1("push.daemon spawn skipped: wrapper missing"));
+
+    if (!QFile::exists(configPath)) {
+        appendLog(QString::fromLatin1("push.daemon invoke skipped: config missing (pair first)"));
         return;
     }
-    const bool started = QProcess::startDetached(wrapperPath,
-            QStringList() << QString::fromLatin1("--push-daemon"));
-    appendLog(QString::fromLatin1("push.daemon spawn %1")
-            .arg(started ? QString::fromLatin1("ok") : QString::fromLatin1("failed")));
+
+    static bb::system::InvokeManager pushInvokeManager;
+    bb::system::InvokeRequest request;
+    request.setTarget(QString::fromLatin1("com.tgxbb10.pushd"));
+    request.setAction(QString::fromLatin1("bb.action.START"));
+    request.setMimeType(QString::fromLatin1("application/vnd.tgxbb10.pushd"));
+    pushInvokeManager.invoke(request);
+    appendLog(QString::fromLatin1("push.daemon invoke sent (com.tgxbb10.pushd)"));
 }
 
 void ApplicationUI::setBackendPollInterval(int intervalMs)

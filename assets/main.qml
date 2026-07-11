@@ -151,6 +151,9 @@ Page {
             vpsUrlPrompt.inputField.defaultText = app.privatePushVpsUrl()
             vpsUrlPrompt.show()
         }
+        // start the wake daemon when VPS push is chosen, or stop it (config
+        // removed → daemon self-exits) when switching to any other mode
+        app.applyPushDaemonState()
     }
 
     function showMain() {

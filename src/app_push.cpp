@@ -1041,6 +1041,8 @@ QString ApplicationUI::startWakeChannel()
             .arg(urlSummary(wakeUrl), maskedDeviceId(deviceId))
             .arg(privatePushHeartbeatSeconds()));
     beginWakePoll();
+    // config is now on disk; launch the standalone survive-close daemon app
+    applyPushDaemonState();
     return QString::fromLatin1("Wake channel started with HTTPS long-poll fallback");
 }
 

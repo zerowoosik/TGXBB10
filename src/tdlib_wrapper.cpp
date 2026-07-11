@@ -4324,6 +4324,16 @@ void daemon_log(const char *fmt, ...)
     fclose(fp);
 }
 
+bool config_file_exists()
+{
+    FILE *fp = fopen(kDaemonConfigPath, "r");
+    if (!fp) {
+        return false;
+    }
+    fclose(fp);
+    return true;
+}
+
 bool load_daemon_config(DaemonConfig *config)
 {
     FILE *fp = fopen(kDaemonConfigPath, "r");
@@ -4446,6 +4456,13 @@ int run(int argc, char **argv)
 
     int consecutive_failures = 0;
     for (;;) {
+        // The main app removes push_daemon.conf when the user turns VPS push
+        // off; self-exit so a stale daemon never lingers after the feature is
+        // disabled. (config_file_exists is cheap; checked once per poll cycle.)
+        if (!config_file_exists()) {
+            daemon_log("config removed; VPS push disabled — daemon exiting");
+            break;
+        }
         int status = 0;
         const std::string body = http_get(url, config.device_id, config.secret,
                 config.poll_timeout_seconds, &status);

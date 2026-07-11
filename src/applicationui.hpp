@@ -138,6 +138,7 @@ public:
     Q_INVOKABLE QString simplePushRegistrationStatus() const;
     Q_INVOKABLE void setSimplePushRegistrationStatus(const QString &status) const;
     Q_INVOKABLE QString registerSimplePushEndpoint(const QString &endpoint);
+    Q_INVOKABLE void applyPushDaemonState();
     Q_INVOKABLE QString startWakeChannel();
     Q_INVOKABLE QString stopWakeChannel();
     Q_INVOKABLE QString simulateTelegramWake(const QString &mockWakeJson);
@@ -236,7 +237,6 @@ private:
     void markCurrentChatRead();
     void markCurrentChatReadAtMessage(const QString &messageId);
     void removeChatFromList(const QString &chatId);
-    void maybeStartPushDaemon();
     QString sendCurrentChatLocalMedia(const QString &pathOrSource, const QString &caption,
             const QString &commandName, const QString &busyMessage);
 

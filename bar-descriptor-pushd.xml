@@ -34,6 +34,15 @@
     <permission>run_when_backgrounded</permission>
     <permission>post_notification</permission>
 
+    <invoke-target id="com.tgxbb10.pushd">
+        <invoke-target-type>application</invoke-target-type>
+        <invoke-target-name>TGXBB10 Push</invoke-target-name>
+        <filter>
+            <action>bb.action.START</action>
+            <mime-type>application/vnd.tgxbb10.pushd</mime-type>
+        </filter>
+    </invoke-target>
+
     <env var="TGXBB10_ROLE" value="push-daemon"/>
     <env var="LD_LIBRARY_PATH" value="app/native/gcc9-runtime/tdlib-gcc9/lib:app/native:/usr/lib/qt4/lib"/>
 </qnx>
