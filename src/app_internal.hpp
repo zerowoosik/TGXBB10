@@ -47,6 +47,8 @@ bool ensureAppDataDir(QString *error);
 void ensureLogDir();
 void appendLogPath(const char *path, const QString &line);
 void appendLog(const QString &line);
+void closeAppLogFiles();
+bool uiTraceEnabled();
 bool removePathRecursively(const QString &path);
 QString jsonStringValue(const QString &line, const QString &key);
 qint64 jsonIntegerValue(const QString &line, const QString &key, bool *ok);
@@ -59,6 +61,7 @@ QString messageRowSenderKey(const QVariantMap &row);
 QString debugBoolText(bool value);
 #endif
 void updateMessageGroupMarkers(ArrayDataModel *model);
+void updateMessageGroupMarkersAround(ArrayDataModel *model, int index);
 bool isChatEventLine(const QString &line);
 bool isMessageEventLine(const QString &line);
 QString chatEventIdText(const QString &line);

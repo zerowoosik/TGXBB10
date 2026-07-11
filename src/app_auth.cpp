@@ -394,6 +394,7 @@ QString backendProgramName(const QString &programPath)
 void resetLogs()
 {
     ensureLogDir();
+    closeAppLogFiles();
     QFile::remove(QString::fromLatin1(kLogPath));
     QFile::remove(QString::fromLatin1(kExportLogPath));
     QFile::remove(QString::fromLatin1(kBackendEventsPath));

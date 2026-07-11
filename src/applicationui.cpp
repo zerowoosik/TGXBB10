@@ -1157,7 +1157,9 @@ void ApplicationUI::logUiEvent(const QString &message)
 #ifdef QT_NO_DEBUG
     Q_UNUSED(message);
 #else
-    appendLog(QString::fromLatin1("UI_EVENT %1").arg(message.left(512)));
+    if (uiTraceEnabled()) {
+        appendLog(QString::fromLatin1("UI_EVENT %1").arg(message.left(512)));
+    }
 #endif
 }
 

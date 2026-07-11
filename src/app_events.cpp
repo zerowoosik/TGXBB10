@@ -107,6 +107,12 @@ QString debugSourceExists(const QVariantMap &row, const QString &key)
 
 void appendMessageLayoutLog(ArrayDataModel *model, const QString &reason)
 {
+    if (!uiTraceEnabled()) {
+        // The full dump below stats the filesystem several times per row and
+        // writes one huge log line per message — far too slow to run on every
+        // history_end unless explicitly tracing.
+        return;
+    }
     appendLog(QString::fromLatin1("MSG_LAYOUT_BEGIN reason=%1 rows=%2")
             .arg(reason)
             .arg(model ? model->size() : 0));
@@ -281,11 +287,13 @@ void updateMessageAvatarSource(ArrayDataModel *model, const QString &photoSmallI
             continue;
         }
 #ifndef QT_NO_DEBUG
-        appendLog(QString::fromLatin1("MSG_AVATAR_APPLY row=%1 id=%2 senderKey=%3 photoId=%4")
-                .arg(i)
-                .arg(row.value(QString::fromLatin1("messageId")).toString())
-                .arg(messageRowSenderKey(row))
-                .arg(photoSmallId));
+        if (uiTraceEnabled()) {
+            appendLog(QString::fromLatin1("MSG_AVATAR_APPLY row=%1 id=%2 senderKey=%3 photoId=%4")
+                    .arg(i)
+                    .arg(row.value(QString::fromLatin1("messageId")).toString())
+                    .arg(messageRowSenderKey(row))
+                    .arg(photoSmallId));
+        }
 #endif
         row.insert(QString::fromLatin1("senderAvatarSource"), avatarSource);
         model->replace(i, QVariant(row));

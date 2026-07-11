@@ -1665,12 +1665,16 @@ void emit_event(const std::string &line)
     }
     // Nudge the app over stdout so its readyRead slot polls the events file
     // immediately instead of waiting for the next timer tick (idle polling
-    // is 1.5s foreground / 5s background). Rate-limited to once per second;
-    // once the app sees events it switches back to the 300ms active pace.
-    static time_t last_nudge = 0;
-    const time_t now = time(0);
-    if (now != last_nudge) {
-        last_nudge = now;
+    // is 1.5s foreground / 5s background). Rate-limited to 200ms — the write
+    // is 4 bytes, and the old 1s limit made the second event of a burst wait
+    // up to a full idle poll interval before appearing on screen.
+    static long long last_nudge_ms = 0;
+    struct timespec nudge_now;
+    clock_gettime(CLOCK_MONOTONIC, &nudge_now);
+    const long long now_ms = static_cast<long long>(nudge_now.tv_sec) * 1000
+            + nudge_now.tv_nsec / 1000000;
+    if (now_ms - last_nudge_ms >= 200 || last_nudge_ms == 0) {
+        last_nudge_ms = now_ms;
         write(STDOUT_FILENO, "EVT\n", 4);
     }
 }

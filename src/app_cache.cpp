@@ -188,23 +188,27 @@ bool messageRowComesAfter(const QVariantMap &existing, const QVariantMap &row)
     return false;
 }
 
-void insertMessageRowChronological(ArrayDataModel *model, const QVariantMap &row)
+int insertMessageRowChronological(ArrayDataModel *model, const QVariantMap &row)
 {
     if (!model) {
-        return;
+        return 0;
     }
 
-    int insertAt = model->size();
-    for (int i = 0; i < model->size(); ++i) {
-        QVariantList indexPath;
-        indexPath << i;
-        const QVariantMap existing = model->data(indexPath).toMap();
-        if (messageRowComesAfter(existing, row)) {
-            insertAt = i;
-            break;
+    // The model is kept sorted by (date, id), so binary-search the insertion
+    // point (first row that sorts after the new one) instead of the previous
+    // full forward scan — history loads insert one row at a time.
+    int lo = 0;
+    int hi = model->size();
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (messageRowComesAfter(model->value(mid).toMap(), row)) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
         }
     }
-    model->insert(insertAt, QVariant(row));
+    model->insert(lo, QVariant(row));
+    return lo;
 }
 
 int newestChatInsertIndex(ArrayDataModel *model, qint64 rowDate)
@@ -1084,9 +1088,14 @@ bool ensureAppDataDir(QString *error)
 
 void ensureLogDir()
 {
+    static bool done = false;
+    if (done) {
+        return;
+    }
     QString ignoredError;
     ensureAppDataDir(&ignoredError);
     QDir().mkpath(QString::fromLatin1(kExportLogDir));
+    done = true;
 }
 
 void appendLogPath(const char *path, const QString &line)
@@ -1102,11 +1111,57 @@ void appendLogPath(const char *path, const QString &line)
     file.flush();
 }
 
+namespace {
+QFile *g_appLogFile = 0;
+QFile *g_exportLogFile = 0;
+
+// Everything runs on the UI thread, so per-line open/close of both log files
+// was a measurable stall during history loads. Keep the handles open instead;
+// resetLogs() calls closeAppLogFiles() before it unlinks the files.
+void appendLogToOpenFile(QFile **slot, const char *path, const QByteArray &utf8Line)
+{
+    if (!*slot) {
+        *slot = new QFile(QString::fromLatin1(path));
+    }
+    if (!(*slot)->isOpen()
+            && !(*slot)->open(QIODevice::Append | QIODevice::Text)) {
+        return;
+    }
+    (*slot)->write(utf8Line);
+    (*slot)->write("\n", 1);
+    (*slot)->flush();
+}
+}
+
+void closeAppLogFiles()
+{
+    if (g_appLogFile && g_appLogFile->isOpen()) {
+        g_appLogFile->close();
+    }
+    if (g_exportLogFile && g_exportLogFile->isOpen()) {
+        g_exportLogFile->close();
+    }
+}
+
+bool uiTraceEnabled()
+{
+    // touch /accounts/1000/shared/misc/TGXBB10/ui_trace.on (and relaunch the
+    // app) to re-enable the per-row MSG_*/UI_EVENT debug logs; they cost
+    // hundreds of writes per chat open, so they are off by default.
+    static int cached = -1;
+    if (cached < 0) {
+        cached = QFile::exists(QString::fromLatin1(kLogDir)
+                + QString::fromLatin1("/ui_trace.on")) ? 1 : 0;
+    }
+    return cached == 1;
+}
+
 void appendLog(const QString &line)
 {
     ensureLogDir();
-    appendLogPath(kLogPath, line);
-    appendLogPath(kExportLogPath, line);
+    const QByteArray utf8Line = line.toUtf8();
+    appendLogToOpenFile(&g_appLogFile, kLogPath, utf8Line);
+    appendLogToOpenFile(&g_exportLogFile, kExportLogPath, utf8Line);
 }
 
 bool removePathRecursively(const QString &path)
@@ -1267,6 +1322,40 @@ QString debugBoolText(bool value)
 }
 
 #endif
+namespace {
+void applyMessageGroupMarkerAt(ArrayDataModel *model, int i)
+{
+    QVariantMap row = model->value(i).toMap();
+    const bool outgoing = row.value(QString::fromLatin1("outgoing")).toBool();
+    const bool showSenderName = !outgoing
+            && !row.value(QString::fromLatin1("sender")).toString().trimmed().isEmpty();
+    bool showAvatar = !outgoing;
+    if (showAvatar && i + 1 < model->size()) {
+        const QVariantMap next = model->value(i + 1).toMap();
+        const bool nextOutgoing = next.value(QString::fromLatin1("outgoing")).toBool();
+        showAvatar = nextOutgoing || messageRowSenderKey(next) != messageRowSenderKey(row);
+    }
+
+    if (row.value(QString::fromLatin1("showSenderAvatar")).toBool() == showAvatar
+            && row.value(QString::fromLatin1("showSenderName")).toBool() == showSenderName) {
+        return;
+    }
+#ifndef QT_NO_DEBUG
+    if (uiTraceEnabled()) {
+        appendLog(QString::fromLatin1("MSG_MARKER row=%1 id=%2 senderKey=%3 showName=%4 showAvatar=%5")
+                .arg(i)
+                .arg(row.value(QString::fromLatin1("messageId")).toString())
+                .arg(messageRowSenderKey(row))
+                .arg(debugBoolText(showSenderName))
+                .arg(debugBoolText(showAvatar)));
+    }
+#endif
+    row.insert(QString::fromLatin1("showSenderAvatar"), showAvatar);
+    row.insert(QString::fromLatin1("showSenderName"), showSenderName);
+    model->replace(i, QVariant(row));
+}
+}
+
 void updateMessageGroupMarkers(ArrayDataModel *model)
 {
     if (!model) {
@@ -1274,32 +1363,23 @@ void updateMessageGroupMarkers(ArrayDataModel *model)
     }
 
     for (int i = 0; i < model->size(); ++i) {
-        QVariantMap row = model->value(i).toMap();
-        const bool outgoing = row.value(QString::fromLatin1("outgoing")).toBool();
-        const bool showSenderName = !outgoing
-                && !row.value(QString::fromLatin1("sender")).toString().trimmed().isEmpty();
-        bool showAvatar = !outgoing;
-        if (showAvatar && i + 1 < model->size()) {
-            const QVariantMap next = model->value(i + 1).toMap();
-            const bool nextOutgoing = next.value(QString::fromLatin1("outgoing")).toBool();
-            showAvatar = nextOutgoing || messageRowSenderKey(next) != messageRowSenderKey(row);
-        }
+        applyMessageGroupMarkerAt(model, i);
+    }
+}
 
-        if (row.value(QString::fromLatin1("showSenderAvatar")).toBool() == showAvatar
-                && row.value(QString::fromLatin1("showSenderName")).toBool() == showSenderName) {
-            continue;
+void updateMessageGroupMarkersAround(ArrayDataModel *model, int index)
+{
+    if (!model) {
+        return;
+    }
+
+    // A row's markers depend only on itself and the row after it, so an
+    // insertion at `index` can only change rows index-1 and index. The full
+    // recompute above stays for bulk edits (deletes, sender renames).
+    for (int i = index - 1; i <= index; ++i) {
+        if (i >= 0 && i < model->size()) {
+            applyMessageGroupMarkerAt(model, i);
         }
-#ifndef QT_NO_DEBUG
-        appendLog(QString::fromLatin1("MSG_MARKER row=%1 id=%2 senderKey=%3 showName=%4 showAvatar=%5")
-                .arg(i)
-                .arg(row.value(QString::fromLatin1("messageId")).toString())
-                .arg(messageRowSenderKey(row))
-                .arg(debugBoolText(showSenderName))
-                .arg(debugBoolText(showAvatar)));
-#endif
-        row.insert(QString::fromLatin1("showSenderAvatar"), showAvatar);
-        row.insert(QString::fromLatin1("showSenderName"), showSenderName);
-        model->replace(i, QVariant(row));
     }
 }
 
@@ -2117,14 +2197,16 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     readCachedAlbumFields(&row, line);
 
 #ifndef QT_NO_DEBUG
-    appendLog(QString::fromLatin1("MSG_ROW_PARSE id=%1 date=%2 out=%3 senderKey=%4 sender=\"%5\" photoId=%6 chronological=%7")
-            .arg(messageIdText)
-            .arg(dateOk ? date : 0)
-            .arg(debugBoolText(outgoing))
-            .arg(senderKey)
-            .arg(sender.left(80))
-            .arg(senderPhotoSmallIdText)
-            .arg(debugBoolText(chronological)));
+    if (uiTraceEnabled()) {
+        appendLog(QString::fromLatin1("MSG_ROW_PARSE id=%1 date=%2 out=%3 senderKey=%4 sender=\"%5\" photoId=%6 chronological=%7")
+                .arg(messageIdText)
+                .arg(dateOk ? date : 0)
+                .arg(debugBoolText(outgoing))
+                .arg(senderKey)
+                .arg(sender.left(80))
+                .arg(senderPhotoSmallIdText)
+                .arg(debugBoolText(chronological)));
+    }
 #endif
 
     if (replacePendingOutgoingDuplicate(model, row)) {
@@ -2139,13 +2221,15 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
         return false;
     }
 
+    int insertedAt;
     if (chronological) {
-        insertMessageRowChronological(model, row);
+        insertedAt = insertMessageRowChronological(model, row);
     } else {
+        insertedAt = model->size();
         model->append(QVariant(row));
     }
     appendSeenMessageIdsForRow(seenIds, row);
-    updateMessageGroupMarkers(model);
+    updateMessageGroupMarkersAround(model, insertedAt);
     return true;
 }
 
