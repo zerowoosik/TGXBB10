@@ -4659,7 +4659,7 @@ Page {
                     topMargin: 8
                     text: groupPickSummary.length > 0
                             ? groupPickSummary
-                            : "아래 연락처를 눌러 멤버를 추가하거나 다시 눌러 제외하세요."
+                            : "아래 연락처를 눌러 멤버를 추가하거나 다시 눌러 제외하세요. 멤버 없이 나 혼자인 그룹도 만들 수 있습니다."
                     multiline: true
                     textStyle.color: Color.create("#8fb8e8")
                     textStyle.base: pretendardTextStyle.style

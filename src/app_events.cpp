@@ -888,6 +888,13 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"message_send_failed\""))) {
+            const QString error = jsonStringValue(line, QString::fromLatin1("error"));
+            setStatusText(QString::fromUtf8("메시지 전송 실패: %1")
+                    .arg(error.isEmpty() ? QString::fromUtf8("알 수 없는 오류") : error.left(120)));
+            continue;
+        }
+
         if (line.contains(QString::fromLatin1("\"type\":\"self\""))) {
             bool idOk = false;
             const qint64 id = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);

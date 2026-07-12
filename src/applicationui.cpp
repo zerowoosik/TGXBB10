@@ -330,7 +330,7 @@ ApplicationUI::ApplicationUI() :
     connect(Application::instance(), SIGNAL(thumbnail()), this, SLOT(onAppThumbnail()));
     connect(Application::instance(), SIGNAL(fullscreen()), this, SLOT(onAppFullscreen()));
 
-    appendMenuItem(m_mainMenuModel, "새로운 대화", "대화·그룹·채널·비밀 대화", "asset:///icons/compose.png", "new_chat");
+    appendMenuItem(m_mainMenuModel, "새로운 대화", "대화·그룹·채널·비밀 대화", "asset:///icons/new_chat.png", "new_chat");
     appendMenuItem(m_mainMenuModel, "대화", "모든 대화", "asset:///icons/chat.png", "chats");
     appendMenuItem(m_mainMenuModel, "연락처", "텔레그램 연락처", "asset:///icons/contacts.png", "contacts");
     appendMenuItem(m_mainMenuModel, "설정", "알림 및 계정", "asset:///icons/settings.png", "settings");
@@ -757,15 +757,14 @@ QString ApplicationUI::createGroupChat(const QString &title, const QStringList &
             cleanIds.append(id);
         }
     }
-    if (cleanIds.isEmpty()) {
-        return QString::fromUtf8("멤버를 한 명 이상 선택해 주세요.");
-    }
     if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
         return QString::fromUtf8("텔레그램에 연결 중입니다...");
     }
-    const QString command = QString("create_group64 %1 %2\n")
-            .arg(QString::fromLatin1(trimmed.toUtf8().toBase64().constData()),
-                    cleanIds.join(QString::fromLatin1(",")));
+    // No members is fine — the wrapper creates a member-less supergroup then.
+    const QString encodedTitle = QString::fromLatin1(trimmed.toUtf8().toBase64().constData());
+    const QString command = cleanIds.isEmpty()
+            ? QString("create_group64 %1\n").arg(encodedTitle)
+            : QString("create_group64 %1 %2\n").arg(encodedTitle, cleanIds.join(QString::fromLatin1(",")));
     m_backend->write(command.toLocal8Bit());
     appendLog(QString("async send command: create_group64 members=%1").arg(cleanIds.count()));
     return QString::fromUtf8("그룹을 만드는 중입니다...");

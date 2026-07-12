@@ -2480,6 +2480,11 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                     + "\",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 12, "create_chat:") == 0) {
             emit_event("{\"type\":\"chat_create_error\",\"message\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 5, "send:") == 0) {
+            // Direct sendMessage rejections (e.g. a secret chat still waiting
+            // for the peer to accept) never produce updateMessageSendFailed.
+            emit_event("{\"type\":\"message_send_failed\",\"chat_id\":" + extra.substr(5)
+                    + ",\"id\":0,\"error\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 7, "delete:") == 0) {
             emit_event("{\"type\":\"delete_error\",\"chat_id\":0,\"message\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 6, "react:") == 0) {
@@ -2823,7 +2828,19 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
             remember_chat_last_from_chat(state, json);
             // Row for the chat list, then the same private_chat event the
             // open_user flow uses so the client opens the new chat.
-            emit_event(chat_event(json));
+            std::string row_event = chat_event(json);
+            // A just-created chat has no last message yet (last_date 0), which
+            // would sort it to the bottom of the list where it looks missing —
+            // secret chats stay message-less until the peer accepts. Stamp the
+            // row with "now" so it surfaces at the top.
+            const std::string zero_date = "\"last_date\":0,";
+            const size_t date_pos = row_event.find(zero_date);
+            if (date_pos != std::string::npos) {
+                row_event = row_event.substr(0, date_pos)
+                        + "\"last_date\":" + std::to_string(static_cast<long long>(time(0))) + ","
+                        + row_event.substr(date_pos + zero_date.size());
+            }
+            emit_event(row_event);
             bool ok = false;
             const long long chat_id = json_integer_value(json, "id", &ok);
             if (ok && chat_id != 0) {
@@ -3332,24 +3349,41 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         td_send_json(api, client, "{\"@type\":\"createPrivateChat\",\"user_id\":" + parts[1]
                 + ",\"force\":false,\"@extra\":\"open_user:" + parts[1] + "\"}");
         write_stdout_line("OK open_user");
-    } else if (cmd == "create_group64" && parts.size() >= 3) {
+    } else if (cmd == "create_group64" && parts.size() >= 2) {
         std::string title;
         if (!base64_decode(parts[1], &title)) {
             write_stdout_line("ERR create_group64 bad_base64");
             return;
         }
-        const std::vector<std::string> ids = split_char(parts[2], ',');
-        std::string id_list = "[";
-        for (size_t i = 0; i < ids.size(); ++i) {
-            if (i > 0) {
-                id_list += ",";
+        std::vector<long long> member_ids;
+        if (parts.size() >= 3) {
+            const std::vector<std::string> ids = split_char(parts[2], ',');
+            for (size_t i = 0; i < ids.size(); ++i) {
+                const long long member = atoll(ids[i].c_str());
+                if (member != 0) {
+                    member_ids.push_back(member);
+                }
             }
-            id_list += std::to_string(atoll(ids[i].c_str()));
         }
-        id_list += "]";
-        td_send_json(api, client, "{\"@type\":\"createNewBasicGroupChat\",\"user_ids\":" + id_list
-                + ",\"title\":\"" + json_escape(title)
-                + "\",\"message_auto_delete_time\":0,\"@extra\":\"create_chat:group\"}");
+        if (member_ids.empty()) {
+            // Basic groups need at least one member; a member-less group is
+            // created as a plain (non-channel) supergroup instead.
+            td_send_json(api, client, "{\"@type\":\"createNewSupergroupChat\",\"title\":\"" + json_escape(title)
+                    + "\",\"is_forum\":false,\"is_channel\":false,\"description\":\"\",\"location\":null"
+                    + ",\"message_auto_delete_time\":0,\"for_import\":false,\"@extra\":\"create_chat:group\"}");
+        } else {
+            std::string id_list = "[";
+            for (size_t i = 0; i < member_ids.size(); ++i) {
+                if (i > 0) {
+                    id_list += ",";
+                }
+                id_list += std::to_string(member_ids[i]);
+            }
+            id_list += "]";
+            td_send_json(api, client, "{\"@type\":\"createNewBasicGroupChat\",\"user_ids\":" + id_list
+                    + ",\"title\":\"" + json_escape(title)
+                    + "\",\"message_auto_delete_time\":0,\"@extra\":\"create_chat:group\"}");
+        }
         write_stdout_line("OK create_group64");
     } else if (cmd == "create_channel64" && parts.size() >= 2) {
         std::string title;
