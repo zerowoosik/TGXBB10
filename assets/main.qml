@@ -1656,6 +1656,12 @@ Page {
             openChatRow({ chatId: "" + chatId, title: title ? title : "",
                     chatType: chatType && chatType.length > 0 ? chatType : "private" })
         })
+        app.toastRequested.connect(function(message) {
+            if (message && message.length > 0) {
+                errorToast.body = message
+                errorToast.show()
+            }
+        })
     }
 
     onAuthorizedChanged: {
@@ -1884,6 +1890,10 @@ Page {
         SystemToast {
             id: comingSoonToast
             body: "추후 지원될 기능입니다."
+        },
+        SystemToast {
+            id: errorToast
+            body: ""
         },
         SystemToast {
             id: contactSyncToast

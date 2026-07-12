@@ -44,6 +44,9 @@ std::map<long long, std::string> g_user_display_names;
 std::map<long long, long long> g_user_photo_small_ids;
 std::set<long long> g_deleted_user_ids;
 std::set<long long> g_forum_supergroup_ids;
+// secret_chat_id -> chat_id, filled from chat objects so updateSecretChat
+// events can be attributed to the chat the client knows.
+std::map<long long, long long> g_secret_chat_ids;
 long long g_self_user_id = 0;
 std::map<long long, std::string> g_chat_display_names;
 std::map<long long, long long> g_chat_photo_small_ids;
@@ -1508,6 +1511,13 @@ std::string chat_event(const std::string &chat)
     const std::string chat_type = json_string_value(type_obj, "@type");
     const bool is_private = chat_type == "chatTypePrivate" || chat_type == "chatTypeSecret";
     const long long peer_user_id = is_private ? json_integer_value(type_obj, "user_id", &ok) : 0;
+    if (chat_type == "chatTypeSecret") {
+        bool scOk = false;
+        const long long secret_chat_id = json_integer_value(type_obj, "secret_chat_id", &scOk);
+        if (scOk && secret_chat_id != 0 && id != 0) {
+            g_secret_chat_ids[secret_chat_id] = id;
+        }
+    }
     // A private chat whose user has deleted their account comes back with an
     // empty title from TDLib; surface it as "탈퇴한 회원" with an X avatar
     // rather than the misleading "Telegram" fallback.
@@ -2621,6 +2631,25 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
             request_sender_details_for_message(api, client, message);
             request_reply_preview_for_message(api, client, message);
             emit_event(make_message_event(message, "message_new"));
+        }
+        return;
+    }
+
+    if (type == "updateSecretChat") {
+        const std::string secret_chat = json_object_value(json, "secret_chat");
+        bool scOk = false;
+        const long long secret_chat_id = json_integer_value(secret_chat, "id", &scOk);
+        const std::string state_type =
+                json_string_value(json_object_value(secret_chat, "state"), "@type");
+        if (scOk && secret_chat_id != 0 && !state_type.empty()) {
+            long long chat_id = 0;
+            std::map<long long, long long>::const_iterator it = g_secret_chat_ids.find(secret_chat_id);
+            if (it != g_secret_chat_ids.end()) {
+                chat_id = it->second;
+            }
+            emit_event("{\"type\":\"secret_chat_state\",\"secret_chat_id\":" + std::to_string(secret_chat_id)
+                    + ",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"state\":\"" + json_escape(state_type) + "\"}");
         }
         return;
     }

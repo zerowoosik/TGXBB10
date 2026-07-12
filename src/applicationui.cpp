@@ -907,6 +907,10 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     m_currentForumTopicId.clear();
     m_currentPeerDetail.clear();
     m_peerBaseDetail.clear();
+    if (m_secretChatStateLabels.contains(m_currentChatId)) {
+        m_peerBaseDetail = m_secretChatStateLabels.value(m_currentChatId);
+        m_currentPeerDetail = m_peerBaseDetail;
+    }
     m_peerTyping = false;
     if (m_typingResetTimer) {
         m_typingResetTimer->stop();

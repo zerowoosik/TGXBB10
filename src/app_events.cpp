@@ -884,14 +884,53 @@ void ApplicationUI::handleBackendEvents(const QString &text)
 
         if (line.contains(QString::fromLatin1("\"type\":\"chat_create_error\""))) {
             const QString message = jsonStringValue(line, QString::fromLatin1("message"));
-            setStatusText(QString::fromUtf8("대화방 생성 실패: %1").arg(message.left(120)));
+            const QString text = QString::fromUtf8("대화방 생성 실패: %1").arg(message.left(120));
+            setStatusText(text);
+            emit toastRequested(text);
             continue;
         }
 
         if (line.contains(QString::fromLatin1("\"type\":\"message_send_failed\""))) {
             const QString error = jsonStringValue(line, QString::fromLatin1("error"));
-            setStatusText(QString::fromUtf8("메시지 전송 실패: %1")
-                    .arg(error.isEmpty() ? QString::fromUtf8("알 수 없는 오류") : error.left(120)));
+            QString text = QString::fromUtf8("메시지 전송 실패: %1")
+                    .arg(error.isEmpty() ? QString::fromUtf8("알 수 없는 오류") : error.left(120));
+            const QString lowered = error.toLower();
+            if (lowered.contains(QString::fromLatin1("not accessible"))
+                    || lowered.contains(QString::fromLatin1("not ready"))
+                    || lowered.contains(QString::fromLatin1("secret"))) {
+                text += QString::fromUtf8(" — 상대가 비밀 대화를 수락하기 전에는 보낼 수 없습니다.");
+            }
+            setStatusText(text);
+            emit toastRequested(text);
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"secret_chat_state\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            const QString state = jsonStringValue(line, QString::fromLatin1("state"));
+            QString label;
+            if (state == QString::fromLatin1("secretChatStatePending")) {
+                label = QString::fromUtf8("비밀 대화 · 상대 수락 대기 중");
+            } else if (state == QString::fromLatin1("secretChatStateReady")) {
+                label = QString::fromUtf8("비밀 대화 · 연결됨");
+            } else if (state == QString::fromLatin1("secretChatStateClosed")) {
+                label = QString::fromUtf8("비밀 대화 · 종료됨");
+            }
+            if (chatOk && chatId != 0 && !label.isEmpty()) {
+                m_secretChatStateLabels.insert(QString::number(chatId), label);
+            }
+            if (chatOk && chatId != 0 && QString::number(chatId) == m_currentChatId && !label.isEmpty()) {
+                m_peerBaseDetail = label;
+                if (!m_peerTyping) {
+                    m_currentPeerDetail = m_peerBaseDetail;
+                    emit currentPeerDetailChanged();
+                }
+            }
+            if (state == QString::fromLatin1("secretChatStateReady")) {
+                emit toastRequested(QString::fromUtf8("비밀 대화가 연결되었습니다. 이제 메시지를 보낼 수 있습니다."));
+            }
+            appendLog(QString::fromLatin1("secret chat state chat=%1 state=%2").arg(chatId).arg(state));
             continue;
         }
 

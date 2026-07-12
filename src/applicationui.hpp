@@ -193,6 +193,7 @@ signals:
     void uiTickChanged();
     void smsCodeRequestResultChanged();
     void privateChatReady(const QString &chatId, const QString &title, const QString &chatType);
+    void toastRequested(const QString &message);
     void selfInfoChanged();
     void currentPeerDetailChanged();
     void searchResultsChanged();
@@ -316,6 +317,9 @@ private:
     // Cached message lines for the current chat that are older than the
     // model's oldest row (ascending); consumed 15 at a time on scroll-up.
     QStringList m_olderCacheLines;
+    // chatId -> "비밀 대화 · ..." label from secret_chat_state events, so the
+    // header shows the state even when the chat is opened later.
+    QMap<QString, QString> m_secretChatStateLabels;
     bool m_olderLoadPending;
     int m_olderLoadAnchorCount;
     int m_olderLoadTick;
