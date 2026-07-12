@@ -1588,6 +1588,23 @@ std::string chat_event(const std::string &chat)
     return out;
 }
 
+// A chat row without a last message carries last_date 0 and sorts to the
+// bottom of the client's list, where it looks missing — secret chats stay
+// message-less until accepted. Stamp such rows with "now".
+void stamp_missing_last_date(std::string *event_line)
+{
+    if (!event_line) {
+        return;
+    }
+    const std::string zero_date = "\"last_date\":0,";
+    const size_t date_pos = event_line->find(zero_date);
+    if (date_pos != std::string::npos) {
+        *event_line = event_line->substr(0, date_pos)
+                + "\"last_date\":" + std::to_string(static_cast<long long>(time(0))) + ","
+                + event_line->substr(date_pos + zero_date.size());
+    }
+}
+
 std::string forum_topic_event(long long chat_id, const std::string &topic)
 {
     std::string info = json_object_value(topic, "info");
@@ -2635,6 +2652,21 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (type == "updateNewChat") {
+        // Normal chats surface through their messages; an incoming secret
+        // chat has none until accepted, so forward its chat object directly
+        // or the receiving side never sees the request at all.
+        const std::string chat = json_object_value(json, "chat");
+        const std::string new_chat_type = json_string_value(json_object_value(chat, "type"), "@type");
+        if (new_chat_type == "chatTypeSecret") {
+            remember_chat_last_from_chat(state, chat);
+            std::string row_event = chat_event(chat);
+            stamp_missing_last_date(&row_event);
+            emit_event(row_event);
+        }
+        return;
+    }
+
     if (type == "updateSecretChat") {
         const std::string secret_chat = json_object_value(json, "secret_chat");
         bool scOk = false;
@@ -2858,17 +2890,7 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
             // Row for the chat list, then the same private_chat event the
             // open_user flow uses so the client opens the new chat.
             std::string row_event = chat_event(json);
-            // A just-created chat has no last message yet (last_date 0), which
-            // would sort it to the bottom of the list where it looks missing —
-            // secret chats stay message-less until the peer accepts. Stamp the
-            // row with "now" so it surfaces at the top.
-            const std::string zero_date = "\"last_date\":0,";
-            const size_t date_pos = row_event.find(zero_date);
-            if (date_pos != std::string::npos) {
-                row_event = row_event.substr(0, date_pos)
-                        + "\"last_date\":" + std::to_string(static_cast<long long>(time(0))) + ","
-                        + row_event.substr(date_pos + zero_date.size());
-            }
+            stamp_missing_last_date(&row_event);
             emit_event(row_event);
             bool ok = false;
             const long long chat_id = json_integer_value(json, "id", &ok);

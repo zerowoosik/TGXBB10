@@ -2221,6 +2221,17 @@ Page {
                         orientation: LayoutOrientation.LeftToRight
                     }
 
+                    ImageView {
+                        visible: inChat && currentChatType == "chatTypeSecret"
+                        implicitLayoutAnimationsEnabled: false
+                        imageSource: "asset:///icons/lock.png"
+                        preferredWidth: 32
+                        preferredHeight: 32
+                        rightMargin: 8
+                        verticalAlignment: VerticalAlignment.Center
+                        scalingMethod: ScalingMethod.AspectFit
+                    }
+
                     Label {
                         text: headerTitle()
                         textStyle.color: Color.White
@@ -3584,6 +3595,17 @@ Page {
                                                 horizontalAlignment: HorizontalAlignment.Fill
                                                 layout: StackLayout {
                                                     orientation: LayoutOrientation.LeftToRight
+                                                }
+
+                                                ImageView {
+                                                    visible: ListItemData.chatType == "chatTypeSecret"
+                                                    implicitLayoutAnimationsEnabled: false
+                                                    imageSource: "asset:///icons/lock.png"
+                                                    preferredWidth: 32
+                                                    preferredHeight: 32
+                                                    rightMargin: 8
+                                                    verticalAlignment: VerticalAlignment.Center
+                                                    scalingMethod: ScalingMethod.AspectFit
                                                 }
 
                                                 Label {
