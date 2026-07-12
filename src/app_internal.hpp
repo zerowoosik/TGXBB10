@@ -103,6 +103,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
 int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStringList *seenIds,
         const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources,
         QStringList *olderCacheLines = 0, int maxRows = 0);
+QString messageCachePathForChat(const QString &chatId);
 
 // --- shared helpers defined in app_auth.cpp ---
 QString backendProgramPath();

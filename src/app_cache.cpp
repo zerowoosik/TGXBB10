@@ -928,13 +928,6 @@ bool replacePendingOutgoingDuplicate(ArrayDataModel *model, const QVariantMap &r
     return false;
 }
 
-QString messageCachePathForChat(const QString &chatId)
-{
-    const QByteArray digest = QCryptographicHash::hash(chatId.toUtf8(), QCryptographicHash::Md5).toHex();
-    return QString::fromLatin1(kLogDir) + QString::fromLatin1("/message_cache_")
-            + QString::fromLatin1(digest.constData()) + QString::fromLatin1(".jsonl");
-}
-
 QString jsonNumberOrZero(const QString &value)
 {
     const QString trimmed = value.trimmed();
@@ -1070,6 +1063,13 @@ const int kMaxAlbumItems = 10;
 const int kMessageCacheTailRows = 50;
 
 const int kOlderPageRows = 15;
+
+QString messageCachePathForChat(const QString &chatId)
+{
+    const QByteArray digest = QCryptographicHash::hash(chatId.toUtf8(), QCryptographicHash::Md5).toHex();
+    return QString::fromLatin1(kLogDir) + QString::fromLatin1("/message_cache_")
+            + QString::fromLatin1(digest.constData()) + QString::fromLatin1(".jsonl");
+}
 
 bool ensureAppDataDir(QString *error)
 {
@@ -2071,6 +2071,34 @@ void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId,
             .arg(chatId).arg(written).arg(timer.elapsed()));
 }
 
+namespace {
+// TDLib service messages ("~님이 그룹을 만들었습니다" 등) render as a plain
+// centered line instead of a chat bubble.
+bool isServiceMessageContentType(const QString &contentType)
+{
+    return contentType == QString::fromLatin1("messageBasicGroupChatCreate")
+            || contentType == QString::fromLatin1("messageSupergroupChatCreate")
+            || contentType == QString::fromLatin1("messageChatChangeTitle")
+            || contentType == QString::fromLatin1("messageChatChangePhoto")
+            || contentType == QString::fromLatin1("messageChatDeletePhoto")
+            || contentType == QString::fromLatin1("messageChatAddMembers")
+            || contentType == QString::fromLatin1("messageChatJoinByLink")
+            || contentType == QString::fromLatin1("messageChatDeleteMember")
+            || contentType == QString::fromLatin1("messageChatUpgradeTo")
+            || contentType == QString::fromLatin1("messageChatUpgradeFrom")
+            || contentType == QString::fromLatin1("messagePinMessage")
+            || contentType == QString::fromLatin1("messageContactRegistered")
+            || contentType == QString::fromLatin1("messageChatSetTheme")
+            || contentType == QString::fromLatin1("messageChatSetMessageAutoDeleteTime")
+            || contentType == QString::fromLatin1("messageForumTopicCreated")
+            || contentType == QString::fromLatin1("messageForumTopicEdited")
+            || contentType == QString::fromLatin1("messageVideoChatStarted")
+            || contentType == QString::fromLatin1("messageVideoChatEnded")
+            || contentType == QString::fromLatin1("messageInviteVideoChatParticipants")
+            || contentType == QString::fromLatin1("messageCustomServiceAction");
+}
+}
+
 bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
         QStringList *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources,
         const QMap<QString, QString> *mediaFileSources)
@@ -2169,6 +2197,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("senderAvatarCircleSource"), avatarCircleSourceForText(sender));
     row.insert(QString::fromLatin1("text"), text);
     row.insert(QString::fromLatin1("contentType"), contentType);
+    row.insert(QString::fromLatin1("serviceMessage"), isServiceMessageContentType(contentType));
     row.insert(QString::fromLatin1("mediaType"), mediaType);
     row.insert(QString::fromLatin1("mediaAlbumId"), mediaAlbumIdText);
     row.insert(QString::fromLatin1("fileId"), fileIdText);

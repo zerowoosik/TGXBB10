@@ -1341,8 +1341,21 @@ QString ApplicationUI::runCurrentChatAction(const QString &action)
     } else if (normalized == QString::fromLatin1("leave")
             || normalized == QString::fromLatin1("delete")) {
         // Drop the chat locally right away so it doesn't linger in the cached
-        // list after a restart; TDLib has been told to leave/delete it.
-        removeChatFromList(m_currentChatId);
+        // list after a restart; TDLib has been told to leave/delete it. Also
+        // close out the current-chat state — the QML side returns to the list.
+        const QString departedChatId = m_currentChatId;
+        removeChatFromList(departedChatId);
+        QFile::remove(messageCachePathForChat(departedChatId));
+        m_currentChatId.clear();
+        m_currentForumTopicId.clear();
+        m_messageModel->clear();
+        m_seenMessageIds.clear();
+        m_messageCount = 0;
+        m_olderCacheLines.clear();
+        m_historyRequested = false;
+        m_loadingHistory = false;
+        m_olderLoadPending = false;
+        emit messageCountChanged();
     }
     setStatusText(message);
     return message;

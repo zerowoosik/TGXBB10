@@ -756,6 +756,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 if (!avatarSource.isEmpty() && requestedProfilePhoto) {
                     m_photoFileSources.insert(fileIdText, avatarSource);
                     updateChatAvatarSource(m_chatModel, fileIdText, avatarSource);
+                    updateChatAvatarSource(m_searchResultModel, fileIdText, avatarSource);
                     updateMessageAvatarSource(m_messageModel, fileIdText, avatarSource);
                     writeAvatarSourceCache(m_photoFileSources);
                     if (!m_selfPhotoId.isEmpty() && fileIdText == m_selfPhotoId
@@ -815,6 +816,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                             title = QString::fromLatin1("Untitled");
                         }
                         const QString chatType = jsonStringValue(line, QString::fromLatin1("chat_type"));
+                        bool photoOk = false;
+                        const qint64 photoSmallId = jsonIntegerValue(line, QString::fromLatin1("photo_small_id"), &photoOk);
+                        const QString photoIdText = photoOk && photoSmallId > 0 ? QString::number(photoSmallId) : QString();
                         QVariantMap row;
                         row.insert(QString::fromLatin1("chatId"), chatIdText);
                         row.insert(QString::fromLatin1("title"), title);
@@ -827,8 +831,18 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                                                 : QString::fromUtf8("그룹")));
                         row.insert(QString::fromLatin1("avatarInitials"), avatarInitials(title));
                         row.insert(QString::fromLatin1("avatarCircleSource"), avatarCircleSourceForText(title));
+                        row.insert(QString::fromLatin1("photoSmallId"), photoIdText);
+                        row.insert(QString::fromLatin1("avatarSource"),
+                                photoIdText.isEmpty() ? QString() : m_photoFileSources.value(photoIdText));
                         m_searchResultModel->append(QVariant(row));
                         emit searchResultsChanged();
+                        if (!photoIdText.isEmpty() && !m_requestedPhotoFileIds.contains(photoIdText)
+                                && m_backend && m_backend->state() != QProcess::NotRunning) {
+                            const QString command = QString("downloadp %1\n").arg(photoIdText);
+                            m_backend->write(command.toLocal8Bit());
+                            m_requestedPhotoFileIds.append(photoIdText);
+                            appendLog(QString("async send command: downloadp %1 (search result photo)").arg(photoIdText));
+                        }
                     }
                 }
             }

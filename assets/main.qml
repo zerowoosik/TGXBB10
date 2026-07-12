@@ -1926,7 +1926,17 @@ Page {
                 if (result == SystemUiResult.ConfirmButtonSelection && pendingDestructiveAction.length > 0) {
                     localStatus = app.runCurrentChatAction(pendingDestructiveAction)
                     if (pendingDestructiveAction == "leave" || pendingDestructiveAction == "delete") {
-                        navigateBack()
+                        // The chat is gone — go straight to the chat list
+                        // (navigateBack from the profile screen returned to
+                        // the now-deleted chat room instead).
+                        currentChatId = ""
+                        currentChatTitle = ""
+                        currentChatType = ""
+                        currentForumTopicId = ""
+                        currentChatGroup = false
+                        focusedMessageId = ""
+                        setScreen("main")
+                        app.refreshChats()
                     }
                 }
                 pendingDestructiveAction = ""
@@ -4254,8 +4264,9 @@ Page {
                 id: accountSearchList
                 visible: app.searchResultCount > 0
                 dataModel: searchResultModel
+                focusPolicy: FocusPolicy.KeyAndTouch
                 horizontalAlignment: HorizontalAlignment.Fill
-                preferredHeight: Math.min(app.searchResultCount, 3) * 96
+                preferredHeight: Math.min(app.searchResultCount, 4) * 100
                 onTriggered: {
                     var row = dataModel.data(indexPath)
                     if (row && row.chatId) {
@@ -4306,11 +4317,20 @@ Page {
                                     }
 
                                     Label {
+                                        visible: !(ListItemData.avatarSource && ListItemData.avatarSource.length > 0)
                                         horizontalAlignment: HorizontalAlignment.Center
                                         verticalAlignment: VerticalAlignment.Center
                                         text: ListItemData.avatarInitials ? ListItemData.avatarInitials : "?"
                                         textStyle.color: Color.White
                                         textStyle.base: SystemDefaults.TextStyles.SmallText
+                                    }
+
+                                    ImageView {
+                                        visible: !!(ListItemData.avatarSource && ListItemData.avatarSource.length > 0)
+                                        preferredWidth: 56
+                                        preferredHeight: 56
+                                        imageSource: ListItemData.avatarSource ? ListItemData.avatarSource : ""
+                                        scalingMethod: ScalingMethod.AspectFill
                                     }
                                 }
 
@@ -5061,6 +5081,30 @@ Page {
                             }
 
                             Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+
+                                Container {
+                                    visible: ListItemData.serviceMessage === true
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    background: messageRoot.rowFocused ? Color.create("#0d0d0d") : Color.create("#050505")
+                                    leftPadding: 24
+                                    rightPadding: 24
+                                    topPadding: 10
+                                    bottomPadding: 10
+
+                                    Label {
+                                        horizontalAlignment: HorizontalAlignment.Center
+                                        text: ListItemData.text ? ListItemData.text : ""
+                                        multiline: true
+                                        textStyle.color: Color.create("#8f8f8f")
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.XSmall
+                                        textStyle.textAlign: TextAlign.Center
+                                    }
+                                }
+
+                            Container {
+                                visible: ListItemData.serviceMessage !== true
                                 background: messageRoot.rowFocused ? Color.create("#0d0d0d") : Color.create("#050505")
                                 leftPadding: ListItemData.outgoing ? 98 : 14
                                 rightPadding: ListItemData.outgoing ? 14 : 98
@@ -5782,6 +5826,7 @@ Page {
                                         spaceQuota: 1
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -6550,50 +6595,6 @@ Page {
                         }
 
                         Container {
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            preferredHeight: 2
-                            background: Color.create("#1c1c1c")
-                        }
-
-                        Container {
-                            visible: notificationModeMirror == "private_vps_push"
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            leftPadding: 6
-                            rightPadding: 6
-                            topPadding: 12
-                            bottomPadding: 12
-                            layout: StackLayout {
-                            }
-
-                            Label {
-                                text: "VPS 서버 URL"
-                                textStyle.color: Color.White
-                                textStyle.base: pretendardTextStyle.style
-                                textStyle.fontSize: FontSize.Small
-                            }
-
-                            TextField {
-                                id: privatePushVpsUrlField
-                                topMargin: 8
-                                text: privatePushVpsUrlMirror
-                                hintText: "https://example.com"
-                                textFormat: TextFormat.Plain
-                                horizontalAlignment: HorizontalAlignment.Fill
-                            }
-
-                            Button {
-                                topMargin: 8
-                                text: "VPS URL 저장"
-                                horizontalAlignment: HorizontalAlignment.Fill
-                                onClicked: {
-                                    localStatus = app.setPrivatePushVpsUrl(privatePushVpsUrlField.text)
-                                    reloadNotificationSettings()
-                                }
-                            }
-                        }
-
-                        Container {
-                            visible: notificationModeMirror == "private_vps_push"
                             horizontalAlignment: HorizontalAlignment.Fill
                             preferredHeight: 2
                             background: Color.create("#1c1c1c")
