@@ -1484,7 +1484,8 @@ Page {
             currentChatAvatar = row.avatarSource ? row.avatarSource : ""
             currentChatType = row.chatType ? row.chatType : ""
             currentForumTopicId = ""
-            currentChatGroup = currentChatType.indexOf("group") >= 0 || currentChatType.indexOf("channel") >= 0
+            currentChatGroup = currentChatType.toLowerCase().indexOf("group") >= 0
+                    || currentChatType.toLowerCase().indexOf("channel") >= 0
             focusedMessageId = ""
             attachmentMenuOpen = false
             olderLoadPending = false
@@ -6737,6 +6738,9 @@ Page {
                         }
 
                         Container {
+                            // Leaving only makes sense for groups/channels; a
+                            // 1:1 chat gets the delete row below instead.
+                            visible: currentChatGroup
                             horizontalAlignment: HorizontalAlignment.Fill
                             layout: DockLayout {
                             }
@@ -6757,7 +6761,7 @@ Page {
                                 }
 
                                 Label {
-                                    text: "그룹/채널에서 나갑니다"
+                                    text: "그룹/채널에서 나가고 대화를 목록에서 삭제합니다"
                                     textStyle.color: Color.create("#8f8f8f")
                                     textStyle.base: pretendardTextStyle.style
                                     textStyle.fontSize: FontSize.XXSmall
@@ -6771,18 +6775,20 @@ Page {
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 verticalAlignment: VerticalAlignment.Fill
                                 onClicked: {
-                                    confirmDestructiveAction("leave", "대화방 나가기", "이 대화방에서 나갈까요?")
+                                    confirmDestructiveAction("leave", "대화방 나가기", "이 대화방에서 나가고 목록에서 삭제할까요?")
                                 }
                             }
                         }
 
                         Container {
+                            visible: currentChatGroup
                             horizontalAlignment: HorizontalAlignment.Fill
                             preferredHeight: 2
                             background: Color.create("#1c1c1c")
                         }
 
                         Container {
+                            visible: !currentChatGroup
                             horizontalAlignment: HorizontalAlignment.Fill
                             layout: DockLayout {
                             }

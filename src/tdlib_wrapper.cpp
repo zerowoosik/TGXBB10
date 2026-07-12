@@ -3896,6 +3896,11 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         write_stdout_line("OK delete_chat");
     } else if (cmd == "leave" && parts.size() >= 2) {
         td_send_json(api, client, "{\"@type\":\"leaveChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"leave:" + parts[1] + "\"}");
+        // Leaving alone keeps the chat (and its history) in the list and it
+        // pops back on the next message; drop it like the official clients'
+        // "delete and leave" does. revoke=false: only our copy goes away.
+        td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
+                + ",\"remove_from_chat_list\":true,\"revoke\":false,\"@extra\":\"leave_delete:" + parts[1] + "\"}");
         write_stdout_line("OK leave");
     } else if (cmd == "mute_toggle" && parts.size() >= 2) {
         td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"mute_toggle:" + parts[1] + "\"}");
