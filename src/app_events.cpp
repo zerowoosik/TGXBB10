@@ -875,9 +875,16 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             bool chatOk = false;
             const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
             const QString title = jsonStringValue(line, QString::fromLatin1("title"));
+            const QString chatType = jsonStringValue(line, QString::fromLatin1("chat_type"));
             if (chatOk && chatId != 0) {
-                emit privateChatReady(QString::number(chatId), title);
+                emit privateChatReady(QString::number(chatId), title, chatType);
             }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chat_create_error\""))) {
+            const QString message = jsonStringValue(line, QString::fromLatin1("message"));
+            setStatusText(QString::fromUtf8("대화방 생성 실패: %1").arg(message.left(120)));
             continue;
         }
 

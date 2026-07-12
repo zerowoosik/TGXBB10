@@ -81,6 +81,10 @@ Page {
     property string forwardFromChatId: ""
     property string forwardPreview: ""
     property string pendingDeleteMessageId: ""
+    property string contactPickMode: ""
+    property variant groupPickIds: []
+    property variant groupPickNames: []
+    property string groupPickSummary: ""
     property bool olderLoadPending: false
     property bool olderLoadRetryPending: false
     property int olderLoadAnchorCount: 0
@@ -239,6 +243,9 @@ Page {
         } else if (screen == "profile_edit" || screen == "storage") {
             // settings sub-screens return to settings, not the chat list
             setScreen("settings")
+        } else if (screen == "new_chat_pick" || screen == "new_group" || screen == "new_channel") {
+            // new-conversation sub-screens return to the type picker
+            setScreen("new_chat")
         } else if (screen != "main") {
             showMainMenu = false
             if (previousScreen == "chat" && currentChatId.length > 0) {
@@ -1548,7 +1555,9 @@ Page {
             return
         }
         closeMainMenu(false)
-        if (row.action == "chats") {
+        if (row.action == "new_chat") {
+            setScreen("new_chat")
+        } else if (row.action == "chats") {
             setScreen("main")
             activateTopTab(2)
             app.refreshChats()
@@ -1588,6 +1597,18 @@ Page {
         }
         if (screen == "profile") {
             return "프로필"
+        }
+        if (screen == "new_chat") {
+            return "새로운 대화"
+        }
+        if (screen == "new_chat_pick") {
+            return contactPickMode == "secret" ? "비밀 대화 시작" : "대화 시작"
+        }
+        if (screen == "new_group") {
+            return "그룹 만들기"
+        }
+        if (screen == "new_channel") {
+            return "채널 만들기"
         }
         if (screen == "search") {
             return "검색"
@@ -1631,8 +1652,9 @@ Page {
         localStatus = ""
         enterSendsMessage = app.uiPreference("enter_sends", "1") == "1"
         compactChatList = app.uiPreference("compact_chats", "0") == "1"
-        app.privateChatReady.connect(function(chatId, title) {
-            openChatRow({ chatId: "" + chatId, title: title ? title : "", chatType: "private" })
+        app.privateChatReady.connect(function(chatId, title, chatType) {
+            openChatRow({ chatId: "" + chatId, title: title ? title : "",
+                    chatType: chatType && chatType.length > 0 ? chatType : "private" })
         })
     }
 
@@ -1697,16 +1719,44 @@ Page {
         scrollNextMessageModelChange = false
     }
 
+    function toggleGroupMember(row) {
+        if (!row || !row.userId) {
+            return
+        }
+        var ids = groupPickIds.slice(0)
+        var names = groupPickNames.slice(0)
+        var idx = ids.indexOf("" + row.userId)
+        if (idx >= 0) {
+            ids.splice(idx, 1)
+            names.splice(idx, 1)
+        } else {
+            ids.push("" + row.userId)
+            names.push(row.name && row.name.length > 0 ? row.name : ("사용자 " + row.userId))
+        }
+        groupPickIds = ids
+        groupPickNames = names
+        groupPickSummary = ids.length > 0
+                ? ("선택됨 " + ids.length + "명: " + names.join(", "))
+                : ""
+    }
+
     function tryLoadOlderMessages() {
         if (!inChat || messageCountMirror <= 0 || olderLoadPending) {
             return
         }
+        // Arm the guard BEFORE calling in: the cached path inserts rows and
+        // emits messageCountChanged synchronously during the call, and in a
+        // short chat (atEnd true even at the top) the count handler would
+        // otherwise arm a follow-scroll that yanks the view to the bottom.
+        olderLoadPending = true
         var loadResult = app.loadOlderMessages()
         if (loadResult == "LOADING") {
             // Server page in flight; repositioning happens on olderLoadTick.
             olderLoadAnchorCount = messageCountMirror
-            olderLoadPending = true
-        } else if (loadResult.indexOf("CACHED") == 0) {
+            return
+        }
+        olderLoadPending = false
+        if (loadResult.indexOf("CACHED") == 0) {
             // Rows came synchronously from the local cache queue; keep the
             // previously-top message on screen so the view visibly grows up.
             var cachedCount = parseInt(loadResult.substring(7), 10)
@@ -3761,29 +3811,6 @@ Page {
             }
 
             Container {
-                id: composeFab
-                visible: activeTab == 2 && !showMainMenu
-                horizontalAlignment: HorizontalAlignment.Right
-                verticalAlignment: VerticalAlignment.Bottom
-                rightPadding: 18
-                bottomPadding: 22
-
-                ImageButton {
-                    preferredWidth: 84
-                    preferredHeight: 84
-                    defaultImageSource: "asset:///icons/compose.png"
-                    pressedImageSource: "asset:///icons/compose.png"
-                    onClicked: {
-                        app.logUiEvent("compose_fab")
-                        setScreen("main")
-                        activateTopTab(0)
-                        app.requestContacts()
-                        localStatus = "연락처에서 대화 상대를 선택해 주세요."
-                    }
-                }
-            }
-
-            Container {
                 id: mainMenuOverlay
                 visible: showMainMenu
                 horizontalAlignment: HorizontalAlignment.Fill
@@ -4387,6 +4414,401 @@ Page {
                         }
                     }
                 ]
+            }
+        }
+
+        Container {
+            visible: authorized && screen == "new_chat"
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layoutProperties: StackLayoutProperties {
+                spaceQuota: 1
+            }
+            layout: StackLayout {
+            }
+
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 20
+                bottomPadding: 10
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Label {
+                    text: "새로운 대화"
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Normal
+                    textStyle.color: Color.White
+                    textStyle.base: pretendardTextStyle.style
+                }
+
+                Label {
+                    text: "시작할 대화의 종류를 선택하세요."
+                    textStyle.color: Color.create("#8f8f8f")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+            }
+
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 8
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Button {
+                    text: "대화 시작"
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        contactPickMode = "chat"
+                        app.requestContacts()
+                        setScreen("new_chat_pick")
+                    }
+                }
+
+                Button {
+                    text: "그룹 만들기"
+                    topMargin: 12
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        groupPickIds = []
+                        groupPickNames = []
+                        groupPickSummary = ""
+                        newGroupNameField.text = ""
+                        app.requestContacts()
+                        setScreen("new_group")
+                    }
+                }
+
+                Button {
+                    text: "채널 만들기"
+                    topMargin: 12
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        newChannelNameField.text = ""
+                        setScreen("new_channel")
+                    }
+                }
+
+                Button {
+                    text: "비밀 대화 시작"
+                    topMargin: 12
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        contactPickMode = "secret"
+                        app.requestContacts()
+                        setScreen("new_chat_pick")
+                    }
+                }
+            }
+        }
+
+        Container {
+            visible: authorized && screen == "new_chat_pick"
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layoutProperties: StackLayoutProperties {
+                spaceQuota: 1
+            }
+            layout: StackLayout {
+            }
+
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 20
+                bottomPadding: 10
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Label {
+                    text: contactPickMode == "secret" ? "비밀 대화 시작" : "대화 시작"
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Normal
+                    textStyle.color: Color.White
+                    textStyle.base: pretendardTextStyle.style
+                }
+
+                Label {
+                    text: contactPickMode == "secret"
+                            ? "비밀 대화를 나눌 상대를 선택하세요. 종단간 암호화되며 이 기기에서만 열립니다."
+                            : "대화를 시작할 상대를 선택하세요."
+                    multiline: true
+                    textStyle.color: Color.create("#8f8f8f")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+            }
+
+            ListView {
+                dataModel: contactModel
+                horizontalAlignment: HorizontalAlignment.Fill
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+
+                onTriggered: {
+                    var row = dataModel.data(indexPath)
+                    if (!row || !row.userId) {
+                        return
+                    }
+                    if (page.contactPickMode == "secret") {
+                        localStatus = app.createSecretChat(row.userId)
+                    } else {
+                        app.openPrivateChat(row.userId)
+                    }
+                }
+
+                listItemComponents: [
+                    ListItemComponent {
+                        type: ""
+
+                        CustomListItem {
+                            dividerVisible: true
+                            highlightAppearance: HighlightAppearance.Default
+                            focusPolicy: FocusPolicy.KeyAndTouch
+                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                            Container {
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 10
+                                bottomPadding: 10
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+
+                                Container {
+                                    preferredWidth: 46
+                                    minWidth: 46
+                                    maxWidth: 46
+                                    preferredHeight: 46
+                                    minHeight: 46
+                                    maxHeight: 46
+                                    background: Color.create("#3e8bff")
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layout: DockLayout {
+                                    }
+
+                                    Label {
+                                        text: ListItemData.name && ListItemData.name.length > 0
+                                                ? ListItemData.name.substring(0, 1) : "?"
+                                        horizontalAlignment: HorizontalAlignment.Center
+                                        verticalAlignment: VerticalAlignment.Center
+                                        textStyle.color: Color.White
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.Small
+                                    }
+                                }
+
+                                Label {
+                                    leftMargin: 14
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
+                                    }
+                                    text: ListItemData.name && ListItemData.name.length > 0
+                                            ? ListItemData.name : ("사용자 " + ListItemData.userId)
+                                    multiline: false
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+
+        Container {
+            visible: authorized && screen == "new_group"
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layoutProperties: StackLayoutProperties {
+                spaceQuota: 1
+            }
+            layout: StackLayout {
+            }
+
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 20
+                bottomPadding: 10
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Label {
+                    text: "그룹 만들기"
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Normal
+                    textStyle.color: Color.White
+                    textStyle.base: pretendardTextStyle.style
+                }
+
+                TextField {
+                    id: newGroupNameField
+                    topMargin: 12
+                    hintText: "그룹 이름"
+                    clearButtonVisible: true
+                    textFormat: TextFormat.Plain
+                    horizontalAlignment: HorizontalAlignment.Fill
+                }
+
+                Label {
+                    topMargin: 8
+                    text: groupPickSummary.length > 0
+                            ? groupPickSummary
+                            : "아래 연락처를 눌러 멤버를 추가하거나 다시 눌러 제외하세요."
+                    multiline: true
+                    textStyle.color: Color.create("#8fb8e8")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+            }
+
+            ListView {
+                dataModel: contactModel
+                horizontalAlignment: HorizontalAlignment.Fill
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+
+                onTriggered: {
+                    page.toggleGroupMember(dataModel.data(indexPath))
+                }
+
+                listItemComponents: [
+                    ListItemComponent {
+                        type: ""
+
+                        CustomListItem {
+                            dividerVisible: true
+                            highlightAppearance: HighlightAppearance.Default
+                            focusPolicy: FocusPolicy.KeyAndTouch
+                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                            Container {
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 10
+                                bottomPadding: 10
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+
+                                Container {
+                                    preferredWidth: 46
+                                    minWidth: 46
+                                    maxWidth: 46
+                                    preferredHeight: 46
+                                    minHeight: 46
+                                    maxHeight: 46
+                                    background: Color.create("#3e8bff")
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layout: DockLayout {
+                                    }
+
+                                    Label {
+                                        text: ListItemData.name && ListItemData.name.length > 0
+                                                ? ListItemData.name.substring(0, 1) : "?"
+                                        horizontalAlignment: HorizontalAlignment.Center
+                                        verticalAlignment: VerticalAlignment.Center
+                                        textStyle.color: Color.White
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.Small
+                                    }
+                                }
+
+                                Label {
+                                    leftMargin: 14
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
+                                    }
+                                    text: ListItemData.name && ListItemData.name.length > 0
+                                            ? ListItemData.name : ("사용자 " + ListItemData.userId)
+                                    multiline: false
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 10
+                bottomPadding: 16
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Button {
+                    text: groupPickIds.length > 0
+                            ? ("그룹 만들기 (" + groupPickIds.length + "명)")
+                            : "그룹 만들기"
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        localStatus = app.createGroupChat(newGroupNameField.text, groupPickIds)
+                    }
+                }
+            }
+        }
+
+        Container {
+            visible: authorized && screen == "new_channel"
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layoutProperties: StackLayoutProperties {
+                spaceQuota: 1
+            }
+            layout: StackLayout {
+            }
+
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 20
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Label {
+                    text: "채널 만들기"
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Normal
+                    textStyle.color: Color.White
+                    textStyle.base: pretendardTextStyle.style
+                }
+
+                Label {
+                    topMargin: 6
+                    text: "채널 이름을 입력하면 새 채널이 만들어지고 내가 관리자가 됩니다. 구독자 초대와 공개 설정은 만든 뒤 텔레그램에서 관리할 수 있습니다."
+                    multiline: true
+                    textStyle.color: Color.create("#8f8f8f")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+
+                TextField {
+                    id: newChannelNameField
+                    topMargin: 14
+                    hintText: "채널 이름"
+                    clearButtonVisible: true
+                    textFormat: TextFormat.Plain
+                    horizontalAlignment: HorizontalAlignment.Fill
+                }
+
+                Button {
+                    text: "채널 만들기"
+                    topMargin: 16
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    onClicked: {
+                        localStatus = app.createChannelChat(newChannelNameField.text)
+                    }
+                }
             }
         }
 

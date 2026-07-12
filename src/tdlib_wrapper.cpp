@@ -2478,6 +2478,8 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         } else if (extra.compare(0, 7, "search:") == 0) {
             emit_event("{\"type\":\"search_end\",\"req\":\"" + json_escape(extra.substr(7))
                     + "\",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 12, "create_chat:") == 0) {
+            emit_event("{\"type\":\"chat_create_error\",\"message\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 7, "delete:") == 0) {
             emit_event("{\"type\":\"delete_error\",\"chat_id\":0,\"message\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 6, "react:") == 0) {
@@ -2814,6 +2816,35 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                 + ",\"chat_id\":" + std::to_string(chat_id)
                 + ",\"title\":\"" + json_escape(title) + "\"}");
         return;
+    }
+
+    if (extra.compare(0, 12, "create_chat:") == 0) {
+        if (type == "chat") {
+            remember_chat_last_from_chat(state, json);
+            // Row for the chat list, then the same private_chat event the
+            // open_user flow uses so the client opens the new chat.
+            emit_event(chat_event(json));
+            bool ok = false;
+            const long long chat_id = json_integer_value(json, "id", &ok);
+            if (ok && chat_id != 0) {
+                const std::string title = json_string_value(json, "title");
+                const std::string chat_type = json_string_value(json_object_value(json, "type"), "@type");
+                emit_event("{\"type\":\"private_chat\",\"user_id\":0,\"chat_id\":" + std::to_string(chat_id)
+                        + ",\"chat_type\":\"" + json_escape(chat_type)
+                        + "\",\"title\":\"" + json_escape(title) + "\"}");
+            }
+            return;
+        }
+        if (type == "createdBasicGroupChat") {
+            // Newer TDLib returns this instead of the chat object.
+            bool ok = false;
+            const long long chat_id = json_integer_value(json, "chat_id", &ok);
+            if (ok && chat_id != 0) {
+                td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(chat_id)
+                        + ",\"@extra\":\"create_chat:get\"}");
+            }
+            return;
+        }
     }
 
     if (extra == "chats") {
@@ -3301,6 +3332,39 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         td_send_json(api, client, "{\"@type\":\"createPrivateChat\",\"user_id\":" + parts[1]
                 + ",\"force\":false,\"@extra\":\"open_user:" + parts[1] + "\"}");
         write_stdout_line("OK open_user");
+    } else if (cmd == "create_group64" && parts.size() >= 3) {
+        std::string title;
+        if (!base64_decode(parts[1], &title)) {
+            write_stdout_line("ERR create_group64 bad_base64");
+            return;
+        }
+        const std::vector<std::string> ids = split_char(parts[2], ',');
+        std::string id_list = "[";
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (i > 0) {
+                id_list += ",";
+            }
+            id_list += std::to_string(atoll(ids[i].c_str()));
+        }
+        id_list += "]";
+        td_send_json(api, client, "{\"@type\":\"createNewBasicGroupChat\",\"user_ids\":" + id_list
+                + ",\"title\":\"" + json_escape(title)
+                + "\",\"message_auto_delete_time\":0,\"@extra\":\"create_chat:group\"}");
+        write_stdout_line("OK create_group64");
+    } else if (cmd == "create_channel64" && parts.size() >= 2) {
+        std::string title;
+        if (!base64_decode(parts[1], &title)) {
+            write_stdout_line("ERR create_channel64 bad_base64");
+            return;
+        }
+        td_send_json(api, client, "{\"@type\":\"createNewSupergroupChat\",\"title\":\"" + json_escape(title)
+                + "\",\"is_forum\":false,\"is_channel\":true,\"description\":\"\",\"location\":null"
+                + ",\"message_auto_delete_time\":0,\"for_import\":false,\"@extra\":\"create_chat:channel\"}");
+        write_stdout_line("OK create_channel64");
+    } else if (cmd == "create_secret" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"createNewSecretChat\",\"user_id\":" + parts[1]
+                + ",\"@extra\":\"create_chat:secret\"}");
+        write_stdout_line("OK create_secret");
     } else if (cmd == "open_saved") {
         td_send_json(api, client, "{\"@type\":\"getMe\",\"@extra\":\"open_saved_me\"}");
         write_stdout_line("OK open_saved");

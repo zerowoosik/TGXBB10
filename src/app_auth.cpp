@@ -491,7 +491,9 @@ void prepareCommonBackendEnvironment(QStringList *env, const QString &dbDir, con
     setEnvironmentValue(env, QString::fromLatin1("TD_USE_FILE_DATABASE"), QString::fromLatin1("1"));
     setEnvironmentValue(env, QString::fromLatin1("TD_USE_CHAT_INFO_DATABASE"), QString::fromLatin1("1"));
     setEnvironmentValue(env, QString::fromLatin1("TD_USE_MESSAGE_DATABASE"), QString::fromLatin1("1"));
-    setEnvironmentValue(env, QString::fromLatin1("TD_USE_SECRET_CHATS"), QString::fromLatin1("0"));
+    // Secret chats are created from the "새로운 대화" menu; TDLib handles the
+    // end-to-end crypto, this parameter just enables the feature.
+    setEnvironmentValue(env, QString::fromLatin1("TD_USE_SECRET_CHATS"), QString::fromLatin1("1"));
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_DB_DIR"), dbDir);
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_FILES_DIR"), filesDir);
     setEnvironmentValue(env, QString::fromLatin1("TDLIB_LOG_FILE"), QString::fromLatin1(kTdlibLogPath));

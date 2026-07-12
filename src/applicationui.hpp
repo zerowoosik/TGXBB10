@@ -89,6 +89,9 @@ public:
     Q_INVOKABLE QString importDeviceContacts();
     Q_INVOKABLE void searchAccounts(const QString &query);
     Q_INVOKABLE void openPrivateChat(const QString &userId);
+    Q_INVOKABLE QString createGroupChat(const QString &title, const QStringList &userIds);
+    Q_INVOKABLE QString createChannelChat(const QString &title);
+    Q_INVOKABLE QString createSecretChat(const QString &userId);
     Q_INVOKABLE void openSavedMessages();
     Q_INVOKABLE QString uiPreference(const QString &key, const QString &fallback) const;
     Q_INVOKABLE void setUiPreference(const QString &key, const QString &value);
@@ -189,7 +192,7 @@ signals:
     void olderLoadTickChanged();
     void uiTickChanged();
     void smsCodeRequestResultChanged();
-    void privateChatReady(const QString &chatId, const QString &title);
+    void privateChatReady(const QString &chatId, const QString &title, const QString &chatType);
     void selfInfoChanged();
     void currentPeerDetailChanged();
     void searchResultsChanged();
