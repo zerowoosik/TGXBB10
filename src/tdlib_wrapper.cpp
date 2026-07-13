@@ -47,6 +47,9 @@ std::set<long long> g_forum_supergroup_ids;
 // secret_chat_id -> chat_id, filled from chat objects so updateSecretChat
 // events can be attributed to the chat the client knows.
 std::map<long long, long long> g_secret_chat_ids;
+// chat_id -> secret_chat_id, the reverse lookup used when deleting a secret
+// chat (it must be closed via its secret_chat_id, not the chat_id).
+std::map<long long, long long> g_chat_secret_ids;
 long long g_self_user_id = 0;
 std::map<long long, std::string> g_chat_display_names;
 std::map<long long, long long> g_chat_photo_small_ids;
@@ -1516,6 +1519,7 @@ std::string chat_event(const std::string &chat)
         const long long secret_chat_id = json_integer_value(type_obj, "secret_chat_id", &scOk);
         if (scOk && secret_chat_id != 0 && id != 0) {
             g_secret_chat_ids[secret_chat_id] = id;
+            g_chat_secret_ids[id] = secret_chat_id;
         }
     }
     // A private chat whose user has deleted their account comes back with an
@@ -3890,8 +3894,23 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + ",\"force_read\":true,\"@extra\":\"read:" + parts[1] + "\"}");
         write_stdout_line("OK read");
     } else if (cmd == "delete_chat" && parts.size() >= 2) {
-        td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
-                + ",\"remove_from_chat_list\":true,\"revoke\":true,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
+        const long long del_chat_id = atoll(parts[1].c_str());
+        std::map<long long, long long>::const_iterator secretIt = g_chat_secret_ids.find(del_chat_id);
+        const bool is_secret = secretIt != g_chat_secret_ids.end();
+        if (is_secret) {
+            // A secret chat can't be revoke-deleted; close it first, then
+            // remove it from the list (revoke:false). deleteChatHistory with
+            // revoke:true just errors and leaves the chat, so it reappears on
+            // the next chat refresh.
+            td_send_json(api, client, "{\"@type\":\"closeSecretChat\",\"secret_chat_id\":"
+                    + std::to_string(secretIt->second) + ",\"@extra\":\"close_secret:"
+                    + parts[1] + "\"}");
+            td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
+                    + ",\"remove_from_chat_list\":true,\"revoke\":false,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
+        } else {
+            td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
+                    + ",\"remove_from_chat_list\":true,\"revoke\":true,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
+        }
         emit_event("{\"type\":\"chat_deleted\",\"chat_id\":" + parts[1] + "}");
         write_stdout_line("OK delete_chat");
     } else if (cmd == "leave" && parts.size() >= 2) {
