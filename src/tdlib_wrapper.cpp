@@ -4070,15 +4070,21 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
     } else if (cmd == "delete_chat" && parts.size() >= 2) {
         const long long del_chat_id = atoll(parts[1].c_str());
         std::map<long long, long long>::const_iterator secretIt = g_chat_secret_ids.find(del_chat_id);
-        const bool is_secret = secretIt != g_chat_secret_ids.end();
+        // The client passes "secret" when it knows the chat type, so deletion
+        // works even before the wrapper's secret-chat map is populated by a
+        // chat sync (that gap left secret chats undeletable and they came back).
+        const bool secret_hint = parts.size() >= 3 && parts[2] == "secret";
+        const bool is_secret = secretIt != g_chat_secret_ids.end() || secret_hint;
         if (is_secret) {
-            // A secret chat can't be revoke-deleted; close it first, then
-            // remove it from the list (revoke:false). deleteChatHistory with
-            // revoke:true just errors and leaves the chat, so it reappears on
-            // the next chat refresh.
-            td_send_json(api, client, "{\"@type\":\"closeSecretChat\",\"secret_chat_id\":"
-                    + std::to_string(secretIt->second) + ",\"@extra\":\"close_secret:"
-                    + parts[1] + "\"}");
+            // A secret chat can't be revoke-deleted; close it first (only if we
+            // know its secret_chat_id), then remove it from the list
+            // (revoke:false). deleteChatHistory with revoke:true just errors and
+            // leaves the chat, so it reappears on the next chat refresh.
+            if (secretIt != g_chat_secret_ids.end()) {
+                td_send_json(api, client, "{\"@type\":\"closeSecretChat\",\"secret_chat_id\":"
+                        + std::to_string(secretIt->second) + ",\"@extra\":\"close_secret:"
+                        + parts[1] + "\"}");
+            }
             td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
                     + ",\"remove_from_chat_list\":true,\"revoke\":false,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
         } else {

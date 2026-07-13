@@ -99,6 +99,8 @@ Page {
     property bool enterSendsMessage: true
     property bool compactChatList: false
     property string pendingDestructiveAction: ""
+    property string pendingDestructiveChatId: ""
+    property string pendingDestructiveChatType: ""
     property bool emojiStripOpen: false
     property string storageSummaryText: ""
     property double photoSlotTapMs: 0
@@ -1631,8 +1633,26 @@ Page {
 
     function confirmDestructiveAction(action, title, body) {
         pendingDestructiveAction = action
+        // in-chat action sheet operates on the currently open chat
+        pendingDestructiveChatId = (action == "leave" || action == "delete") ? currentChatId : ""
+        pendingDestructiveChatType = currentChatType
         destructiveActionDialog.title = title
         destructiveActionDialog.body = body
+        destructiveActionDialog.show()
+    }
+
+    function confirmChatDelete(chatId, chatType, title) {
+        if (!chatId) {
+            return
+        }
+        var isGroup = chatType && (chatType.toLowerCase().indexOf("group") >= 0
+                || chatType.toLowerCase().indexOf("channel") >= 0)
+        pendingDestructiveAction = isGroup ? "leave" : "delete"
+        pendingDestructiveChatId = "" + chatId
+        pendingDestructiveChatType = chatType ? chatType : ""
+        destructiveActionDialog.title = isGroup ? "대화방 나가기" : "대화방 삭제"
+        destructiveActionDialog.body = (title && title.length > 0 ? ("\"" + title + "\"\n") : "")
+                + (isGroup ? "이 대화방에서 나가고 목록에서 삭제할까요?" : "이 대화를 목록에서 삭제할까요?")
         destructiveActionDialog.show()
     }
 
@@ -1929,22 +1949,26 @@ Page {
 
             onFinished: {
                 if (result == SystemUiResult.ConfirmButtonSelection && pendingDestructiveAction.length > 0) {
-                    localStatus = app.runCurrentChatAction(pendingDestructiveAction)
                     if (pendingDestructiveAction == "leave" || pendingDestructiveAction == "delete") {
-                        // The chat is gone — go straight to the chat list
-                        // (navigateBack from the profile screen returned to
-                        // the now-deleted chat room instead).
-                        currentChatId = ""
-                        currentChatTitle = ""
-                        currentChatType = ""
-                        currentForumTopicId = ""
-                        currentChatGroup = false
-                        focusedMessageId = ""
-                        setScreen("main")
-                        app.refreshChats()
+                        var wasCurrent = (pendingDestructiveChatId == currentChatId)
+                        localStatus = app.leaveOrDeleteChat(pendingDestructiveChatId, pendingDestructiveChatType)
+                        if (wasCurrent && inChat) {
+                            // The open chat is gone — go straight to the list.
+                            currentChatId = ""
+                            currentChatTitle = ""
+                            currentChatType = ""
+                            currentForumTopicId = ""
+                            currentChatGroup = false
+                            focusedMessageId = ""
+                            setScreen("main")
+                        }
+                    } else {
+                        localStatus = app.runCurrentChatAction(pendingDestructiveAction)
                     }
                 }
                 pendingDestructiveAction = ""
+                pendingDestructiveChatId = ""
+                pendingDestructiveChatType = ""
             }
         },
         SystemDialog {
@@ -3468,6 +3492,9 @@ Page {
                     function focusIndexPath(indexPath) {
                         page.focusChatInList(indexPath, chatList, dataModel)
                     }
+                    function chatDelete(chatId, chatType, title) {
+                        page.confirmChatDelete(chatId, chatType, title)
+                    }
                     dataModel: chatModel
                     focusPolicy: showMainMenu ? FocusPolicy.None : FocusPolicy.KeyAndTouch
                     horizontalAlignment: HorizontalAlignment.Fill
@@ -3502,10 +3529,36 @@ Page {
                                 focusPolicy: FocusPolicy.KeyAndTouch
                                 navigation.focusPolicy: NavigationFocusPolicy.Focusable
 
-                                property bool rowFocused: itemRoot.focused
-                                        || itemRoot.ListItem.active
-                                        || itemRoot.ListItem.selected
-                                        || ListItemData.chatId == itemRoot.ListItem.view.focusedChatId
+                                // ListItemData isn't reliably in scope inside
+                                // contextActions, so mirror the fields we need.
+                                property string ctxChatId: ListItemData.chatId ? "" + ListItemData.chatId : ""
+                                property string ctxChatType: ListItemData.chatType ? "" + ListItemData.chatType : ""
+                                property string ctxTitle: ListItemData.title ? "" + ListItemData.title : ""
+                                property bool ctxGroup: ListItemData.chatType
+                                        && (("" + ListItemData.chatType).toLowerCase().indexOf("group") >= 0
+                                            || ("" + ListItemData.chatType).toLowerCase().indexOf("channel") >= 0)
+
+                                contextActions: [
+                                    ActionSet {
+                                        title: itemRoot.ctxTitle
+                                        subtitle: itemRoot.ctxGroup ? "대화방" : "대화"
+
+                                        DeleteActionItem {
+                                            title: itemRoot.ctxGroup ? "나가기" : "삭제"
+                                            onTriggered: {
+                                                itemRoot.ListItem.view.chatDelete(itemRoot.ctxChatId,
+                                                        itemRoot.ctxChatType, itemRoot.ctxTitle)
+                                            }
+                                        }
+                                    }
+                                ]
+
+                                // Exactly one row is highlighted: the one the
+                                // shared focusedChatId points at. Relying on the
+                                // per-control focused/active state let a trackpad
+                                // cursor and a touch highlight show at once.
+                                property bool rowFocused:
+                                        ListItemData.chatId == itemRoot.ListItem.view.focusedChatId
                                 property bool rowVisible: itemRoot.ListItem.view.folder == 0
                                         || (itemRoot.ListItem.view.folder == 1 && ListItemData.unreadText && ListItemData.unreadText.length > 0)
                                         || (itemRoot.ListItem.view.folder == 2 && ListItemData.chatType && ListItemData.chatType.indexOf("group") >= 0)

@@ -1302,6 +1302,57 @@ QString ApplicationUI::openExternalUrl(const QString &url)
                   : QString::fromUtf8("이 링크를 열 수 없습니다.");
 }
 
+QString ApplicationUI::leaveOrDeleteChat(const QString &chatId, const QString &chatType)
+{
+    const QString trimmed = chatId.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString::fromUtf8("대화방 정보가 없습니다.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        startBackend();
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+
+    const QString lowered = chatType.toLower();
+    const bool isSecret = lowered.contains(QString::fromLatin1("secret"));
+    const bool isGroup = lowered.contains(QString::fromLatin1("group"))
+            || lowered.contains(QString::fromLatin1("channel"));
+
+    QString command;
+    if (isGroup) {
+        // leave also deletes the local copy (see the wrapper's leave handler).
+        command = QString::fromLatin1("leave %1\n").arg(trimmed);
+    } else if (isSecret) {
+        // Pass the secret hint so deletion works even before the wrapper's
+        // secret-chat map is populated.
+        command = QString::fromLatin1("delete_chat %1 secret\n").arg(trimmed);
+    } else {
+        command = QString::fromLatin1("delete_chat %1\n").arg(trimmed);
+    }
+    m_backend->write(command.toLocal8Bit());
+    m_backend->waitForBytesWritten(100);
+    appendLog(QString::fromLatin1("async send command: %1").arg(command.trimmed()));
+
+    // Drop it locally right away and clear the message cache so it can't be
+    // re-cached; if it was the open chat, close out the chat view state.
+    removeChatFromList(trimmed);
+    QFile::remove(messageCachePathForChat(trimmed));
+    if (trimmed == m_currentChatId) {
+        m_currentChatId.clear();
+        m_currentForumTopicId.clear();
+        m_messageModel->clear();
+        m_seenMessageIds.clear();
+        m_messageCount = 0;
+        m_olderCacheLines.clear();
+        m_historyRequested = false;
+        m_loadingHistory = false;
+        m_olderLoadPending = false;
+        emit messageCountChanged();
+    }
+    return isGroup ? QString::fromUtf8("대화방에서 나갔습니다.")
+                   : QString::fromUtf8("대화방을 삭제했습니다.");
+}
+
 QString ApplicationUI::copyToClipboard(const QString &text)
 {
     if (text.isEmpty()) {
