@@ -919,6 +919,41 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"callback_answer\""))) {
+            const QString answer = jsonStringValue(line, QString::fromLatin1("text"));
+            const QString url = jsonStringValue(line, QString::fromLatin1("url"));
+            if (!url.isEmpty()) {
+                emit openUrlRequested(url);
+            } else if (!answer.isEmpty()) {
+                emit toastRequested(answer);
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"message_markup\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            bool idOk = false;
+            const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+            if (chatOk && idOk && QString::number(chatId) == m_currentChatId) {
+                const QString inlineKb = jsonStringValue(line, QString::fromLatin1("inline_kb"));
+                const QString idText = QString::number(messageId);
+                for (int rowIndex = 0; rowIndex < m_messageModel->size(); ++rowIndex) {
+                    QVariantMap row = m_messageModel->value(rowIndex).toMap();
+                    if (row.value(QString::fromLatin1("messageId")).toString() == idText) {
+                        row.insert(QString::fromLatin1("inlineKb"), inlineKb);
+                        row.insert(QString::fromLatin1("inlineButtons"), parseInlineKeyboard(inlineKb));
+                        m_messageModel->replace(rowIndex, QVariant(row));
+                        ++m_messageRevision;
+                        emit messageRevisionChanged();
+                        scheduleMessageCacheWrite();
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
         if (line.contains(QString::fromLatin1("\"type\":\"secret_chat_state\""))) {
             bool chatOk = false;
             const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);

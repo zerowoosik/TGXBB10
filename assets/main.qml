@@ -1663,6 +1663,11 @@ Page {
                 errorToast.show()
             }
         })
+        app.openUrlRequested.connect(function(url) {
+            if (url && url.length > 0) {
+                app.openExternalUrl(url)
+            }
+        })
     }
 
     onAuthorizedChanged: {
@@ -4915,6 +4920,10 @@ Page {
                     app.logUiEvent("CTX_REACT id=" + messageId + " emoji=" + emoji)
                     localStatus = app.reactToMessage(messageId, emoji)
                 }
+                function inlineTap(messageId, kind, data) {
+                    app.logUiEvent("INLINE_TAP id=" + messageId + " kind=" + kind)
+                    localStatus = app.tapInlineButton(messageId, kind, data)
+                }
                 dataModel: messageModel
                 stickToEdgePolicy: ListViewStickToEdgePolicy.None
                 focusPolicy: FocusPolicy.KeyAndTouch
@@ -5806,6 +5815,49 @@ Page {
                                             text: ListItemData.dateText
                                             horizontalAlignment: HorizontalAlignment.Right
                                             textStyle.color: ListItemData.outgoing ? Color.create("#c9d6ef") : Color.create("#8f8f8f")
+                                            textStyle.base: pretendardTextStyle.style
+                                            textStyle.fontSize: FontSize.XXSmall
+                                        }
+
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 0) ? ListItemData.inlineButtons[0] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 1) ? ListItemData.inlineButtons[1] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 2) ? ListItemData.inlineButtons[2] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 3) ? ListItemData.inlineButtons[3] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 4) ? ListItemData.inlineButtons[4] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 5) ? ListItemData.inlineButtons[5] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 6) ? ListItemData.inlineButtons[6] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+                                        InlineKbButton {
+                                            button: (ListItemData.inlineButtons && ListItemData.inlineButtons.length > 7) ? ListItemData.inlineButtons[7] : undefined
+                                            onTapped: messageRoot.ListItem.view.inlineTap(ListItemData.messageId, kind, data)
+                                        }
+
+                                        Label {
+                                            visible: ListItemData.inlineButtons && ListItemData.inlineButtons.length > 8
+                                            text: "그 외 버튼은 텔레그램 공식 앱에서 눌러 주세요."
+                                            topMargin: 6
+                                            multiline: true
+                                            textStyle.color: Color.create("#8f8f8f")
                                             textStyle.base: pretendardTextStyle.style
                                             textStyle.fontSize: FontSize.XXSmall
                                         }

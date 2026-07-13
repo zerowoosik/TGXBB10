@@ -1356,6 +1356,8 @@ std::string reactions_summary_from_info(const std::string &info)
     return out;
 }
 
+std::string serialize_inline_keyboard(const std::string &message);
+
 std::string make_message_event(const std::string &message, const char *event_type)
 {
     bool ok = false;
@@ -1459,6 +1461,12 @@ std::string make_message_event(const std::string &message, const char *event_typ
     if (album_ok && media_album_id != 0) {
         out += ",\"media_album_id\":";
         out += std::to_string(media_album_id);
+    }
+    const std::string inline_kb = serialize_inline_keyboard(message);
+    if (!inline_kb.empty()) {
+        out += ",\"inline_kb\":\"";
+        out += json_escape(inline_kb);
+        out += "\"";
     }
     out += "}";
     return out;
@@ -1795,6 +1803,122 @@ bool base64_decode(const std::string &input, std::string *output)
         }
     }
     return true;
+}
+
+std::string base64_encode(const std::string &input)
+{
+    static const char table[] =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    int val = 0;
+    int valb = -6;
+    for (size_t i = 0; i < input.size(); ++i) {
+        val = (val << 8) + static_cast<unsigned char>(input[i]);
+        valb += 8;
+        while (valb >= 0) {
+            out.push_back(table[(val >> valb) & 0x3f]);
+            valb -= 6;
+        }
+    }
+    if (valb > -6) {
+        out.push_back(table[((val << 8) >> (valb + 8)) & 0x3f]);
+    }
+    while (out.size() % 4) {
+        out.push_back('=');
+    }
+    return out;
+}
+
+// Extract each top-level [...] element from an array of arrays (keyboard rows).
+std::vector<std::string> json_arrays_from_array(const std::string &array)
+{
+    std::vector<std::string> out;
+    bool in_string = false;
+    bool escape = false;
+    int depth = 0;
+    size_t start = std::string::npos;
+    for (size_t i = 0; i < array.size(); ++i) {
+        const char c = array[i];
+        if (in_string) {
+            if (escape) {
+                escape = false;
+            } else if (c == '\\') {
+                escape = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+        } else if (c == '[') {
+            if (depth == 0) {
+                start = i;
+            }
+            ++depth;
+        } else if (c == ']') {
+            --depth;
+            if (depth == 0 && start != std::string::npos) {
+                out.push_back(array.substr(start, i - start + 1));
+                start = std::string::npos;
+            }
+        }
+    }
+    return out;
+}
+
+// Serialise an inline keyboard into a flat, JSON-escape-safe string the app
+// can split without a full JSON parser:
+//   rows separated by ';', buttons by ',', fields by ':'  ->  "k:textB64:token"
+// k = c(callback) / u(url) / s(switch-inline) / o(other, inert). textB64 and
+// (for url/switch) the token are base64; for callback the token is TDLib's
+// already-base64 payload bytes, sent straight back to getCallbackQueryAnswer.
+std::string serialize_inline_keyboard(const std::string &message)
+{
+    const std::string markup = json_object_value(message, "reply_markup");
+    if (markup.empty()
+            || json_string_value(markup, "@type") != "replyMarkupInlineKeyboard") {
+        return std::string();
+    }
+    const std::vector<std::string> rows = json_arrays_from_array(json_array_value(markup, "rows"));
+    std::string out;
+    for (size_t r = 0; r < rows.size(); ++r) {
+        const std::vector<std::string> buttons = json_objects_from_array(rows[r]);
+        if (buttons.empty()) {
+            continue;
+        }
+        if (!out.empty()) {
+            out += ";";
+        }
+        for (size_t b = 0; b < buttons.size(); ++b) {
+            const std::string text = json_string_value(buttons[b], "text");
+            const std::string type = json_object_value(buttons[b], "type");
+            const std::string ttype = json_string_value(type, "@type");
+            char kind = 'o';
+            std::string token;
+            if (ttype == "inlineKeyboardButtonTypeCallback"
+                    || ttype == "inlineKeyboardButtonTypeCallbackWithPassword") {
+                kind = 'c';
+                token = json_string_value(type, "data");  // already base64 bytes
+            } else if (ttype == "inlineKeyboardButtonTypeUrl"
+                    || ttype == "inlineKeyboardButtonTypeLoginUrl") {
+                kind = 'u';
+                token = base64_encode(json_string_value(type, "url"));
+            } else if (ttype == "inlineKeyboardButtonTypeSwitchInline") {
+                kind = 's';
+                token = base64_encode(json_string_value(type, "query"));
+            }
+            if (b > 0) {
+                out += ",";
+            }
+            out += kind;
+            out += ":";
+            out += base64_encode(text);
+            out += ":";
+            out += token;
+        }
+    }
+    return out;
 }
 
 bool td_trace_enabled()
@@ -2511,6 +2635,13 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                     + "\",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 12, "create_chat:") == 0) {
             emit_event("{\"type\":\"chat_create_error\",\"message\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 4, "cbq:") == 0) {
+            std::string rest = extra.substr(4);
+            size_t colon = rest.find(':');
+            emit_event("{\"type\":\"callback_answer\",\"chat_id\":"
+                    + (colon == std::string::npos ? rest : rest.substr(0, colon))
+                    + ",\"message_id\":" + (colon == std::string::npos ? "0" : rest.substr(colon + 1))
+                    + ",\"text\":\"" + json_escape(message) + "\",\"show_alert\":false,\"url\":\"\"}");
         } else if (extra.compare(0, 5, "send:") == 0) {
             // Direct sendMessage rejections (e.g. a secret chat still waiting
             // for the peer to accept) never produce updateMessageSendFailed.
@@ -2626,6 +2757,24 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
 
     if (type == "updateMessageContent") {
         emit_message_content_update(json);
+        return;
+    }
+
+    if (type == "updateMessageEdited") {
+        // A bot editing its message (e.g. BotFather navigation) changes the
+        // inline keyboard; push the new one so the buttons update in place.
+        const long long mchat = json_integer_value(json, "chat_id");
+        const long long mid = json_integer_value(json, "message_id");
+        const std::string markup = json_object_value(json, "reply_markup");
+        std::string enc;
+        if (!markup.empty()) {
+            // reuse serialize_inline_keyboard by wrapping the markup as a
+            // pseudo-message with a reply_markup field
+            enc = serialize_inline_keyboard("{\"reply_markup\":" + markup + "}");
+        }
+        emit_event("{\"type\":\"message_markup\",\"chat_id\":" + std::to_string(mchat)
+                + ",\"id\":" + std::to_string(mid)
+                + ",\"inline_kb\":\"" + json_escape(enc) + "\"}");
         return;
     }
 
@@ -3152,6 +3301,21 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
 
     if (extra.compare(0, 9, "download:") == 0 && type == "file") {
         emit_file_event(json);
+        return;
+    }
+
+    if (extra.compare(0, 4, "cbq:") == 0 && type == "callbackQueryAnswer") {
+        // Bot's reply to an inline button tap: text (+ maybe an alert) or a URL
+        // to open. rest = chat_id:message_id
+        std::string rest = extra.substr(4);
+        size_t colon = rest.find(':');
+        const std::string chat_id = colon == std::string::npos ? rest : rest.substr(0, colon);
+        const std::string message_id = colon == std::string::npos ? "0" : rest.substr(colon + 1);
+        emit_event("{\"type\":\"callback_answer\",\"chat_id\":" + chat_id
+                + ",\"message_id\":" + message_id
+                + ",\"text\":\"" + json_escape(json_string_value(json, "text"))
+                + "\",\"show_alert\":" + (json_bool_value(json, "show_alert", false) ? "true" : "false")
+                + ",\"url\":\"" + json_escape(json_string_value(json, "url")) + "\"}");
         return;
     }
 
@@ -3893,6 +4057,16 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + ",\"message_ids\":[" + parts[2] + "],\"source\":" + message_source_chat_history_json()
                 + ",\"force_read\":true,\"@extra\":\"read:" + parts[1] + "\"}");
         write_stdout_line("OK read");
+    } else if (cmd == "callback64" && parts.size() >= 4) {
+        // Inline callback button tap: parts[3] is the button's base64 payload
+        // bytes; forward them to the bot and relay the answer back.
+        const std::string chat_id = parts[1];
+        const std::string message_id = parts[2];
+        td_send_json(api, client, "{\"@type\":\"getCallbackQueryAnswer\",\"chat_id\":" + chat_id
+                + ",\"message_id\":" + message_id
+                + ",\"payload\":{\"@type\":\"callbackQueryPayloadData\",\"data\":\"" + json_escape(parts[3])
+                + "\"},\"@extra\":\"cbq:" + chat_id + ":" + message_id + "\"}");
+        write_stdout_line("OK callback64");
     } else if (cmd == "delete_chat" && parts.size() >= 2) {
         const long long del_chat_id = atoll(parts[1].c_str());
         std::map<long long, long long>::const_iterator secretIt = g_chat_secret_ids.find(del_chat_id);

@@ -1257,6 +1257,51 @@ QString ApplicationUI::reactToMessage(const QString &messageId, const QString &e
     return QString::fromLatin1("REACT_QUEUED");
 }
 
+QString ApplicationUI::tapInlineButton(const QString &messageId, const QString &kind, const QString &data)
+{
+    const QString trimmedId = messageId.trimmed();
+    if (kind == QString::fromLatin1("u") || kind == QString::fromLatin1("s")) {
+        // URL / switch-inline: the app opens the link directly. For switch
+        // inline we just show the query as a hint (composing isn't wired yet).
+        if (kind == QString::fromLatin1("u")) {
+            return openExternalUrl(data);
+        }
+        setStatusText(QString::fromUtf8("인라인 검색: %1").arg(data));
+        return QString::fromUtf8("이 버튼은 아직 지원되지 않습니다.");
+    }
+    if (kind != QString::fromLatin1("c")) {
+        return QString::fromUtf8("이 버튼은 아직 지원되지 않습니다.");
+    }
+    if (trimmedId.isEmpty() || m_currentChatId.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("버튼을 사용할 수 없습니다.");
+    }
+    // data is already the base64 callback payload from the wrapper.
+    const QString command = QString("callback64 %1 %2 %3\n").arg(m_currentChatId, trimmedId, data);
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: callback64 %1 %2").arg(m_currentChatId, trimmedId));
+    return QString::fromLatin1("CALLBACK_QUEUED");
+}
+
+QString ApplicationUI::openExternalUrl(const QString &url)
+{
+    const QString trimmed = url.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString::fromUtf8("열 주소가 없습니다.");
+    }
+    QString target = trimmed;
+    if (!target.contains(QString::fromLatin1("://"))
+            && !target.startsWith(QString::fromLatin1("mailto:"))
+            && !target.startsWith(QString::fromLatin1("tel:"))) {
+        target = QString::fromLatin1("http://") + target;
+    }
+    const bool opened = QDesktopServices::openUrl(QUrl(target));
+    appendLog(QString::fromLatin1("open external url: %1 opened=%2")
+            .arg(target).arg(opened ? "yes" : "no"));
+    return opened ? QString::fromUtf8("링크를 여는 중입니다...")
+                  : QString::fromUtf8("이 링크를 열 수 없습니다.");
+}
+
 QString ApplicationUI::copyToClipboard(const QString &text)
 {
     if (text.isEmpty()) {

@@ -110,6 +110,8 @@ public:
     Q_INVOKABLE QString deleteChatMessage(const QString &messageId, bool forAll);
     Q_INVOKABLE QString forwardChatMessage(const QString &toChatId, const QString &fromChatId, const QString &messageId);
     Q_INVOKABLE QString reactToMessage(const QString &messageId, const QString &emoji);
+    Q_INVOKABLE QString tapInlineButton(const QString &messageId, const QString &kind, const QString &data);
+    Q_INVOKABLE QString openExternalUrl(const QString &url);
     Q_INVOKABLE QString copyToClipboard(const QString &text);
     Q_INVOKABLE QString sendCurrentChatPhoto(const QString &pathOrSource, const QString &caption);
     Q_INVOKABLE QString sendCurrentChatPhotoAlbum(const QStringList &pathOrSources, const QString &caption);
@@ -194,6 +196,7 @@ signals:
     void smsCodeRequestResultChanged();
     void privateChatReady(const QString &chatId, const QString &title, const QString &chatType);
     void toastRequested(const QString &message);
+    void openUrlRequested(const QString &url);
     void selfInfoChanged();
     void currentPeerDetailChanged();
     void searchResultsChanged();

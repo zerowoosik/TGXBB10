@@ -12,6 +12,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
 
 namespace bb
@@ -64,6 +65,7 @@ QString debugBoolText(bool value);
 #endif
 void updateMessageGroupMarkers(ArrayDataModel *model);
 void updateMessageGroupMarkersAround(ArrayDataModel *model, int index);
+QVariantList parseInlineKeyboard(const QString &encoded);
 bool isChatEventLine(const QString &line);
 bool isMessageEventLine(const QString &line);
 QString chatEventIdText(const QString &line);

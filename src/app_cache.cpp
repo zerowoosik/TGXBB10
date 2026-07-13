@@ -1040,9 +1040,52 @@ QString messageRowToEventLine(const QVariantMap &row)
     if (!sendingState.isEmpty()) {
         line += QString::fromLatin1(",\"sending_state\":\"") + jsonEscapedFull(sendingState) + QString::fromLatin1("\"");
     }
+    const QString inlineKb = row.value(QString::fromLatin1("inlineKb")).toString();
+    if (!inlineKb.isEmpty()) {
+        line += QString::fromLatin1(",\"inline_kb\":\"") + jsonEscapedFull(inlineKb) + QString::fromLatin1("\"");
+    }
     line += QString::fromLatin1("}");
     return line;
 }
+}
+
+// Decode the wrapper's flat inline-keyboard string (rows ';', buttons ',',
+// fields ':' as "kind:textB64:token") into a FLAT QVariantList of
+// {text, kind, data} maps — one entry per button in reading order. Cascades
+// QML has no Repeater, so the delegate renders these into fixed slots (one
+// button per row); horizontal grouping within a keyboard row is not kept.
+QVariantList parseInlineKeyboard(const QString &encoded)
+{
+    QVariantList buttonsFlat;
+    if (encoded.isEmpty()) {
+        return buttonsFlat;
+    }
+    const QStringList rowParts = encoded.split(QLatin1Char(';'), QString::SkipEmptyParts);
+    for (int r = 0; r < rowParts.count(); ++r) {
+        const QStringList btnParts = rowParts.at(r).split(QLatin1Char(','), QString::SkipEmptyParts);
+        for (int b = 0; b < btnParts.count(); ++b) {
+            const QStringList fields = btnParts.at(b).split(QLatin1Char(':'));
+            if (fields.count() < 2) {
+                continue;
+            }
+            const QString kind = fields.at(0);
+            const QString text = QString::fromUtf8(
+                    QByteArray::fromBase64(fields.at(1).toLatin1()));
+            const QString token = fields.count() >= 3 ? fields.at(2) : QString();
+            QVariantMap button;
+            button.insert(QString::fromLatin1("text"), text);
+            button.insert(QString::fromLatin1("kind"), kind);
+            if (kind == QString::fromLatin1("c")) {
+                // callback: keep the base64 payload as-is to send straight back
+                button.insert(QString::fromLatin1("data"), token);
+            } else {
+                button.insert(QString::fromLatin1("data"),
+                        QString::fromUtf8(QByteArray::fromBase64(token.toLatin1())));
+            }
+            buttonsFlat.append(button);
+        }
+    }
+    return buttonsFlat;
 }
 
 const char *kLogDir = "/accounts/1000/shared/misc/TGXBB10";
@@ -2291,6 +2334,9 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("text"), text);
     row.insert(QString::fromLatin1("contentType"), contentType);
     row.insert(QString::fromLatin1("serviceMessage"), isServiceMessageContentType(contentType));
+    const QString inlineKb = jsonStringValue(line, QString::fromLatin1("inline_kb"));
+    row.insert(QString::fromLatin1("inlineKb"), inlineKb);
+    row.insert(QString::fromLatin1("inlineButtons"), parseInlineKeyboard(inlineKb));
     row.insert(QString::fromLatin1("mediaType"), mediaType);
     row.insert(QString::fromLatin1("mediaAlbumId"), mediaAlbumIdText);
     row.insert(QString::fromLatin1("fileId"), fileIdText);
