@@ -320,6 +320,10 @@ private:
     // chatId -> "비밀 대화 · ..." label from secret_chat_state events, so the
     // header shows the state even when the chat is opened later.
     QMap<QString, QString> m_secretChatStateLabels;
+    // Raw last-seen secret chat state per chatId, so a Pending->Ready
+    // transition can be told apart from TDLib's replay of already-Ready
+    // chats on launch (only the real transition shows a toast).
+    QMap<QString, QString> m_secretChatStates;
     bool m_olderLoadPending;
     int m_olderLoadAnchorCount;
     int m_olderLoadTick;

@@ -922,7 +922,10 @@ void ApplicationUI::handleBackendEvents(const QString &text)
         if (line.contains(QString::fromLatin1("\"type\":\"secret_chat_state\""))) {
             bool chatOk = false;
             const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            const QString chatIdText = chatOk && chatId != 0 ? QString::number(chatId) : QString();
             const QString state = jsonStringValue(line, QString::fromLatin1("state"));
+            const QString prevState = chatIdText.isEmpty()
+                    ? QString() : m_secretChatStates.value(chatIdText);
             QString label;
             if (state == QString::fromLatin1("secretChatStatePending")) {
                 label = QString::fromUtf8("비밀 대화 · 상대 수락 대기 중");
@@ -931,20 +934,29 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             } else if (state == QString::fromLatin1("secretChatStateClosed")) {
                 label = QString::fromUtf8("비밀 대화 · 종료됨");
             }
-            if (chatOk && chatId != 0 && !label.isEmpty()) {
-                m_secretChatStateLabels.insert(QString::number(chatId), label);
+            if (!chatIdText.isEmpty()) {
+                m_secretChatStates.insert(chatIdText, state);
+                if (!label.isEmpty()) {
+                    m_secretChatStateLabels.insert(chatIdText, label);
+                }
             }
-            if (chatOk && chatId != 0 && QString::number(chatId) == m_currentChatId && !label.isEmpty()) {
+            if (!chatIdText.isEmpty() && chatIdText == m_currentChatId && !label.isEmpty()) {
                 m_peerBaseDetail = label;
                 if (!m_peerTyping) {
                     m_currentPeerDetail = m_peerBaseDetail;
                     emit currentPeerDetailChanged();
                 }
             }
-            if (state == QString::fromLatin1("secretChatStateReady")) {
+            // Announce only a real transition into Ready (a chat the user just
+            // started coming online). TDLib replays the current state of every
+            // existing secret chat on launch; without the prevState guard that
+            // replay pops a "connected" toast over whatever chat is open.
+            if (state == QString::fromLatin1("secretChatStateReady")
+                    && prevState == QString::fromLatin1("secretChatStatePending")) {
                 emit toastRequested(QString::fromUtf8("비밀 대화가 연결되었습니다. 이제 메시지를 보낼 수 있습니다."));
             }
-            appendLog(QString::fromLatin1("secret chat state chat=%1 state=%2").arg(chatId).arg(state));
+            appendLog(QString::fromLatin1("secret chat state chat=%1 state=%2 prev=%3")
+                    .arg(chatId).arg(state).arg(prevState));
             continue;
         }
 
