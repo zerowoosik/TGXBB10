@@ -2,6 +2,7 @@ arm/
 x86/
 outputs/
 docs/
+vps/
 PICS/
 .omo/
 .bb10-build/
