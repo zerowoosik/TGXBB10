@@ -20,19 +20,19 @@ QString ApplicationUI::storageUsageSummary() const
 {
     struct Entry {
         const char *label;
-        const char *dir;
+        QString dir;
     };
-    static const Entry entries[] = {
-        { "미디어 파일", "/tdlib-files" },
-        { "메시지 DB", "/tdlib-db" },
-        { "섬네일", "/media-thumbs" },
-        { "아바타", "/avatars" }
+    const Entry entries[] = {
+        { "미디어 파일", tdlibFilesDir() },
+        { "메시지 DB", QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db") },
+        { "섬네일", mediaThumbCacheDir() },
+        { "아바타", avatarCacheDir() }
     };
 
     QString summary;
     for (unsigned int i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         qint64 total = 0;
-        QDirIterator it(QString::fromLatin1(kLogDir) + QString::fromLatin1(entries[i].dir),
+        QDirIterator it(entries[i].dir,
                 QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             it.next();

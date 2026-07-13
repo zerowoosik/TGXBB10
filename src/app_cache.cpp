@@ -278,7 +278,7 @@ QString mediaThumbnailSourceForPath(const QString &path)
             + QString::number(sourceInfo.lastModified().toTime_t())
             + QString::fromLatin1(":") + QString::number(kMediaThumbSize);
     const QByteArray digest = QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Md5).toHex();
-    const QString cacheDirPath = QString::fromLatin1(kLogDir) + QString::fromLatin1("/media-thumbs");
+    const QString cacheDirPath = mediaThumbCacheDir();
     QDir().mkpath(cacheDirPath);
     const QString thumbPath = cacheDirPath + QLatin1Char('/') + QString::fromLatin1(digest.constData())
             + QString::fromLatin1(".png");
@@ -1069,6 +1069,53 @@ QString messageCachePathForChat(const QString &chatId)
     const QByteArray digest = QCryptographicHash::hash(chatId.toUtf8(), QCryptographicHash::Md5).toHex();
     return QString::fromLatin1(kLogDir) + QString::fromLatin1("/message_cache_")
             + QString::fromLatin1(digest.constData()) + QString::fromLatin1(".jsonl");
+}
+
+QString mediaCacheRoot()
+{
+    // Downloaded media, avatars and thumbnails live in the app's PRIVATE
+    // sandbox (<sandbox>/data/media), never under /accounts/1000/shared/, so
+    // the BB10 media library does not index them into the photo album. Logs,
+    // the TDLib database and the jsonl caches stay in kLogDir (shared/misc)
+    // because they are not images and are handy to pull for debugging.
+    static QString cached;
+    if (cached.isEmpty()) {
+        // Keep "TGXBB10" in the path: the wrapper's host check requires the
+        // files_directory to contain that token before it will run.
+        cached = QDir::currentPath() + QString::fromLatin1("/data/TGXBB10-media");
+        QDir().mkpath(cached);
+    }
+    return cached;
+}
+
+QString tdlibFilesDir()
+{
+    return mediaCacheRoot() + QString::fromLatin1("/tdlib-files");
+}
+
+QString avatarCacheDir()
+{
+    return mediaCacheRoot() + QString::fromLatin1("/avatars");
+}
+
+QString mediaThumbCacheDir()
+{
+    return mediaCacheRoot() + QString::fromLatin1("/media-thumbs");
+}
+
+void migrateSharedMediaDirs()
+{
+    // One-time cleanup: earlier builds wrote downloaded photos, avatars and
+    // thumbnails under /accounts/1000/shared/, where they polluted the photo
+    // album. Delete those old copies so the gallery is cleaned up; TDLib
+    // re-downloads media on demand into the private location.
+    static const char *legacyDirs[] = { "/tdlib-files", "/avatars", "/media-thumbs" };
+    for (unsigned int i = 0; i < sizeof(legacyDirs) / sizeof(legacyDirs[0]); ++i) {
+        const QString legacy = QString::fromLatin1(kLogDir) + QString::fromLatin1(legacyDirs[i]);
+        if (QFileInfo(legacy).exists()) {
+            removePathRecursively(legacy);
+        }
+    }
 }
 
 bool ensureAppDataDir(QString *error)
@@ -2356,7 +2403,9 @@ QString ApplicationUI::clearCachedData()
     removed += removeFileIfPresent(QString::fromLatin1(kAvatarSourceCachePath));
     removed += removeFilesMatching(QString::fromLatin1(kLogDir),
             QStringList() << QString::fromLatin1("message_cache_*.jsonl"));
-    removed += removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars"));
+    removed += removeDirectoryTree(avatarCacheDir());
+    removed += removeDirectoryTree(mediaThumbCacheDir());
+    removed += removeDirectoryTree(tdlibFilesDir());
 
     m_chatCacheLines.clear();
     m_seenChatIds.clear();

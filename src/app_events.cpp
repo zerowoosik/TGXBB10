@@ -186,7 +186,7 @@ QString roundedAvatarSourceForLocalPath(const QString &path)
 
     const QFileInfo sourceInfo(path);
     const QByteArray digest = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Md5).toHex();
-    const QString cacheDirPath = QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars");
+    const QString cacheDirPath = avatarCacheDir();
     QDir().mkpath(cacheDirPath);
     const QString avatarPath = cacheDirPath + QLatin1Char('/') + QString::fromLatin1(digest.constData()) + QString::fromLatin1(".png");
     const QFileInfo avatarInfo(avatarPath);

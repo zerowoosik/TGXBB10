@@ -297,6 +297,10 @@ ApplicationUI::ApplicationUI() :
             QStringList() << QString::fromLatin1("tdlib_wrapper") << QString::fromLatin1("td_backend"));
     writePidToFile(QString::fromLatin1(kAppPidFilePath), static_cast<qint64>(getpid()));
 
+    // Remove media that older builds left in /accounts/1000/shared/, where the
+    // BB10 gallery indexed it; downloads now go to the private sandbox.
+    migrateSharedMediaDirs();
+
     m_pTranslator = new QTranslator(this);
     m_pLocaleHandler = new LocaleHandler(this);
 

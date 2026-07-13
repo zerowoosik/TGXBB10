@@ -104,6 +104,11 @@ int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStr
         const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources,
         QStringList *olderCacheLines = 0, int maxRows = 0);
 QString messageCachePathForChat(const QString &chatId);
+QString mediaCacheRoot();
+QString tdlibFilesDir();
+QString avatarCacheDir();
+QString mediaThumbCacheDir();
+void migrateSharedMediaDirs();
 
 // --- shared helpers defined in app_auth.cpp ---
 QString backendProgramPath();

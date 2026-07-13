@@ -470,9 +470,10 @@ QString exitStatusName(QProcess::ExitStatus status)
 
 void prepareBackendDataDirs(QString *dbDir, QString *filesDir)
 {
-    const QString smokeDataDir = QString::fromLatin1(kLogDir);
-    *dbDir = smokeDataDir + QString::fromLatin1("/tdlib-db");
-    *filesDir = smokeDataDir + QString::fromLatin1("/tdlib-files");
+    // DB stays in shared/misc (not images, preserves login); downloaded media
+    // goes to the private sandbox so it never lands in the photo album.
+    *dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    *filesDir = tdlibFilesDir();
     ensureSmokeDataDir(*dbDir);
     ensureSmokeDataDir(*filesDir);
 }
@@ -630,8 +631,8 @@ void ApplicationUI::autoLogoutCachedUi()
     removeFileIfPresent(QString::fromLatin1(kAvatarSourceCachePath));
     removeFilesMatching(QString::fromLatin1(kLogDir),
             QStringList() << QString::fromLatin1("message_cache_*.jsonl"));
-    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars"));
-    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/media-thumbs"));
+    removeDirectoryTree(avatarCacheDir());
+    removeDirectoryTree(mediaThumbCacheDir());
 
     m_currentChatId.clear();
     m_chatCacheLines.clear();
@@ -816,9 +817,8 @@ QString ApplicationUI::runTdlibSmokeTest() const
         return readTextFile(QString::fromLatin1(kLogPath));
     }
 
-    const QString smokeDataDir = QString::fromLatin1(kLogDir);
-    const QString dbDir = smokeDataDir + QString::fromLatin1("/tdlib-db");
-    const QString filesDir = smokeDataDir + QString::fromLatin1("/tdlib-files");
+    const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    const QString filesDir = tdlibFilesDir();
     ensureSmokeDataDir(dbDir);
     ensureSmokeDataDir(filesDir);
 
@@ -1228,7 +1228,7 @@ QString ApplicationUI::resetLoginData() const
     appendLog(QString("cwd: %1").arg(QDir::currentPath()));
 
     const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
-    const QString filesDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-files");
+    const QString filesDir = tdlibFilesDir();
     const bool dbRemoved = removePathRecursively(dbDir);
     const bool filesRemoved = removePathRecursively(filesDir);
     appendLog(QString("remove db dir: %1").arg(dbRemoved ? "ok" : "fail"));
@@ -1834,7 +1834,7 @@ QString ApplicationUI::logout()
     }
 
     const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
-    const QString filesDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-files");
+    const QString filesDir = tdlibFilesDir();
     const bool dbRemoved = removePathRecursively(dbDir);
     const bool filesRemoved = removePathRecursively(filesDir);
     QFile::remove(QString::fromLatin1(kAvatarSourceCachePath));
@@ -1844,8 +1844,8 @@ QString ApplicationUI::logout()
     removeFileIfPresent(QString::fromLatin1(kChatCachePath));
     removeFilesMatching(QString::fromLatin1(kLogDir),
             QStringList() << QString::fromLatin1("message_cache_*.jsonl"));
-    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/avatars"));
-    removeDirectoryTree(QString::fromLatin1(kLogDir) + QString::fromLatin1("/media-thumbs"));
+    removeDirectoryTree(avatarCacheDir());
+    removeDirectoryTree(mediaThumbCacheDir());
 
     m_currentChatId.clear();
     m_chatCacheLines.clear();
