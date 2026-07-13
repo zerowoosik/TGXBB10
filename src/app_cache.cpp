@@ -1093,6 +1093,52 @@ QString tdlibFilesDir()
     return mediaCacheRoot() + QString::fromLatin1("/tdlib-files");
 }
 
+QString tdlibDbDir()
+{
+    // TDLib stores profile photos under the database directory, so this has to
+    // be private too or they land in the gallery. Prefer the private location;
+    // fall back to the old shared one if the migration hasn't/couldn't move it
+    // (never point at an empty new dir when a populated old dir exists — that
+    // would look like a logout). "TGXBB10" stays in the path for the wrapper's
+    // host check.
+    const QString priv = QDir::currentPath() + QString::fromLatin1("/data/TGXBB10-db");
+    if (QFileInfo(priv).exists()) {
+        return priv;
+    }
+    const QString legacy = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    if (QFileInfo(legacy).exists()) {
+        return legacy;
+    }
+    return priv;
+}
+
+void migrateSharedDbDir()
+{
+    const QString legacy = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    const QString priv = QDir::currentPath() + QString::fromLatin1("/data/TGXBB10-db");
+    if (QFileInfo(priv).exists()) {
+        // Already migrated; drop any stale shared copy so its profile_photos
+        // stop polluting the gallery.
+        if (QFileInfo(legacy).exists()) {
+            removePathRecursively(legacy);
+        }
+        return;
+    }
+    if (!QFileInfo(legacy).exists()) {
+        return;  // fresh install — the DB will be created directly in private
+    }
+    // shared and appdata are the same filesystem (/dev/emmc/user0), so this is
+    // an atomic move that preserves the login DB (db.sqlite + td.binlog).
+    QDir().mkpath(QFileInfo(priv).absolutePath());
+    if (QDir().rename(legacy, priv)) {
+        appendLog(QString::fromLatin1("tdlib-db migrated to private sandbox: %1").arg(priv));
+    } else {
+        // Move failed — keep using the shared DB (tdlibDbDir() falls back), so
+        // login is never lost; profile photos stay in shared as before.
+        appendLog(QString::fromLatin1("tdlib-db migration failed, keeping shared location"));
+    }
+}
+
 QString avatarCacheDir()
 {
     return mediaCacheRoot() + QString::fromLatin1("/avatars");

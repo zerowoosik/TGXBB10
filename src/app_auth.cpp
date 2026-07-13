@@ -470,9 +470,10 @@ QString exitStatusName(QProcess::ExitStatus status)
 
 void prepareBackendDataDirs(QString *dbDir, QString *filesDir)
 {
-    // DB stays in shared/misc (not images, preserves login); downloaded media
-    // goes to the private sandbox so it never lands in the photo album.
-    *dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    // Both go to the private sandbox: TDLib keeps profile photos under the DB
+    // directory, so leaving it in shared would still leak avatars into the
+    // gallery. migrateSharedDbDir() moves an existing shared DB across first.
+    *dbDir = tdlibDbDir();
     *filesDir = tdlibFilesDir();
     ensureSmokeDataDir(*dbDir);
     ensureSmokeDataDir(*filesDir);
@@ -817,7 +818,7 @@ QString ApplicationUI::runTdlibSmokeTest() const
         return readTextFile(QString::fromLatin1(kLogPath));
     }
 
-    const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    const QString dbDir = tdlibDbDir();
     const QString filesDir = tdlibFilesDir();
     ensureSmokeDataDir(dbDir);
     ensureSmokeDataDir(filesDir);
@@ -1227,7 +1228,7 @@ QString ApplicationUI::resetLoginData() const
     appendLog(QString("launcher build: %1 %2").arg(QString::fromLatin1(__DATE__)).arg(QString::fromLatin1(__TIME__)));
     appendLog(QString("cwd: %1").arg(QDir::currentPath()));
 
-    const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    const QString dbDir = tdlibDbDir();
     const QString filesDir = tdlibFilesDir();
     const bool dbRemoved = removePathRecursively(dbDir);
     const bool filesRemoved = removePathRecursively(filesDir);
@@ -1597,10 +1598,8 @@ QString ApplicationUI::requestSmsCodeWithApi(const QString &phoneNumber, const Q
         // number) in tdlib-db and resumes it on the next start, which blocks
         // requesting a code for a different number; start every unauthorized
         // code request from a clean database
-        const bool dbWiped = removePathRecursively(QString::fromLatin1(kLogDir)
-                + QString::fromLatin1("/tdlib-db"));
-        const bool filesWiped = removePathRecursively(QString::fromLatin1(kLogDir)
-                + QString::fromLatin1("/tdlib-files"));
+        const bool dbWiped = removePathRecursively(tdlibDbDir());
+        const bool filesWiped = removePathRecursively(tdlibFilesDir());
         appendLog(QString::fromLatin1("fresh auth request: tdlib-db wipe %1, tdlib-files wipe %2")
                 .arg(dbWiped ? "ok" : "failed")
                 .arg(filesWiped ? "ok" : "failed"));
@@ -1833,7 +1832,7 @@ QString ApplicationUI::logout()
         m_backend = 0;
     }
 
-    const QString dbDir = QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db");
+    const QString dbDir = tdlibDbDir();
     const QString filesDir = tdlibFilesDir();
     const bool dbRemoved = removePathRecursively(dbDir);
     const bool filesRemoved = removePathRecursively(filesDir);

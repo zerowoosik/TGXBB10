@@ -24,7 +24,7 @@ QString ApplicationUI::storageUsageSummary() const
     };
     const Entry entries[] = {
         { "미디어 파일", tdlibFilesDir() },
-        { "메시지 DB", QString::fromLatin1(kLogDir) + QString::fromLatin1("/tdlib-db") },
+        { "메시지 DB", tdlibDbDir() },
         { "섬네일", mediaThumbCacheDir() },
         { "아바타", avatarCacheDir() }
     };

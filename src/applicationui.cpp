@@ -298,8 +298,11 @@ ApplicationUI::ApplicationUI() :
     writePidToFile(QString::fromLatin1(kAppPidFilePath), static_cast<qint64>(getpid()));
 
     // Remove media that older builds left in /accounts/1000/shared/, where the
-    // BB10 gallery indexed it; downloads now go to the private sandbox.
+    // BB10 gallery indexed it; downloads now go to the private sandbox. The DB
+    // (which holds TDLib's profile_photos) is moved across too, before any
+    // backend starts, so the login is preserved.
     migrateSharedMediaDirs();
+    migrateSharedDbDir();
 
     m_pTranslator = new QTranslator(this);
     m_pLocaleHandler = new LocaleHandler(this);
