@@ -1950,10 +1950,13 @@ Page {
             onFinished: {
                 if (result == SystemUiResult.ConfirmButtonSelection && pendingDestructiveAction.length > 0) {
                     if (pendingDestructiveAction == "leave" || pendingDestructiveAction == "delete") {
-                        var wasCurrent = (pendingDestructiveChatId == currentChatId)
+                        var wasCurrent = (currentChatId.length > 0
+                                && pendingDestructiveChatId == currentChatId)
                         localStatus = app.leaveOrDeleteChat(pendingDestructiveChatId, pendingDestructiveChatType)
-                        if (wasCurrent && inChat) {
-                            // The open chat is gone — go straight to the list.
+                        if (wasCurrent) {
+                            // The open chat is gone — jump to the chat list from
+                            // wherever we are (the delete button lives on the
+                            // chat info screen, not the chat itself).
                             currentChatId = ""
                             currentChatTitle = ""
                             currentChatType = ""
@@ -1961,6 +1964,8 @@ Page {
                             currentChatGroup = false
                             focusedMessageId = ""
                             setScreen("main")
+                            activateTopTab(2)
+                            app.refreshChats()
                         }
                     } else {
                         localStatus = app.runCurrentChatAction(pendingDestructiveAction)

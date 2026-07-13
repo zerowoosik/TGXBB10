@@ -50,6 +50,10 @@ std::map<long long, long long> g_secret_chat_ids;
 // chat_id -> secret_chat_id, the reverse lookup used when deleting a secret
 // chat (it must be closed via its secret_chat_id, not the chat_id).
 std::map<long long, long long> g_chat_secret_ids;
+// Chats the user deleted this session. TDLib can keep re-listing a chat (a
+// stubborn secret chat, a lingering last-message update), so we suppress
+// re-surfacing these rows until the user opens the chat again.
+std::set<long long> g_deleted_chat_ids;
 long long g_self_user_id = 0;
 std::map<long long, std::string> g_chat_display_names;
 std::map<long long, long long> g_chat_photo_small_ids;
@@ -2811,6 +2815,10 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         // or the receiving side never sees the request at all.
         const std::string chat = json_object_value(json, "chat");
         const std::string new_chat_type = json_string_value(json_object_value(chat, "type"), "@type");
+        const long long new_chat_id = json_integer_value(chat, "id");
+        if (g_deleted_chat_ids.count(new_chat_id)) {
+            return;  // user deleted it — don't resurrect
+        }
         if (new_chat_type == "chatTypeSecret") {
             remember_chat_last_from_chat(state, chat);
             std::string row_event = chat_event(chat);
@@ -3069,15 +3077,21 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
     }
 
     if (extra == "chats") {
-        std::vector<long long> ids = json_ints_from_array(json_array_value(json, "chat_ids"));
-        state->pending_chats = static_cast<int>(ids.size());
-        if (ids.empty()) {
+        const std::vector<long long> ids = json_ints_from_array(json_array_value(json, "chat_ids"));
+        std::vector<long long> wanted;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (!g_deleted_chat_ids.count(ids[i])) {  // don't re-list deleted chats
+                wanted.push_back(ids[i]);
+            }
+        }
+        state->pending_chats = static_cast<int>(wanted.size());
+        if (wanted.empty()) {
             emit_event("{\"type\":\"chats_end\"}");
             return;
         }
-        for (size_t i = 0; i < ids.size(); ++i) {
-            std::string request = "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(ids[i])
-                    + ",\"@extra\":\"chat:" + std::to_string(ids[i]) + "\"}";
+        for (size_t i = 0; i < wanted.size(); ++i) {
+            std::string request = "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(wanted[i])
+                    + ",\"@extra\":\"chat:" + std::to_string(wanted[i]) + "\"}";
             td_send_json(api, client, request);
         }
         return;
@@ -3085,6 +3099,12 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
 
     if (extra.compare(0, 5, "chat:") == 0 && type == "chat") {
         remember_chat_last_from_chat(state, json);
+        if (g_deleted_chat_ids.count(json_integer_value(json, "id"))) {
+            if (state->pending_chats > 0 && --state->pending_chats == 0) {
+                emit_event("{\"type\":\"chats_end\"}");
+            }
+            return;
+        }
         emit_event(chat_event(json));
         // Fetch unknown private peers so deleted accounts get relabeled once
         // the user object comes back (see chatuser: handler below).
@@ -3107,6 +3127,11 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
 
     if (extra.compare(0, 12, "chatrefresh:") == 0 && type == "chat") {
         remember_chat_last_from_chat(state, json);
+        if (g_deleted_chat_ids.count(json_integer_value(json, "id"))) {
+            emit_event("{\"type\":\"chat_removed\",\"chat_id\":"
+                    + std::to_string(json_integer_value(json, "id")) + "}");
+            return;
+        }
         // A chat that lost its main-list position was left/deleted; tell the
         // client to drop the row instead of re-adding it.
         if (!chat_in_main_list(json)) {
@@ -3565,6 +3590,7 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + ",\"@extra\":\"import_contacts\"}");
         write_stdout_line("OK import64 count=" + std::to_string(count));
     } else if (cmd == "open_user" && parts.size() >= 2) {
+        g_deleted_chat_ids.erase(atoll(parts[1].c_str()));  // private chat id == user id
         td_send_json(api, client, "{\"@type\":\"createPrivateChat\",\"user_id\":" + parts[1]
                 + ",\"force\":false,\"@extra\":\"open_user:" + parts[1] + "\"}");
         write_stdout_line("OK open_user");
@@ -3691,6 +3717,7 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         write_stdout_line("OK search_server64");
     } else if ((cmd == "open" || cmd == "history") && parts.size() >= 2) {
         const long long chat_id = atoll(parts[1].c_str());
+        g_deleted_chat_ids.erase(chat_id);  // re-engaging: allow it to list again
         long long anchor_id = 0;
         int limit = 50;
         bool explicit_anchor = false;
@@ -4091,9 +4118,12 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
             td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
                     + ",\"remove_from_chat_list\":true,\"revoke\":true,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
         }
+        g_deleted_chat_ids.insert(del_chat_id);
+        log_line("delete_chat id=%lld secret=%d", del_chat_id, is_secret ? 1 : 0);
         emit_event("{\"type\":\"chat_deleted\",\"chat_id\":" + parts[1] + "}");
         write_stdout_line("OK delete_chat");
     } else if (cmd == "leave" && parts.size() >= 2) {
+        g_deleted_chat_ids.insert(atoll(parts[1].c_str()));
         td_send_json(api, client, "{\"@type\":\"leaveChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"leave:" + parts[1] + "\"}");
         // Leaving alone keeps the chat (and its history) in the list and it
         // pops back on the next message; drop it like the official clients'
