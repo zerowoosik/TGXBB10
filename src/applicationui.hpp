@@ -130,7 +130,8 @@ public:
     Q_INVOKABLE void logUiEvent(const QString &message);
     Q_INVOKABLE void requestUiTick(int delayMs);
     Q_INVOKABLE QString runCurrentChatAction(const QString &action);
-    Q_INVOKABLE QString leaveOrDeleteChat(const QString &chatId, const QString &chatType);
+    Q_INVOKABLE QString leaveOrDeleteChat(const QString &chatId, const QString &chatType,
+            bool deleteForPeer = true);
     Q_INVOKABLE QString contactSyncPreference() const;
     Q_INVOKABLE void setContactSyncPreference(const QString &preference) const;
     Q_INVOKABLE QString notificationMode() const;

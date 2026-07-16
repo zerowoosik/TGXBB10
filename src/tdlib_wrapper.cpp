@@ -831,9 +831,12 @@ std::string message_text(const std::string &message)
         return "\xF0\x9F\x98\x80";
     }
     if (type == "messageSticker") {
+        // Just the emoji: with a JPEG thumbnail it acts as a small caption,
+        // and without one the client renders it extra large as the sticker
+        // stand-in (the chat-list preview shows the bare emoji too).
         std::string sticker = json_object_value(content, "sticker");
         std::string emoji = json_string_value(sticker, "emoji");
-        return emoji.empty() ? "[\xEC\x8A\xA4\xED\x8B\xB0\xEC\xBB\xA4]" : emoji + " [\xEC\x8A\xA4\xED\x8B\xB0\xEC\xBB\xA4]";
+        return emoji.empty() ? "[\xEC\x8A\xA4\xED\x8B\xB0\xEC\xBB\xA4]" : emoji;
     }
     if (type == "messageVideo") {
         return "[\xEB\x8F\x99\xEC\x98\x81\xEC\x83\x81]";
@@ -1126,12 +1129,30 @@ std::string preview_document_local_path(const std::string &preview)
     return preview.empty() ? std::string() : file_local_path_from_file_object(json_object_value(preview, "document"));
 }
 
+// Stickers are webp/tgs, which BB10 cannot decode; only a JPEG thumbnail
+// (when TDLib provides one) is renderable. Returns that thumbnail object
+// or empty.
+std::string sticker_jpeg_thumbnail(const std::string &content)
+{
+    const std::string sticker = json_object_value(content, "sticker");
+    const std::string thumb = json_object_value(sticker, "thumbnail");
+    if (thumb.empty()
+            || json_string_value(json_object_value(thumb, "format"), "@type") != "thumbnailFormatJpeg") {
+        return std::string();
+    }
+    return thumb;
+}
+
 long long message_file_id(const std::string &message)
 {
     std::string content = json_object_value(message, "content");
     const std::string type = json_string_value(content, "@type");
     if (type == "messagePhoto") {
         return best_photo_file_id(json_object_value(content, "photo"));
+    }
+    if (type == "messageSticker") {
+        const std::string thumb = sticker_jpeg_thumbnail(content);
+        return thumb.empty() ? 0 : file_id_from_file_object(thumb);
     }
     if (type == "messageDocument") {
         return file_id_from_file_object(json_object_value(content, "document"));
@@ -1205,6 +1226,10 @@ std::string message_media_local_path(const std::string &message)
     if (type == "messagePhoto") {
         return best_photo_local_path(json_object_value(content, "photo"));
     }
+    if (type == "messageSticker") {
+        const std::string thumb = sticker_jpeg_thumbnail(content);
+        return thumb.empty() ? std::string() : file_local_path_from_file_object(thumb);
+    }
     if (type == "messageDocument") {
         return file_local_path_from_file_object(json_object_value(content, "document"));
     }
@@ -1240,6 +1265,12 @@ std::string message_media_type(const std::string &message, const std::string &co
 {
     if (content_type == "messagePhoto") {
         return "photo";
+    }
+    if (content_type == "messageSticker") {
+        // Tagged only when there is a renderable JPEG thumbnail; otherwise the
+        // client falls back to the emoji text.
+        const std::string content = json_object_value(message, "content");
+        return sticker_jpeg_thumbnail(content).empty() ? std::string() : "sticker";
     }
     if (content_type == "messageDocument") {
         return "document";
@@ -4133,10 +4164,18 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
     } else if (cmd == "delete_chat" && parts.size() >= 2) {
         const long long del_chat_id = atoll(parts[1].c_str());
         std::map<long long, long long>::const_iterator secretIt = g_chat_secret_ids.find(del_chat_id);
-        // The client passes "secret" when it knows the chat type, so deletion
-        // works even before the wrapper's secret-chat map is populated by a
-        // chat sync (that gap left secret chats undeletable and they came back).
-        const bool secret_hint = parts.size() >= 3 && parts[2] == "secret";
+        // Flags after the id: "secret" marks a secret chat (the client always
+        // knows the type; the wrapper's own map may not be populated yet) and
+        // "keep" deletes only our copy (revoke:false) for 1:1 chats.
+        bool secret_hint = false;
+        bool keep_for_peer = false;
+        for (size_t p = 2; p < parts.size(); ++p) {
+            if (parts[p] == "secret") {
+                secret_hint = true;
+            } else if (parts[p] == "keep") {
+                keep_for_peer = true;
+            }
+        }
         const bool is_secret = secretIt != g_chat_secret_ids.end() || secret_hint;
         if (is_secret) {
             // A secret chat can't be revoke-deleted; close it first (only if we
@@ -4152,10 +4191,11 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                     + ",\"remove_from_chat_list\":true,\"revoke\":false,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
         } else {
             td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
-                    + ",\"remove_from_chat_list\":true,\"revoke\":true,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
+                    + ",\"remove_from_chat_list\":true,\"revoke\":" + (keep_for_peer ? "false" : "true")
+                    + ",\"@extra\":\"delete_chat:" + parts[1] + "\"}");
         }
         g_deleted_chat_ids.insert(del_chat_id);
-        log_line("delete_chat id=%lld secret=%d", del_chat_id, is_secret ? 1 : 0);
+        log_line("delete_chat id=%lld secret=%d keep=%d", del_chat_id, is_secret ? 1 : 0, keep_for_peer ? 1 : 0);
         emit_event("{\"type\":\"chat_deleted\",\"chat_id\":" + parts[1] + "}");
         write_stdout_line("OK delete_chat");
     } else if (cmd == "leave" && parts.size() >= 2) {

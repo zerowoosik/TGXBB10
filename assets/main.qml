@@ -1634,11 +1634,33 @@ Page {
         return "Telegram X"
     }
 
+    function isGroupChatType(chatType) {
+        return chatType && (chatType.toLowerCase().indexOf("group") >= 0
+                || chatType.toLowerCase().indexOf("channel") >= 0)
+    }
+
+    function isSecretChatType(chatType) {
+        return chatType && chatType.toLowerCase().indexOf("secret") >= 0
+    }
+
+    function armDeleteDialogButtons(action, chatType) {
+        // A plain 1:1 delete offers "내 쪽만" (confirm) vs "상대방 것도"
+        // (custom); everything else is a simple 확인/취소.
+        if (action == "delete" && !isGroupChatType(chatType) && !isSecretChatType(chatType)) {
+            destructiveActionDialog.confirmButton.label = "내 쪽만 삭제"
+            destructiveActionDialog.customButton.label = "상대방 것도 삭제"
+        } else {
+            destructiveActionDialog.confirmButton.label = "확인"
+            destructiveActionDialog.customButton.label = ""
+        }
+    }
+
     function confirmDestructiveAction(action, title, body) {
         pendingDestructiveAction = action
         // in-chat action sheet operates on the currently open chat
         pendingDestructiveChatId = (action == "leave" || action == "delete") ? currentChatId : ""
         pendingDestructiveChatType = currentChatType
+        armDeleteDialogButtons(action, currentChatType)
         destructiveActionDialog.title = title
         destructiveActionDialog.body = body
         destructiveActionDialog.show()
@@ -1648,11 +1670,11 @@ Page {
         if (!chatId) {
             return
         }
-        var isGroup = chatType && (chatType.toLowerCase().indexOf("group") >= 0
-                || chatType.toLowerCase().indexOf("channel") >= 0)
+        var isGroup = isGroupChatType(chatType)
         pendingDestructiveAction = isGroup ? "leave" : "delete"
         pendingDestructiveChatId = "" + chatId
         pendingDestructiveChatType = chatType ? chatType : ""
+        armDeleteDialogButtons(pendingDestructiveAction, pendingDestructiveChatType)
         destructiveActionDialog.title = isGroup ? "대화방 나가기" : "대화방 삭제"
         destructiveActionDialog.body = (title && title.length > 0 ? ("\"" + title + "\"\n") : "")
                 + (isGroup ? "이 대화방에서 나가고 목록에서 삭제할까요?" : "이 대화를 목록에서 삭제할까요?")
@@ -1988,11 +2010,16 @@ Page {
             cancelButton.label: "취소"
 
             onFinished: {
-                if (result == SystemUiResult.ConfirmButtonSelection && pendingDestructiveAction.length > 0) {
+                var confirmed = result == SystemUiResult.ConfirmButtonSelection
+                var custom = result == SystemUiResult.CustomButtonSelection
+                if ((confirmed || custom) && pendingDestructiveAction.length > 0) {
                     if (pendingDestructiveAction == "leave" || pendingDestructiveAction == "delete") {
                         var wasCurrent = (currentChatId.length > 0
                                 && pendingDestructiveChatId == currentChatId)
-                        localStatus = app.leaveOrDeleteChat(pendingDestructiveChatId, pendingDestructiveChatType)
+                        // custom = "상대방 것도 삭제" (1:1에서만 노출);
+                        // confirm = 내 쪽만 (그룹/비밀은 플래그가 무시된다)
+                        localStatus = app.leaveOrDeleteChat(pendingDestructiveChatId,
+                                pendingDestructiveChatType, custom)
                         if (wasCurrent) {
                             // The open chat is gone — jump to the chat list from
                             // wherever we are (the delete button lives on the
@@ -2007,10 +2034,12 @@ Page {
                             activateTopTab(2)
                             app.refreshChats()
                         }
-                    } else {
+                    } else if (confirmed) {
                         localStatus = app.runCurrentChatAction(pendingDestructiveAction)
                     }
                 }
+                destructiveActionDialog.confirmButton.label = "확인"
+                destructiveActionDialog.customButton.label = ""
                 pendingDestructiveAction = ""
                 pendingDestructiveChatId = ""
                 pendingDestructiveChatType = ""
@@ -4969,6 +4998,9 @@ Page {
             }
 
             ListView {
+                // Mirrored so the per-row checkmark bindings re-evaluate when
+                // the page-level selection array is reassigned.
+                property variant pickedIds: page.groupPickIds
                 dataModel: contactModel
                 horizontalAlignment: HorizontalAlignment.Fill
                 layoutProperties: StackLayoutProperties {
@@ -4984,10 +5016,14 @@ Page {
                         type: ""
 
                         CustomListItem {
+                            id: groupPickItem
                             dividerVisible: true
                             highlightAppearance: HighlightAppearance.Default
                             focusPolicy: FocusPolicy.KeyAndTouch
                             navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                            property bool picked: groupPickItem.ListItem.view.pickedIds
+                                    && groupPickItem.ListItem.view.pickedIds.indexOf("" + ListItemData.userId) >= 0
 
                             Container {
                                 leftPadding: 6
@@ -5006,14 +5042,17 @@ Page {
                                     preferredHeight: 46
                                     minHeight: 46
                                     maxHeight: 46
-                                    background: Color.create("#3e8bff")
+                                    background: groupPickItem.picked
+                                            ? Color.create("#2d7f68") : Color.create("#3e8bff")
                                     verticalAlignment: VerticalAlignment.Center
                                     layout: DockLayout {
                                     }
 
                                     Label {
-                                        text: ListItemData.name && ListItemData.name.length > 0
-                                                ? ListItemData.name.substring(0, 1) : "?"
+                                        text: groupPickItem.picked
+                                                ? "✓"
+                                                : (ListItemData.name && ListItemData.name.length > 0
+                                                        ? ListItemData.name.substring(0, 1) : "?")
                                         horizontalAlignment: HorizontalAlignment.Center
                                         verticalAlignment: VerticalAlignment.Center
                                         textStyle.color: Color.White
@@ -5034,6 +5073,17 @@ Page {
                                     textStyle.color: Color.White
                                     textStyle.base: pretendardTextStyle.style
                                     textStyle.fontSize: FontSize.Small
+                                }
+
+                                Label {
+                                    visible: groupPickItem.picked
+                                    leftMargin: 8
+                                    verticalAlignment: VerticalAlignment.Center
+                                    text: "선택됨 ✓"
+                                    multiline: false
+                                    textStyle.color: Color.create("#6bb56b")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XSmall
                                 }
                             }
                         }
@@ -6041,7 +6091,11 @@ Page {
                                             multiline: true
                                             textStyle.color: Color.White
                                             textStyle.base: pretendardTextStyle.style
-                                            textStyle.fontSize: FontSize.Small
+                                            // A sticker without a renderable JPEG thumbnail shows
+                                            // its emoji extra large as the stand-in.
+                                            textStyle.fontSize: (ListItemData.contentType == "messageSticker"
+                                                    && !(ListItemData.mediaSource && ListItemData.mediaSource.length > 0))
+                                                    ? FontSize.XXLarge : FontSize.Small
                                         }
 
                                         Label {

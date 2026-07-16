@@ -1370,7 +1370,8 @@ QString ApplicationUI::openExternalUrl(const QString &url)
                   : QString::fromUtf8("이 링크를 열 수 없습니다.");
 }
 
-QString ApplicationUI::leaveOrDeleteChat(const QString &chatId, const QString &chatType)
+QString ApplicationUI::leaveOrDeleteChat(const QString &chatId, const QString &chatType,
+        bool deleteForPeer)
 {
     const QString trimmed = chatId.trimmed();
     if (trimmed.isEmpty()) {
@@ -1394,8 +1395,11 @@ QString ApplicationUI::leaveOrDeleteChat(const QString &chatId, const QString &c
         // Pass the secret hint so deletion works even before the wrapper's
         // secret-chat map is populated.
         command = QString::fromLatin1("delete_chat %1 secret\n").arg(trimmed);
-    } else {
+    } else if (deleteForPeer) {
         command = QString::fromLatin1("delete_chat %1\n").arg(trimmed);
+    } else {
+        // "keep": delete only our copy (revoke:false).
+        command = QString::fromLatin1("delete_chat %1 keep\n").arg(trimmed);
     }
     m_backend->write(command.toLocal8Bit());
     m_backend->waitForBytesWritten(100);

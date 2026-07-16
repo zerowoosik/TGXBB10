@@ -1463,7 +1463,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             const qint64 mediaFileId = jsonIntegerValue(line, QString::fromLatin1("file_id"), &mediaFileOk);
             const QString mediaFileIdText = mediaFileOk && mediaFileId > 0 ? QString::number(mediaFileId) : QString();
             const QString mediaType = jsonStringValue(line, QString::fromLatin1("media_type"));
-            if (mediaType == QString::fromLatin1("photo") && !mediaFileIdText.isEmpty()
+            if ((mediaType == QString::fromLatin1("photo")
+                        || mediaType == QString::fromLatin1("sticker"))
+                    && !mediaFileIdText.isEmpty()
                     && !m_requestedMediaFileIds.contains(mediaFileIdText)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("download %1\n").arg(mediaFileIdText);
