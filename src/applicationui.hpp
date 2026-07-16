@@ -58,6 +58,9 @@ class ApplicationUI : public QObject
     Q_PROPERTY(int olderLoadTick READ olderLoadTick NOTIFY olderLoadTickChanged)
     Q_PROPERTY(int uiTick READ uiTick NOTIFY uiTickChanged)
     Q_PROPERTY(int searchResultCount READ searchResultCount NOTIFY searchResultsChanged)
+    Q_PROPERTY(int searchMessageCount READ searchMessageCount NOTIFY searchResultsChanged)
+    Q_PROPERTY(QString pinnedText READ pinnedText NOTIFY pinnedChanged)
+    Q_PROPERTY(QString pinnedMessageId READ pinnedMessageId NOTIFY pinnedChanged)
     Q_PROPERTY(QString smsCodeRequestResult READ smsCodeRequestResult NOTIFY smsCodeRequestResultChanged)
     Q_PROPERTY(QString selfName READ selfName NOTIFY selfInfoChanged)
     Q_PROPERTY(QString selfFirstName READ selfFirstName NOTIFY selfInfoChanged)
@@ -185,6 +188,10 @@ public:
     int olderLoadTick() const;
     int uiTick() const;
     int searchResultCount() const;
+    int searchMessageCount() const;
+    QString pinnedText() const;
+    QString pinnedMessageId() const;
+    Q_INVOKABLE void jumpToMessage(const QString &messageId);
     QString smsCodeRequestResult() const;
 signals:
     void authorizedChanged();
@@ -202,6 +209,7 @@ signals:
     void selfInfoChanged();
     void currentPeerDetailChanged();
     void searchResultsChanged();
+    void pinnedChanged();
 private slots:
     void onSystemLanguageChanged();
     void onBackendStarted();
@@ -251,6 +259,7 @@ private:
     void probeBackendAuthState();
     void markCurrentChatRead();
     void markCurrentChatReadAtMessage(const QString &messageId);
+    void applyOutboxReadUpTo(qint64 maxId);
     void removeChatFromList(const QString &chatId);
     QString sendCurrentChatLocalMedia(const QString &pathOrSource, const QString &caption,
             const QString &commandName, const QString &busyMessage);
@@ -263,6 +272,7 @@ private:
     bb::cascades::ArrayDataModel* m_mainMenuModel;
     bb::cascades::ArrayDataModel* m_contactModel;
     bb::cascades::ArrayDataModel* m_searchResultModel;
+    bb::cascades::ArrayDataModel* m_searchMessageModel;
     QProcess* m_backend;
     QNetworkAccessManager* m_wakeNetwork;
     QNetworkReply* m_wakePollReply;
@@ -293,6 +303,11 @@ private:
     QString m_selfAvatarSource;
     QString m_selfUserId;
     QString m_searchReqId;
+    QString m_pinnedText;
+    QString m_pinnedMessageId;
+    // chatId -> last_read_outbox_message_id (peer's read watermark for our
+    // messages), fed by chat rows and chat_read_outbox events.
+    QMap<QString, qint64> m_outboxMaxIds;
     int m_searchReqCounter;
     QString m_selfPhotoId;
     QString m_currentPeerDetail;

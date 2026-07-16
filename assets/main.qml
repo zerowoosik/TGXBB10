@@ -101,6 +101,7 @@ Page {
     property string pendingDestructiveAction: ""
     property string pendingDestructiveChatId: ""
     property string pendingDestructiveChatType: ""
+    property string pendingJumpMessageId: ""
     property bool emojiStripOpen: false
     property string storageSummaryText: ""
     property double photoSlotTapMs: 0
@@ -205,6 +206,7 @@ Page {
             olderLoadPending = false
             olderLoadRetryPending = false
             chatBottomReached = false
+            pendingJumpMessageId = ""
             emojiStripOpen = false
             cancelComposerContext()
             clearPendingAttachment()
@@ -1494,6 +1496,7 @@ Page {
             olderLoadRetryPending = false
             messageAtEnd = true
             chatBottomReached = false
+            pendingJumpMessageId = ""
             clearPendingAttachment()
             showMainMenu = false
             screen = "chat"
@@ -1751,6 +1754,37 @@ Page {
         scrollNextMessageModelChange = false
     }
 
+    function scrollToMessageId(messageId) {
+        if (!messageId || messageId.length == 0) {
+            return false
+        }
+        for (var i = 0; i < messageModel.size(); ++i) {
+            var row = messageModel.data([ i ])
+            if (row && ("" + row.messageId) == ("" + messageId)) {
+                messageList.scrollToItem([ i ], ScrollAnimation.None)
+                focusedMessageId = "" + messageId
+                return true
+            }
+        }
+        return false
+    }
+
+    function jumpToMessageId(messageId) {
+        if (!messageId || messageId.length == 0) {
+            return
+        }
+        cancelAutoScroll()
+        chatBottomReached = true
+        if (scrollToMessageId(messageId)) {
+            pendingJumpMessageId = ""
+            return
+        }
+        // Not loaded yet — ask the backend for the surrounding page and
+        // scroll once the history lands (onMessageRevisionMirrorChanged).
+        pendingJumpMessageId = "" + messageId
+        app.jumpToMessage(messageId)
+    }
+
     function toggleGroupMember(row) {
         if (!row || !row.userId) {
             return
@@ -1823,6 +1857,12 @@ Page {
         if (olderLoadPending) {
             // An older page is streaming in above the viewport; repositioning
             // happens on olderLoadTick, not on unrelated revision bumps.
+            return
+        }
+        if (pendingJumpMessageId.length > 0) {
+            if (scrollToMessageId(pendingJumpMessageId)) {
+                pendingJumpMessageId = ""
+            }
             return
         }
         if (inChat && pendingOpenChatScrollPasses > 0) {
@@ -2346,6 +2386,41 @@ Page {
                     } else if (screen == "main") {
                         setScreen("settings")
                     }
+                }
+            }
+        }
+
+        Container {
+            visible: inChat && app.pinnedText.length > 0
+            background: Color.create("#0d1b2a")
+            horizontalAlignment: HorizontalAlignment.Fill
+            layout: DockLayout {
+            }
+
+            Container {
+                leftPadding: 16
+                rightPadding: 16
+                topPadding: 8
+                bottomPadding: 8
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Label {
+                    text: "📌 " + app.pinnedText
+                    textStyle.color: Color.create("#8fb8e8")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                    multiline: false
+                }
+            }
+
+            ImageButton {
+                defaultImageSource: "asset:///icons/transparent.png"
+                pressedImageSource: "asset:///icons/transparent.png"
+                horizontalAlignment: HorizontalAlignment.Fill
+                verticalAlignment: VerticalAlignment.Fill
+                onClicked: {
+                    app.logUiEvent("pinned_tap id=" + app.pinnedMessageId)
+                    jumpToMessageId(app.pinnedMessageId)
                 }
             }
         }
@@ -4422,6 +4497,116 @@ Page {
                 ]
             }
 
+            Container {
+                visible: app.searchMessageCount > 0
+                horizontalAlignment: HorizontalAlignment.Fill
+                background: Color.create("#050505")
+                leftPadding: 16
+                rightPadding: 16
+                topPadding: 4
+                bottomPadding: 4
+
+                Label {
+                    text: "메시지"
+                    textStyle.color: Color.create("#8fb8e8")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+            }
+
+            ListView {
+                id: searchMessageList
+                visible: app.searchMessageCount > 0
+                dataModel: searchMessageModel
+                focusPolicy: FocusPolicy.KeyAndTouch
+                horizontalAlignment: HorizontalAlignment.Fill
+                preferredHeight: Math.min(app.searchMessageCount, 4) * 100
+                onTriggered: {
+                    var row = dataModel.data(indexPath)
+                    if (row && row.chatId && row.messageId) {
+                        app.logUiEvent("search_msg_open chat=" + row.chatId + " id=" + row.messageId)
+                        page.openChatRow({ chatId: "" + row.chatId,
+                                title: row.title ? row.title : "",
+                                chatType: "" })
+                        page.jumpToMessageId(row.messageId)
+                    }
+                }
+
+                listItemComponents: [
+                    ListItemComponent {
+                        type: ""
+
+                        CustomListItem {
+                            dividerVisible: true
+                            highlightAppearance: HighlightAppearance.Default
+                            focusPolicy: FocusPolicy.KeyAndTouch
+                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                            Container {
+                                leftPadding: 16
+                                rightPadding: 16
+                                topPadding: 10
+                                bottomPadding: 10
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+
+                                Container {
+                                    preferredWidth: 56
+                                    minWidth: 56
+                                    maxWidth: 56
+                                    preferredHeight: 56
+                                    minHeight: 56
+                                    maxHeight: 56
+                                    clipContentToBounds: true
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layout: DockLayout {
+                                    }
+
+                                    ImageView {
+                                        preferredWidth: 56
+                                        preferredHeight: 56
+                                        imageSource: ListItemData.avatarCircleSource ? ListItemData.avatarCircleSource : ""
+                                        scalingMethod: ScalingMethod.AspectFill
+                                    }
+
+                                    Label {
+                                        horizontalAlignment: HorizontalAlignment.Center
+                                        verticalAlignment: VerticalAlignment.Center
+                                        text: ListItemData.avatarInitials ? ListItemData.avatarInitials : "?"
+                                        textStyle.color: Color.White
+                                        textStyle.base: SystemDefaults.TextStyles.SmallText
+                                    }
+                                }
+
+                                Container {
+                                    leftMargin: 14
+                                    verticalAlignment: VerticalAlignment.Center
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
+                                    }
+
+                                    Label {
+                                        text: ListItemData.title ? ListItemData.title : ""
+                                        multiline: false
+                                        textStyle.color: Color.White
+                                        textStyle.fontSize: FontSize.Small
+                                    }
+
+                                    Label {
+                                        text: ListItemData.text ? ListItemData.text : ""
+                                        multiline: false
+                                        textStyle.color: Color.create("#8f8f8f")
+                                        textStyle.fontSize: FontSize.XSmall
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+
             ListView {
                 id: searchList
                 property string focusedChatId: page.focusedChatId
@@ -5869,12 +6054,28 @@ Page {
                                             multiline: false
                                         }
 
-                                        Label {
-                                            text: ListItemData.dateText
+                                        Container {
                                             horizontalAlignment: HorizontalAlignment.Right
-                                            textStyle.color: ListItemData.outgoing ? Color.create("#c9d6ef") : Color.create("#8f8f8f")
-                                            textStyle.base: pretendardTextStyle.style
-                                            textStyle.fontSize: FontSize.XXSmall
+                                            layout: StackLayout {
+                                                orientation: LayoutOrientation.LeftToRight
+                                            }
+
+                                            Label {
+                                                text: ListItemData.dateText
+                                                textStyle.color: ListItemData.outgoing ? Color.create("#c9d6ef") : Color.create("#8f8f8f")
+                                                textStyle.base: pretendardTextStyle.style
+                                                textStyle.fontSize: FontSize.XXSmall
+                                            }
+
+                                            Label {
+                                                visible: ListItemData.outgoing === true
+                                                leftMargin: 6
+                                                text: ListItemData.readByPeer === true ? "✓✓" : "✓"
+                                                textStyle.color: ListItemData.readByPeer === true
+                                                        ? Color.create("#6bb56b") : Color.create("#8f8f8f")
+                                                textStyle.base: pretendardTextStyle.style
+                                                textStyle.fontSize: FontSize.XXSmall
+                                            }
                                         }
 
                                         InlineKbButton {

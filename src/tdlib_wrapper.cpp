@@ -1590,7 +1590,11 @@ std::string chat_event(const std::string &chat)
     out += std::to_string(unread);
     out += ",\"chat_type\":\"";
     out += json_escape(chat_type);
-    out += "\",\"muted\":";
+    // Read watermark for our own messages, so the client can show ✓✓ on
+    // history that was already read before this session.
+    out += "\",\"last_read_outbox_message_id\":";
+    out += std::to_string(json_integer_value(chat, "last_read_outbox_message_id"));
+    out += ",\"muted\":";
     out += mute_for > 0 ? "true" : "false";
     out += ",\"last_outgoing\":";
     out += last_outgoing ? "true" : "false";
@@ -3212,6 +3216,32 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (extra.compare(0, 10, "searchmsg:") == 0 && type == "foundMessages") {
+        const std::string req = extra.substr(10);
+        const std::vector<std::string> messages = json_objects_from_array(json_array_value(json, "messages"));
+        for (size_t i = 0; i < messages.size(); ++i) {
+            bool ok = false;
+            const long long chat_id = json_integer_value(messages[i], "chat_id", &ok);
+            if (!ok || chat_id == 0) {
+                continue;
+            }
+            const long long msg_id = json_integer_value(messages[i], "id");
+            std::string chat_title;
+            std::map<long long, std::string>::const_iterator it = g_chat_display_names.find(chat_id);
+            if (it != g_chat_display_names.end()) {
+                chat_title = it->second;
+            }
+            emit_event("{\"type\":\"search_message\",\"req\":\"" + json_escape(req) + "\""
+                    + ",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"id\":" + std::to_string(msg_id)
+                    + ",\"chat_title\":\"" + json_escape(chat_title) + "\""
+                    + ",\"text\":\"" + json_escape(message_text(messages[i]).substr(0, 200)) + "\""
+                    + ",\"date\":" + std::to_string(json_integer_value(messages[i], "date"))
+                    + "}");
+        }
+        return;
+    }
+
     if (extra.compare(0, 12, "search_chat:") == 0 && type == "chat") {
         remember_chat_last_from_chat(state, json);
         std::string rest = extra.substr(12);
@@ -3714,6 +3744,12 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + ",\"@extra\":\"search:" + json_escape(parts[1]) + "\"}");
         td_send_json(api, client, "{\"@type\":\"searchPublicChats\",\"query\":\""
                 + json_escape(query) + "\",\"@extra\":\"search:" + json_escape(parts[1]) + "\"}");
+        // Global message-content search across all chats (third section of
+        // the search screen).
+        td_send_json(api, client, "{\"@type\":\"searchMessages\",\"chat_list\":null,\"query\":\""
+                + json_escape(query) + "\",\"offset\":\"\",\"limit\":20,\"filter\":null"
+                + ",\"chat_type_filter\":null,\"min_date\":0,\"max_date\":0"
+                + ",\"@extra\":\"searchmsg:" + json_escape(parts[1]) + "\"}");
         write_stdout_line("OK search_server64");
     } else if ((cmd == "open" || cmd == "history") && parts.size() >= 2) {
         const long long chat_id = atoll(parts[1].c_str());
@@ -4141,6 +4177,19 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
                 + ",\"message_ids\":" + ids
                 + ",\"options\":null,\"send_copy\":false,\"remove_caption\":false,\"@extra\":\"forward:" + parts[1] + "\"}");
         write_stdout_line("OK forward");
+    } else if ((cmd == "pin" || cmd == "unpin") && parts.size() >= 3) {
+        if (cmd == "pin") {
+            td_send_json(api, client, "{\"@type\":\"pinChatMessage\",\"chat_id\":" + parts[1]
+                    + ",\"message_id\":" + parts[2]
+                    + ",\"disable_notification\":true,\"only_for_self\":false"
+                    + ",\"@extra\":\"pin:" + parts[1] + "\"}");
+        } else {
+            td_send_json(api, client, "{\"@type\":\"unpinChatMessage\",\"chat_id\":" + parts[1]
+                    + ",\"message_id\":" + parts[2]
+                    + ",\"@extra\":\"pin:" + parts[1] + "\"}");
+        }
+        request_pinned_message(api, client, atoll(parts[1].c_str()));
+        write_stdout_line(cmd == "pin" ? "OK pin" : "OK unpin");
     } else if (cmd == "delete" && parts.size() >= 4) {
         const bool revoke = lower_ascii(parts[2]) == "all";
         const std::string ids = json_i64_array_from_parts(parts, 3);

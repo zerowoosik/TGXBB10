@@ -249,6 +249,7 @@ ApplicationUI::ApplicationUI() :
         m_mainMenuModel(new ArrayDataModel(this)),
         m_contactModel(new ArrayDataModel(this)),
         m_searchResultModel(new ArrayDataModel(this)),
+        m_searchMessageModel(new ArrayDataModel(this)),
         m_backend(0),
         m_wakeNetwork(new QNetworkAccessManager(this)),
         m_wakePollReply(0),
@@ -364,6 +365,7 @@ ApplicationUI::ApplicationUI() :
     qml->setContextProperty("mainMenuModel", m_mainMenuModel);
     qml->setContextProperty("contactModel", m_contactModel);
     qml->setContextProperty("searchResultModel", m_searchResultModel);
+    qml->setContextProperty("searchMessageModel", m_searchMessageModel);
 
     if (qml->hasErrors()) {
         const QList<QDeclarativeError> errors = qml->errors();
@@ -708,6 +710,62 @@ QString ApplicationUI::importDeviceContacts()
     return QString::fromUtf8("연락처 %1건을 텔레그램에 등록하는 중입니다...").arg(total);
 }
 
+int ApplicationUI::searchMessageCount() const
+{
+    return m_searchMessageModel ? m_searchMessageModel->size() : 0;
+}
+
+QString ApplicationUI::pinnedText() const
+{
+    return m_pinnedText;
+}
+
+QString ApplicationUI::pinnedMessageId() const
+{
+    return m_pinnedMessageId;
+}
+
+void ApplicationUI::jumpToMessage(const QString &messageId)
+{
+    const QString trimmed = messageId.trimmed();
+    if (trimmed.isEmpty() || m_currentChatId.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning) {
+        return;
+    }
+    const QString command = QString::fromLatin1("history_jump %1 %2\n")
+            .arg(m_currentChatId, trimmed);
+    m_backend->write(command.toLocal8Bit());
+    m_backend->waitForBytesWritten(100);
+    appendLog(QString::fromLatin1("async send command: history_jump %1 %2")
+            .arg(m_currentChatId, trimmed));
+}
+
+void ApplicationUI::applyOutboxReadUpTo(qint64 maxId)
+{
+    if (maxId <= 0 || !m_messageModel) {
+        return;
+    }
+    bool changed = false;
+    for (int rowIndex = 0; rowIndex < m_messageModel->size(); ++rowIndex) {
+        QVariantMap row = m_messageModel->value(rowIndex).toMap();
+        if (!row.value(QString::fromLatin1("outgoing")).toBool()
+                || row.value(QString::fromLatin1("readByPeer")).toBool()) {
+            continue;
+        }
+        const qint64 rowId = row.value(QString::fromLatin1("messageId")).toString().toLongLong();
+        if (rowId > 0 && rowId <= maxId) {
+            row.insert(QString::fromLatin1("readByPeer"), true);
+            m_messageModel->replace(rowIndex, QVariant(row));
+            changed = true;
+        }
+    }
+    if (changed) {
+        ++m_messageRevision;
+        emit messageRevisionChanged();
+        scheduleMessageCacheWrite();
+    }
+}
+
 int ApplicationUI::searchResultCount() const
 {
     return m_searchResultModel ? m_searchResultModel->size() : 0;
@@ -717,6 +775,10 @@ void ApplicationUI::searchAccounts(const QString &query)
 {
     if (m_searchResultModel && m_searchResultModel->size() > 0) {
         m_searchResultModel->clear();
+        emit searchResultsChanged();
+    }
+    if (m_searchMessageModel && m_searchMessageModel->size() > 0) {
+        m_searchMessageModel->clear();
         emit searchResultsChanged();
     }
     const QString trimmed = query.trimmed();
@@ -941,6 +1003,12 @@ void ApplicationUI::openChat(const QString &chatId, const QString &title)
     m_historyRequested = false;
     m_loadingHistory = false;
     m_olderLoadPending = false;
+    if (!m_pinnedText.isEmpty() || !m_pinnedMessageId.isEmpty()) {
+        m_pinnedText.clear();
+        m_pinnedMessageId.clear();
+        emit pinnedChanged();
+    }
+    applyOutboxReadUpTo(m_outboxMaxIds.value(m_currentChatId));
     setStatusText(m_messageCount > 0
             ? QString("Loaded %1 cached messages.").arg(m_messageCount)
             : QString("Opening %1...").arg(title.isEmpty() ? QString::fromLatin1("chat") : title));

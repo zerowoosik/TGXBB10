@@ -164,6 +164,20 @@ void appendMessageLayoutLog(ArrayDataModel *model, const QString &reason)
 }
 
 #endif
+QString chatTitleFromModel(ArrayDataModel *model, const QString &chatId)
+{
+    if (!model || chatId.isEmpty()) {
+        return QString();
+    }
+    for (int i = 0; i < model->size(); ++i) {
+        const QVariantMap row = model->value(i).toMap();
+        if (row.value(QString::fromLatin1("chatId")).toString() == chatId) {
+            return row.value(QString::fromLatin1("title")).toString();
+        }
+    }
+    return QString();
+}
+
 bool isUserEventLine(const QString &line)
 {
     const QString trimmed = line.trimmed();
@@ -1148,6 +1162,15 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             const QString chatId = chatEventIdText(line);
             if (!chatId.isEmpty()) {
                 m_chatCacheLines.insert(chatId, line);
+                bool outboxOk = false;
+                const qint64 outboxMaxId = jsonIntegerValue(line,
+                        QString::fromLatin1("last_read_outbox_message_id"), &outboxOk);
+                if (outboxOk && outboxMaxId > m_outboxMaxIds.value(chatId)) {
+                    m_outboxMaxIds.insert(chatId, outboxMaxId);
+                    if (chatId == m_currentChatId) {
+                        applyOutboxReadUpTo(outboxMaxId);
+                    }
+                }
             }
             const bool hadCachedChats = hasCachedChats();
             const bool inserted = appendChatRowFromLine(m_chatModel, line, &m_seenChatIds, &m_photoFileSources);
@@ -1195,6 +1218,79 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             const QString chatIdText = chatOk ? QString::number(chatId) : QString();
             if (!chatIdText.isEmpty()) {
                 updateChatUnreadText(m_chatModel, chatIdText, QString());
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"chat_read_outbox\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            bool maxOk = false;
+            const qint64 maxId = jsonIntegerValue(line,
+                    QString::fromLatin1("last_read_outbox_message_id"), &maxOk);
+            if (chatOk && chatId != 0 && maxOk && maxId > 0) {
+                const QString chatIdText = QString::number(chatId);
+                if (maxId > m_outboxMaxIds.value(chatIdText)) {
+                    m_outboxMaxIds.insert(chatIdText, maxId);
+                }
+                if (chatIdText == m_currentChatId) {
+                    applyOutboxReadUpTo(maxId);
+                }
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"pinned_message\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            if (chatOk && QString::number(chatId) == m_currentChatId) {
+                bool idOk = false;
+                const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &idOk);
+                const QString text = jsonStringValue(line, QString::fromLatin1("text"));
+                m_pinnedMessageId = idOk && messageId != 0 ? QString::number(messageId) : QString();
+                m_pinnedText = text.left(120);
+                emit pinnedChanged();
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"pinned_none\""))) {
+            bool chatOk = false;
+            const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+            if (chatOk && QString::number(chatId) == m_currentChatId
+                    && (!m_pinnedText.isEmpty() || !m_pinnedMessageId.isEmpty())) {
+                m_pinnedText.clear();
+                m_pinnedMessageId.clear();
+                emit pinnedChanged();
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"search_message\""))) {
+            const QString req = jsonStringValue(line, QString::fromLatin1("req"));
+            if (req == m_searchReqId && m_searchMessageModel) {
+                bool chatOk = false;
+                const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
+                bool msgOk = false;
+                const qint64 messageId = jsonIntegerValue(line, QString::fromLatin1("id"), &msgOk);
+                if (chatOk && chatId != 0 && msgOk && messageId != 0) {
+                    QString title = jsonStringValue(line, QString::fromLatin1("chat_title"));
+                    if (title.isEmpty()) {
+                        title = chatTitleFromModel(m_chatModel, QString::number(chatId));
+                    }
+                    if (title.isEmpty()) {
+                        title = QString::fromUtf8("대화");
+                    }
+                    QVariantMap row;
+                    row.insert(QString::fromLatin1("chatId"), QString::number(chatId));
+                    row.insert(QString::fromLatin1("messageId"), QString::number(messageId));
+                    row.insert(QString::fromLatin1("title"), title);
+                    row.insert(QString::fromLatin1("text"), jsonStringValue(line, QString::fromLatin1("text")));
+                    row.insert(QString::fromLatin1("avatarInitials"), avatarInitials(title));
+                    row.insert(QString::fromLatin1("avatarCircleSource"), avatarCircleSourceForText(title));
+                    m_searchMessageModel->append(QVariant(row));
+                    emit searchResultsChanged();
+                }
             }
             continue;
         }
@@ -1410,6 +1506,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                 } else {
                     setStatusText(QString::fromLatin1("No messages in this chat yet."));
                 }
+                applyOutboxReadUpTo(m_outboxMaxIds.value(m_currentChatId));
                 emit messageCountChanged();
                 ++m_messageRevision;
                 emit messageRevisionChanged();

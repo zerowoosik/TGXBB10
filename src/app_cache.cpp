@@ -942,6 +942,9 @@ QString messageRowToEventLine(const QVariantMap &row)
     line += QString::fromLatin1(",\"date\":") + QString::number(row.value(QString::fromLatin1("dateValue")).toLongLong());
     line += QString::fromLatin1(",\"outgoing\":")
             + (row.value(QString::fromLatin1("outgoing")).toBool() ? QString::fromLatin1("true") : QString::fromLatin1("false"));
+    if (row.value(QString::fromLatin1("readByPeer")).toBool()) {
+        line += QString::fromLatin1(",\"read_by_peer\":true");
+    }
     line += QString::fromLatin1(",\"sender_user_id\":")
             + jsonNumberOrZero(row.value(QString::fromLatin1("senderUserId")).toString());
     const QString senderChatId = row.value(QString::fromLatin1("senderChatId")).toString();
@@ -2349,6 +2352,8 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     row.insert(QString::fromLatin1("dateValue"), dateOk ? date : 0);
     row.insert(QString::fromLatin1("outgoing"), outgoing);
     row.insert(QString::fromLatin1("sendingState"), sendingState);
+    row.insert(QString::fromLatin1("readByPeer"),
+            jsonBoolValue(line, QString::fromLatin1("read_by_peer"), false));
     QString replyText = jsonStringValue(line, QString::fromLatin1("reply_text"));
     if (replyText.isEmpty()) {
         replyText = jsonStringValue(line, QString::fromLatin1("reply_to_text"));
