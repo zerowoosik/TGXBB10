@@ -211,7 +211,16 @@ int insertMessageRowChronological(ArrayDataModel *model, const QVariantMap &row)
     return lo;
 }
 
-int newestChatInsertIndex(ArrayDataModel *model, qint64 rowDate)
+// Pinned chats sort above everything else; within each group, newest first.
+// The pin offset dwarfs any unix timestamp.
+qint64 chatRowSortValue(const QVariantMap &row)
+{
+    const qint64 date = row.value(QString::fromLatin1("dateValue")).toLongLong();
+    return row.value(QString::fromLatin1("pinned")).toBool()
+            ? date + (Q_INT64_C(1) << 42) : date;
+}
+
+int newestChatInsertIndex(ArrayDataModel *model, qint64 rowSortValue)
 {
     if (!model) {
         return 0;
@@ -219,8 +228,7 @@ int newestChatInsertIndex(ArrayDataModel *model, qint64 rowDate)
 
     for (int i = 0; i < model->size(); ++i) {
         const QVariantMap existing = model->value(i).toMap();
-        const qint64 existingDate = existing.value(QString::fromLatin1("dateValue")).toLongLong();
-        if (existingDate < rowDate) {
+        if (chatRowSortValue(existing) < rowSortValue) {
             return i;
         }
     }
@@ -234,7 +242,7 @@ bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
     }
 
     const QString chatId = row.value(QString::fromLatin1("chatId")).toString();
-    const qint64 rowDate = row.value(QString::fromLatin1("dateValue")).toLongLong();
+    const qint64 rowSortValue = chatRowSortValue(row);
     bool inserted = true;
     if (!chatId.isEmpty()) {
         for (int i = 0; i < model->size(); ++i) {
@@ -246,13 +254,13 @@ bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
                 // If the updated row keeps its position, replace in place —
                 // remove+insert resets list focus and stutters the trackpad
                 // highlight on Q-series devices.
-                const qint64 prevDate = i > 0
-                        ? model->value(i - 1).toMap().value(QString::fromLatin1("dateValue")).toLongLong()
+                const qint64 prevSort = i > 0
+                        ? chatRowSortValue(model->value(i - 1).toMap())
                         : Q_INT64_C(0x7fffffffffffffff);
-                const qint64 nextDate = i < model->size() - 1
-                        ? model->value(i + 1).toMap().value(QString::fromLatin1("dateValue")).toLongLong()
+                const qint64 nextSort = i < model->size() - 1
+                        ? chatRowSortValue(model->value(i + 1).toMap())
                         : Q_INT64_C(-0x7fffffffffffffff);
-                if (prevDate >= rowDate && rowDate >= nextDate) {
+                if (prevSort >= rowSortValue && rowSortValue >= nextSort) {
                     model->replace(i, QVariant(row));
                     return false;
                 }
@@ -263,7 +271,7 @@ bool upsertChatRowNewestFirst(ArrayDataModel *model, const QVariantMap &row)
         }
     }
 
-    model->insert(newestChatInsertIndex(model, rowDate), QVariant(row));
+    model->insert(newestChatInsertIndex(model, rowSortValue), QVariant(row));
     return inserted;
 }
 
@@ -2001,6 +2009,10 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QSet<QStr
     if (lastText.isEmpty()) {
         lastText = QString::fromLatin1("No recent messages");
     }
+    const QString draft = jsonStringValue(line, QString::fromLatin1("draft"));
+    if (!draft.isEmpty()) {
+        lastText = QString::fromUtf8("초안: %1").arg(draft);
+    }
 
     bool unreadOk = false;
     const qint64 unread = jsonIntegerValue(line, QString::fromLatin1("unread_count"), &unreadOk);
@@ -2038,6 +2050,8 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QSet<QStr
     row.insert(QString::fromLatin1("muted"), muted);
     row.insert(QString::fromLatin1("lastOutgoing"), lastOutgoing);
     row.insert(QString::fromLatin1("isForum"), jsonBoolValue(line, QString::fromLatin1("is_forum"), false));
+    row.insert(QString::fromLatin1("pinned"), jsonBoolValue(line, QString::fromLatin1("pinned"), false));
+    row.insert(QString::fromLatin1("draft"), draft);
 
     const bool inserted = upsertChatRowNewestFirst(model, row);
     if (seenIds && !chatIdText.isEmpty() && !seenIds->contains(chatIdText)) {

@@ -116,6 +116,12 @@ public:
     Q_INVOKABLE QString reactToMessage(const QString &messageId, const QString &emoji);
     Q_INVOKABLE QString tapInlineButton(const QString &messageId, const QString &kind, const QString &data);
     Q_INVOKABLE QString openExternalUrl(const QString &url);
+    Q_INVOKABLE QString pinChatMessage(const QString &messageId, bool pin);
+    Q_INVOKABLE QString toggleChatPinned(const QString &chatId, bool pinned);
+    Q_INVOKABLE void requestSessions();
+    Q_INVOKABLE QString terminateSession(const QString &sessionId);
+    Q_INVOKABLE QString setTwoFactorPassword(const QString &oldPassword, const QString &newPassword);
+    Q_INVOKABLE void saveDraft(const QString &chatId, const QString &text);
     Q_INVOKABLE QString copyToClipboard(const QString &text);
     Q_INVOKABLE QString sendCurrentChatPhoto(const QString &pathOrSource, const QString &caption);
     Q_INVOKABLE QString sendCurrentChatPhotoAlbum(const QStringList &pathOrSources, const QString &caption);
@@ -274,6 +280,7 @@ private:
     bb::cascades::ArrayDataModel* m_contactModel;
     bb::cascades::ArrayDataModel* m_searchResultModel;
     bb::cascades::ArrayDataModel* m_searchMessageModel;
+    bb::cascades::ArrayDataModel* m_sessionModel;
     QProcess* m_backend;
     QNetworkAccessManager* m_wakeNetwork;
     QNetworkReply* m_wakePollReply;

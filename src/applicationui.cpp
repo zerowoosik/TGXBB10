@@ -250,6 +250,7 @@ ApplicationUI::ApplicationUI() :
         m_contactModel(new ArrayDataModel(this)),
         m_searchResultModel(new ArrayDataModel(this)),
         m_searchMessageModel(new ArrayDataModel(this)),
+        m_sessionModel(new ArrayDataModel(this)),
         m_backend(0),
         m_wakeNetwork(new QNetworkAccessManager(this)),
         m_wakePollReply(0),
@@ -366,6 +367,7 @@ ApplicationUI::ApplicationUI() :
     qml->setContextProperty("contactModel", m_contactModel);
     qml->setContextProperty("searchResultModel", m_searchResultModel);
     qml->setContextProperty("searchMessageModel", m_searchMessageModel);
+    qml->setContextProperty("sessionModel", m_sessionModel);
 
     if (qml->hasErrors()) {
         const QList<QDeclarativeError> errors = qml->errors();
@@ -1368,6 +1370,99 @@ QString ApplicationUI::openExternalUrl(const QString &url)
             .arg(target).arg(opened ? "yes" : "no"));
     return opened ? QString::fromUtf8("링크를 여는 중입니다...")
                   : QString::fromUtf8("이 링크를 열 수 없습니다.");
+}
+
+QString ApplicationUI::pinChatMessage(const QString &messageId, bool pin)
+{
+    const QString trimmed = messageId.trimmed();
+    if (trimmed.isEmpty() || m_currentChatId.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("메시지를 고정할 수 없습니다.");
+    }
+    const QString command = QString::fromLatin1("%1 %2 %3\n")
+            .arg(pin ? QString::fromLatin1("pin") : QString::fromLatin1("unpin"),
+                    m_currentChatId, trimmed);
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: %1").arg(command.trimmed()));
+    return pin ? QString::fromUtf8("메시지를 고정하는 중입니다...")
+               : QString::fromUtf8("고정을 해제하는 중입니다...");
+}
+
+QString ApplicationUI::toggleChatPinned(const QString &chatId, bool pinned)
+{
+    const QString trimmed = chatId.trimmed();
+    if (trimmed.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("대화방을 고정할 수 없습니다.");
+    }
+    const QString command = QString::fromLatin1("chat_pin %1 %2\n")
+            .arg(trimmed, pinned ? QString::fromLatin1("1") : QString::fromLatin1("0"));
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString("async send command: %1").arg(command.trimmed()));
+    return pinned ? QString::fromUtf8("대화방을 고정하는 중입니다...")
+                  : QString::fromUtf8("고정을 해제하는 중입니다...");
+}
+
+void ApplicationUI::requestSessions()
+{
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return;
+    }
+    m_backend->write("sessions\n");
+    m_backend->waitForBytesWritten(100);
+    appendLog("async send command: sessions");
+}
+
+QString ApplicationUI::terminateSession(const QString &sessionId)
+{
+    const QString trimmed = sessionId.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString::fromUtf8("세션 정보가 없습니다.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+    const QString command = QString::fromLatin1("terminate_session %1\n").arg(trimmed);
+    m_backend->write(command.toLocal8Bit());
+    m_backend->waitForBytesWritten(100);
+    appendLog(QString::fromLatin1("async send command: terminate_session"));
+    return QString::fromUtf8("세션을 종료하는 중입니다...");
+}
+
+QString ApplicationUI::setTwoFactorPassword(const QString &oldPassword, const QString &newPassword)
+{
+    if (newPassword.trimmed().isEmpty()) {
+        return QString::fromUtf8("새 비밀번호를 입력해 주세요.");
+    }
+    if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return QString::fromUtf8("텔레그램에 연결 중입니다...");
+    }
+    const QString command = QString::fromLatin1("set_password64 %1 %2\n")
+            .arg(QString::fromLatin1(oldPassword.toUtf8().toBase64().constData()),
+                    QString::fromLatin1(newPassword.toUtf8().toBase64().constData()));
+    m_backend->write(command.toLocal8Bit());
+    appendLog("async send command: set_password64");
+    return QString::fromUtf8("2단계 인증 비밀번호를 설정하는 중입니다...");
+}
+
+void ApplicationUI::saveDraft(const QString &chatId, const QString &text)
+{
+    const QString trimmedChatId = chatId.trimmed();
+    if (trimmedChatId.isEmpty()
+            || !m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
+        return;
+    }
+    const QString body = text.trimmed();
+    QString command;
+    if (body.isEmpty()) {
+        command = QString::fromLatin1("draft64 %1\n").arg(trimmedChatId);
+    } else {
+        command = QString::fromLatin1("draft64 %1 %2\n")
+                .arg(trimmedChatId, QString::fromLatin1(body.toUtf8().toBase64().constData()));
+    }
+    m_backend->write(command.toLocal8Bit());
+    appendLog(QString::fromLatin1("async send command: draft64 %1 len=%2")
+            .arg(trimmedChatId).arg(body.length()));
 }
 
 QString ApplicationUI::leaveOrDeleteChat(const QString &chatId, const QString &chatType,

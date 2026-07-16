@@ -1547,6 +1547,29 @@ bool chat_in_main_list(const std::string &chat)
     return false;
 }
 
+bool chat_pinned_in_main_list(const std::string &chat)
+{
+    const std::vector<std::string> positions = json_objects_from_array(json_array_value(chat, "positions"));
+    for (size_t i = 0; i < positions.size(); ++i) {
+        const std::string list_type = json_string_value(json_object_value(positions[i], "list"), "@type");
+        if (list_type == "chatListMain") {
+            return json_bool_value(positions[i], "is_pinned", false);
+        }
+    }
+    return false;
+}
+
+// Text of chat.draft_message (new-style draftMessageContentText), or empty.
+std::string chat_draft_text(const std::string &chat)
+{
+    const std::string draft = json_object_value(chat, "draft_message");
+    if (draft.empty()) {
+        return std::string();
+    }
+    const std::string content = json_object_value(draft, "content");
+    return json_string_value(json_object_value(content, "text"), "text");
+}
+
 std::string chat_event(const std::string &chat)
 {
     bool ok = false;
@@ -1631,6 +1654,14 @@ std::string chat_event(const std::string &chat)
     out += last_outgoing ? "true" : "false";
     out += ",\"is_forum\":";
     out += is_forum ? "true" : "false";
+    out += ",\"pinned\":";
+    out += chat_pinned_in_main_list(chat) ? "true" : "false";
+    const std::string draft = chat_draft_text(chat);
+    if (!draft.empty()) {
+        out += ",\"draft\":\"";
+        out += json_escape(draft);
+        out += "\"";
+    }
     if (photo_small_id > 0) {
         out += ",\"photo_small_id\":";
         out += std::to_string(photo_small_id);
@@ -2997,6 +3028,38 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (extra == "sessions" && type == "sessions") {
+        const std::vector<std::string> sessions = json_objects_from_array(json_array_value(json, "sessions"));
+        emit_event("{\"type\":\"sessions_begin\",\"count\":" + std::to_string(sessions.size()) + "}");
+        for (size_t i = 0; i < sessions.size(); ++i) {
+            const std::string &s = sessions[i];
+            // session.id is int64 -> TDLib JSON carries it as a string
+            emit_event(std::string("{\"type\":\"session\"")
+                    + ",\"session_id\":\"" + json_escape(json_string_value(s, "id")) + "\""
+                    + ",\"current\":" + (json_bool_value(s, "is_current", false) ? "true" : "false")
+                    + ",\"app\":\"" + json_escape(json_string_value(s, "application_name")) + "\""
+                    + ",\"device\":\"" + json_escape(json_string_value(s, "device_model")) + "\""
+                    + ",\"platform\":\"" + json_escape(json_string_value(s, "platform")
+                            + " " + json_string_value(s, "system_version")) + "\""
+                    + ",\"ip\":\"" + json_escape(json_string_value(s, "ip_address")) + "\""
+                    + ",\"last_active\":" + std::to_string(json_integer_value(s, "last_active_date"))
+                    + "}");
+        }
+        emit_event("{\"type\":\"sessions_end\"}");
+        return;
+    }
+
+    if (extra == "terminate_session" && type == "ok") {
+        td_send_json(api, client, "{\"@type\":\"getActiveSessions\",\"@extra\":\"sessions\"}");
+        return;
+    }
+
+    if (extra == "set_password" && type == "passwordState") {
+        emit_event(std::string("{\"type\":\"password_state\",\"has_password\":")
+                + (json_bool_value(json, "has_password", false) ? "true" : "false") + "}");
+        return;
+    }
+
     if (extra == "contacts_list" && type == "users") {
         std::vector<long long> ids = json_ints_from_array(json_array_value(json, "user_ids"));
         std::string id_list = "[";
@@ -3405,9 +3468,24 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
         return;
     }
 
+    if (type == "updateChatDraftMessage") {
+        // Draft changed on another device — refresh the chat row so the
+        // client's list preview and open-prefill pick it up.
+        const long long chat_id = json_integer_value(json, "chat_id");
+        if (chat_id != 0 && !g_deleted_chat_ids.count(chat_id)) {
+            td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + std::to_string(chat_id)
+                    + ",\"@extra\":\"chatrefresh:" + std::to_string(chat_id) + "\"}");
+        }
+        return;
+    }
+
     if (type == "ok") {
         if (extra.compare(0, 14, "clear_history:") == 0) {
             emit_event("{\"type\":\"history_cleared\",\"chat_id\":" + extra.substr(14) + "}");
+        } else if (extra.compare(0, 9, "chat_pin:") == 0) {
+            // Re-fetch so the row updates (and re-sorts) with its new pin state.
+            td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + extra.substr(9)
+                    + ",\"@extra\":\"chatrefresh:" + extra.substr(9) + "\"}");
         } else if (extra.compare(0, 5, "join:") == 0) {
             emit_event("{\"type\":\"chat_joined\",\"chat_id\":" + extra.substr(5) + "}");
         } else if (extra.compare(0, 5, "read:") == 0) {
@@ -3616,6 +3694,47 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         emit_event("{\"type\":\"chats_begin\"}");
         td_send_json(api, client, "{\"@type\":\"getChats\",\"chat_list\":{\"@type\":\"chatListMain\"},\"limit\":50,\"@extra\":\"chats\"}");
         write_stdout_line("OK chats");
+    } else if (cmd == "sessions") {
+        td_send_json(api, client, "{\"@type\":\"getActiveSessions\",\"@extra\":\"sessions\"}");
+        write_stdout_line("OK sessions");
+    } else if (cmd == "terminate_session" && parts.size() >= 2) {
+        td_send_json(api, client, "{\"@type\":\"terminateSession\",\"session_id\":\""
+                + json_escape(parts[1]) + "\",\"@extra\":\"terminate_session\"}");
+        write_stdout_line("OK terminate_session");
+    } else if (cmd == "chat_pin" && parts.size() >= 3) {
+        td_send_json(api, client, "{\"@type\":\"toggleChatIsPinned\",\"chat_list\":{\"@type\":\"chatListMain\"}"
+                ",\"chat_id\":" + parts[1]
+                + ",\"is_pinned\":" + (parts[2] == "1" ? "true" : "false")
+                + ",\"@extra\":\"chat_pin:" + parts[1] + "\"}");
+        write_stdout_line("OK chat_pin");
+    } else if (cmd == "set_password64" && parts.size() >= 3) {
+        std::string old_password;
+        std::string new_password;
+        base64_decode(parts[1], &old_password);
+        base64_decode(parts[2], &new_password);
+        td_send_json(api, client, "{\"@type\":\"setPassword\",\"old_password\":\"" + json_escape(old_password)
+                + "\",\"new_password\":\"" + json_escape(new_password)
+                + "\",\"new_hint\":\"\",\"set_recovery_email_address\":false"
+                ",\"new_recovery_email_address\":\"\",\"@extra\":\"set_password\"}");
+        write_stdout_line("OK set_password64");
+    } else if (cmd == "draft64" && parts.size() >= 2) {
+        // draft64 <chat> [<b64 text>] — empty/missing text clears the draft.
+        std::string body;
+        if (parts.size() >= 3) {
+            base64_decode(parts[2], &body);
+        }
+        std::string draft_json;
+        if (body.empty()) {
+            draft_json = "null";
+        } else {
+            draft_json = "{\"@type\":\"draftMessage\",\"reply_to\":null,\"date\":0"
+                    ",\"content\":{\"@type\":\"draftMessageContentText\",\"text\":"
+                    + formatted_text_json(body) + ",\"link_preview_options\":null}}";
+        }
+        td_send_json(api, client, "{\"@type\":\"setChatDraftMessage\",\"chat_id\":" + parts[1]
+                + ",\"topic_id\":null,\"draft_message\":" + draft_json
+                + ",\"@extra\":\"draft:" + parts[1] + "\"}");
+        write_stdout_line("OK draft64");
     } else if (cmd == "contacts") {
         td_send_json(api, client, "{\"@type\":\"getContacts\",\"@extra\":\"contacts_list\"}");
         write_stdout_line("OK contacts");

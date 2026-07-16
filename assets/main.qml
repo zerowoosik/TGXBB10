@@ -102,6 +102,8 @@ Page {
     property string pendingDestructiveChatId: ""
     property string pendingDestructiveChatType: ""
     property string pendingJumpMessageId: ""
+    property string pendingTerminateSessionId: ""
+    property string pendingTwoFaOld: ""
     property bool emojiStripOpen: false
     property string storageSummaryText: ""
     property double photoSlotTapMs: 0
@@ -192,6 +194,9 @@ Page {
 
     function closeChat() {
         if (inChat) {
+            // Persist unsent composer text as the chat's draft (empty text
+            // clears it) so other devices pick it up.
+            app.saveDraft(currentChatId, messageField.text)
             app.closeCurrentChat()
             currentChatId = ""
             currentChatTitle = ""
@@ -244,7 +249,7 @@ Page {
                 authScreen = "welcome"
             }
             localStatus = ""
-        } else if (screen == "profile_edit" || screen == "storage") {
+        } else if (screen == "profile_edit" || screen == "storage" || screen == "sessions") {
             // settings sub-screens return to settings, not the chat list
             setScreen("settings")
         } else if (screen == "new_chat_pick" || screen == "new_group" || screen == "new_channel") {
@@ -1506,6 +1511,10 @@ Page {
             requestMessageScrollToBottom("open_chat", 8)
             app.logUiEvent((authorized ? "open_chat_online" : "open_chat_cached_first") + " chat=" + row.chatId)
             app.openChat(row.chatId, row.title)
+            // Prefill a synced draft (from this or another device) into the
+            // composer; sending or clearing it updates the draft on close.
+            messageField.text = row.draft && row.draft.length > 0 ? row.draft : ""
+            updateMessageInputLines()
         }
     }
 
@@ -1603,6 +1612,9 @@ Page {
         }
         if (screen == "profile") {
             return "프로필"
+        }
+        if (screen == "sessions") {
+            return "기기"
         }
         if (screen == "new_chat") {
             return "새로운 대화"
@@ -1982,6 +1994,52 @@ Page {
         SystemToast {
             id: errorToast
             body: ""
+        },
+        SystemDialog {
+            id: terminateSessionDialog
+            title: "세션 종료"
+            confirmButton.label: "종료"
+            cancelButton.label: "취소"
+
+            onFinished: {
+                if (result == SystemUiResult.ConfirmButtonSelection && pendingTerminateSessionId.length > 0) {
+                    localStatus = app.terminateSession(pendingTerminateSessionId)
+                }
+                pendingTerminateSessionId = ""
+            }
+        },
+        SystemPrompt {
+            id: twoFaOldPrompt
+            title: "2단계 인증"
+            body: "현재 비밀번호를 입력해 주세요. 처음 설정하는 경우 비워 두세요."
+            inputField.emptyText: "현재 비밀번호 (없으면 비움)"
+            confirmButton.label: "다음"
+            cancelButton.label: "취소"
+
+            onFinished: {
+                if (result == SystemUiResult.ConfirmButtonSelection) {
+                    pendingTwoFaOld = inputFieldTextEntry()
+                    twoFaNewPrompt.inputField.defaultText = ""
+                    twoFaNewPrompt.show()
+                } else {
+                    pendingTwoFaOld = ""
+                }
+            }
+        },
+        SystemPrompt {
+            id: twoFaNewPrompt
+            title: "새 비밀번호"
+            body: "새 2단계 인증 비밀번호를 입력해 주세요."
+            inputField.emptyText: "새 비밀번호"
+            confirmButton.label: "설정"
+            cancelButton.label: "취소"
+
+            onFinished: {
+                if (result == SystemUiResult.ConfirmButtonSelection) {
+                    localStatus = app.setTwoFactorPassword(pendingTwoFaOld, inputFieldTextEntry())
+                }
+                pendingTwoFaOld = ""
+            }
         },
         SystemToast {
             id: contactSyncToast
@@ -3604,6 +3662,9 @@ Page {
                     function chatDelete(chatId, chatType, title) {
                         page.confirmChatDelete(chatId, chatType, title)
                     }
+                    function chatPin(chatId, pinned) {
+                        page.localStatus = app.toggleChatPinned(chatId, pinned)
+                    }
                     dataModel: chatModel
                     focusPolicy: showMainMenu ? FocusPolicy.None : FocusPolicy.KeyAndTouch
                     horizontalAlignment: HorizontalAlignment.Fill
@@ -3646,11 +3707,20 @@ Page {
                                 property bool ctxGroup: ListItemData.chatType
                                         && (("" + ListItemData.chatType).toLowerCase().indexOf("group") >= 0
                                             || ("" + ListItemData.chatType).toLowerCase().indexOf("channel") >= 0)
+                                property bool ctxPinned: ListItemData.pinned === true
 
                                 contextActions: [
                                     ActionSet {
                                         title: itemRoot.ctxTitle
                                         subtitle: itemRoot.ctxGroup ? "대화방" : "대화"
+
+                                        ActionItem {
+                                            title: itemRoot.ctxPinned ? "고정 해제" : "맨 위에 고정"
+                                            onTriggered: {
+                                                itemRoot.ListItem.view.chatPin(itemRoot.ctxChatId,
+                                                        !itemRoot.ctxPinned)
+                                            }
+                                        }
 
                                         DeleteActionItem {
                                             title: itemRoot.ctxGroup ? "나가기" : "삭제"
@@ -3797,6 +3867,13 @@ Page {
                                                         spaceQuota: 1
                                                     }
                                                 }
+
+                                            Label {
+                                                visible: ListItemData.pinned === true
+                                                text: "📌"
+                                                verticalAlignment: VerticalAlignment.Center
+                                                textStyle.fontSize: FontSize.XSmall
+                                            }
 
                                             ImageView {
                                                 visible: ListItemData.muted
@@ -4748,6 +4825,127 @@ Page {
         }
 
         Container {
+            visible: authorized && screen == "sessions"
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
+            layoutProperties: StackLayoutProperties {
+                spaceQuota: 1
+            }
+            layout: StackLayout {
+            }
+
+            Container {
+                leftPadding: 20
+                rightPadding: 20
+                topPadding: 20
+                bottomPadding: 10
+                horizontalAlignment: HorizontalAlignment.Fill
+
+                Label {
+                    text: "기기"
+                    textStyle.fontSize: FontSize.Large
+                    textStyle.fontWeight: FontWeight.Normal
+                    textStyle.color: Color.White
+                    textStyle.base: pretendardTextStyle.style
+                }
+
+                Label {
+                    text: "이 계정에 로그인된 세션 목록입니다. 다른 세션을 누르면 종료할 수 있습니다."
+                    multiline: true
+                    textStyle.color: Color.create("#8f8f8f")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.XSmall
+                }
+            }
+
+            ListView {
+                dataModel: sessionModel
+                focusPolicy: FocusPolicy.KeyAndTouch
+                horizontalAlignment: HorizontalAlignment.Fill
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+
+                onTriggered: {
+                    var row = dataModel.data(indexPath)
+                    if (row && row.sessionId && !row.current) {
+                        pendingTerminateSessionId = row.sessionId
+                        terminateSessionDialog.body = (row.app && row.app.length > 0 ? row.app : "알 수 없는 앱")
+                                + " 세션을 종료할까요?"
+                        terminateSessionDialog.show()
+                    }
+                }
+
+                listItemComponents: [
+                    ListItemComponent {
+                        type: ""
+
+                        CustomListItem {
+                            dividerVisible: true
+                            highlightAppearance: HighlightAppearance.Default
+                            focusPolicy: FocusPolicy.KeyAndTouch
+                            navigation.focusPolicy: NavigationFocusPolicy.Focusable
+
+                            Container {
+                                leftPadding: 20
+                                rightPadding: 20
+                                topPadding: 10
+                                bottomPadding: 10
+                                horizontalAlignment: HorizontalAlignment.Fill
+
+                                Container {
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    Label {
+                                        text: ListItemData.app && ListItemData.app.length > 0
+                                                ? ListItemData.app : "알 수 없는 앱"
+                                        multiline: false
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+                                        textStyle.color: Color.White
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.Small
+                                    }
+
+                                    Label {
+                                        visible: ListItemData.current === true
+                                        text: "현재 기기"
+                                        multiline: false
+                                        textStyle.color: Color.create("#6bb56b")
+                                        textStyle.base: pretendardTextStyle.style
+                                        textStyle.fontSize: FontSize.XSmall
+                                    }
+                                }
+
+                                Label {
+                                    text: (ListItemData.device ? ListItemData.device : "")
+                                            + "  ·  " + (ListItemData.platform ? ListItemData.platform : "")
+                                    multiline: false
+                                    textStyle.color: Color.create("#9a9a9a")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XSmall
+                                }
+
+                                Label {
+                                    visible: ListItemData.ip && ListItemData.ip.length > 0
+                                    text: "IP " + ListItemData.ip
+                                    multiline: false
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+
+        Container {
             visible: authorized && screen == "new_chat"
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
@@ -5217,6 +5415,10 @@ Page {
                     app.logUiEvent("INLINE_TAP id=" + messageId + " kind=" + kind)
                     localStatus = app.tapInlineButton(messageId, kind, data)
                 }
+                function msgPin(messageId, pin) {
+                    app.logUiEvent("CTX_PIN id=" + messageId + " pin=" + pin)
+                    localStatus = app.pinChatMessage(messageId, pin)
+                }
                 dataModel: messageModel
                 stickToEdgePolicy: ListViewStickToEdgePolicy.None
                 focusPolicy: FocusPolicy.KeyAndTouch
@@ -5290,6 +5492,9 @@ Page {
                             property string ctxText: ListItemData.text ? "" + ListItemData.text : ""
                             property string ctxMediaType: ListItemData.mediaType ? "" + ListItemData.mediaType : ""
                             property bool ctxOutgoing: ListItemData.outgoing === true
+                            // binding (allowed in list items) so the pin toggle
+                            // handler doesn't have to touch `app` (not allowed)
+                            property bool ctxIsPinnedMsg: app.pinnedMessageId == ctxMessageId
 
                             contextActions: [
                                 ActionSet {
@@ -5338,6 +5543,15 @@ Page {
                                         enabled: messageRoot.ctxText.length > 0
                                         onTriggered: {
                                             messageRoot.ListItem.view.msgCopy(messageRoot.ctxText)
+                                        }
+                                    }
+
+                                    ActionItem {
+                                        title: messageRoot.ctxIsPinnedMsg ? "고정 해제" : "고정"
+                                        imageSource: "asset:///icons/lock.png"
+                                        onTriggered: {
+                                            messageRoot.ListItem.view.msgPin(messageRoot.ctxMessageId,
+                                                    !messageRoot.ctxIsPinnedMsg)
                                         }
                                     }
 
@@ -7593,6 +7807,88 @@ Page {
                                 onClicked: {
                                     storageSummaryText = app.storageUsageSummary()
                                     setScreen("storage")
+                                }
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "기기 (세션 관리)"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "로그인된 기기 목록을 보고 원격으로 로그아웃합니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    app.requestSessions()
+                                    setScreen("sessions")
+                                }
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 14
+                                bottomPadding: 12
+
+                                Label {
+                                    text: "2단계 인증 비밀번호"
+                                    textStyle.color: Color.White
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.Small
+                                    multiline: false
+                                }
+
+                                Label {
+                                    text: "로그인 시 추가로 묻는 비밀번호를 설정/변경합니다"
+                                    textStyle.color: Color.create("#8f8f8f")
+                                    textStyle.base: pretendardTextStyle.style
+                                    textStyle.fontSize: FontSize.XXSmall
+                                    multiline: true
+                                }
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/transparent.png"
+                                pressedImageSource: "asset:///icons/transparent.png"
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                onClicked: {
+                                    twoFaOldPrompt.inputField.defaultText = ""
+                                    twoFaOldPrompt.show()
                                 }
                             }
                         }

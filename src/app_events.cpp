@@ -968,6 +968,40 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"sessions_begin\""))) {
+            if (m_sessionModel) {
+                m_sessionModel->clear();
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"session\""))) {
+            if (m_sessionModel) {
+                QVariantMap row;
+                row.insert(QString::fromLatin1("sessionId"), jsonStringValue(line, QString::fromLatin1("session_id")));
+                row.insert(QString::fromLatin1("current"), jsonBoolValue(line, QString::fromLatin1("current"), false));
+                row.insert(QString::fromLatin1("app"), jsonStringValue(line, QString::fromLatin1("app")));
+                row.insert(QString::fromLatin1("device"), jsonStringValue(line, QString::fromLatin1("device")));
+                row.insert(QString::fromLatin1("platform"), jsonStringValue(line, QString::fromLatin1("platform")));
+                row.insert(QString::fromLatin1("ip"), jsonStringValue(line, QString::fromLatin1("ip")));
+                m_sessionModel->append(QVariant(row));
+            }
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"sessions_end\""))) {
+            setStatusText(QString::fromUtf8("세션 %1개").arg(m_sessionModel ? m_sessionModel->size() : 0));
+            continue;
+        }
+
+        if (line.contains(QString::fromLatin1("\"type\":\"password_state\""))) {
+            const bool hasPassword = jsonBoolValue(line, QString::fromLatin1("has_password"), false);
+            emit toastRequested(hasPassword
+                    ? QString::fromUtf8("2단계 인증 비밀번호가 설정되었습니다.")
+                    : QString::fromUtf8("2단계 인증 비밀번호가 해제되었습니다."));
+            continue;
+        }
+
         if (line.contains(QString::fromLatin1("\"type\":\"secret_chat_state\""))) {
             bool chatOk = false;
             const qint64 chatId = jsonIntegerValue(line, QString::fromLatin1("chat_id"), &chatOk);
