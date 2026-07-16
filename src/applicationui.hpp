@@ -20,6 +20,7 @@
 #include <QMap>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QStringList>
 #include <QVariantMap>
 
@@ -247,6 +248,7 @@ private:
     void stopBackendForAuthAction(const QString &reason);
     void setBackendPollInterval(int intervalMs);
     void updateBackendPollPace(bool sawEvents);
+    void probeBackendAuthState();
     void markCurrentChatRead();
     void markCurrentChatReadAtMessage(const QString &messageId);
     void removeChatFromList(const QString &chatId);
@@ -270,10 +272,12 @@ private:
     QTimer* m_wakeHeartbeatTimer;
     QTimer* m_wakeReconnectTimer;
     qint64 m_backendEventsOffset;
-    QStringList m_seenChatIds;
-    QStringList m_seenMessageIds;
-    QStringList m_requestedPhotoFileIds;
-    QStringList m_requestedMediaFileIds;
+    // Pure membership sets (dedup guards) — QSet for O(1) lookups; these grow
+    // with every chat row / photo request over a session.
+    QSet<QString> m_seenChatIds;
+    QSet<QString> m_seenMessageIds;
+    QSet<QString> m_requestedPhotoFileIds;
+    QSet<QString> m_requestedMediaFileIds;
     QStringList m_notifiedMessageKeys;
     QMap<QString, QVariantMap> m_pendingNotifications;
     QMap<QString, QString> m_photoFileSources;

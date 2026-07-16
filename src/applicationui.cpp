@@ -226,7 +226,7 @@ int appendChatRowsFromText(ArrayDataModel *model, const QString &text)
         return 0;
     }
 
-    QStringList seenIds;
+    QSet<QString> seenIds;
     int count = 0;
     const QStringList lines = text.split(QLatin1Char('\n'));
     for (int i = 0; i < lines.count(); ++i) {
@@ -1414,12 +1414,12 @@ QString ApplicationUI::runCurrentChatAction(const QString &action)
     } else if (normalized == QString::fromLatin1("clear")) {
         command = QString("clear_history %1\n").arg(m_currentChatId);
         message = QString::fromUtf8("대화 기록을 지우는 중입니다...");
-    } else if (normalized == QString::fromLatin1("leave")) {
-        command = QString("leave %1\n").arg(m_currentChatId);
-        message = QString::fromUtf8("대화방에서 나가는 중입니다...");
-    } else if (normalized == QString::fromLatin1("delete")) {
-        command = QString("delete_chat %1\n").arg(m_currentChatId);
-        message = QString::fromUtf8("대화방을 삭제하는 중입니다...");
+    } else if (normalized == QString::fromLatin1("leave")
+            || normalized == QString::fromLatin1("delete")) {
+        // Leaving/deleting goes through leaveOrDeleteChat() (the QML side
+        // calls it directly with the chat type); this path would miss the
+        // secret-chat hint and duplicate the local cleanup.
+        return QString::fromUtf8("지원하지 않는 대화방 작업입니다.");
     } else if (normalized == QString::fromLatin1("info")) {
         command = QString("chat_info %1\n").arg(m_currentChatId);
         message = QString::fromUtf8("대화방 정보를 새로고침하는 중입니다...");
@@ -1441,24 +1441,6 @@ QString ApplicationUI::runCurrentChatAction(const QString &action)
         m_seenMessageIds.clear();
         m_messageCount = 0;
         emit messageCountChanged();
-    } else if (normalized == QString::fromLatin1("leave")
-            || normalized == QString::fromLatin1("delete")) {
-        // Drop the chat locally right away so it doesn't linger in the cached
-        // list after a restart; TDLib has been told to leave/delete it. Also
-        // close out the current-chat state — the QML side returns to the list.
-        const QString departedChatId = m_currentChatId;
-        removeChatFromList(departedChatId);
-        QFile::remove(messageCachePathForChat(departedChatId));
-        m_currentChatId.clear();
-        m_currentForumTopicId.clear();
-        m_messageModel->clear();
-        m_seenMessageIds.clear();
-        m_messageCount = 0;
-        m_olderCacheLines.clear();
-        m_historyRequested = false;
-        m_loadingHistory = false;
-        m_olderLoadPending = false;
-        emit messageCountChanged();
     }
     setStatusText(message);
     return message;
@@ -1475,7 +1457,7 @@ void ApplicationUI::removeChatFromList(const QString &chatId)
             m_chatModel->removeAt(i);
         }
     }
-    m_seenChatIds.removeAll(trimmed);
+    m_seenChatIds.remove(trimmed);
     m_chatCacheLines.remove(trimmed);
     writeChatCacheLines(m_chatCacheLines);
     m_chatCount = m_chatModel->size();
@@ -1541,6 +1523,19 @@ void ApplicationUI::applyPushDaemonState()
     appendLog(QString::fromLatin1("push.daemon invoke sent (com.tgxbb10.pushd)"));
 }
 
+void ApplicationUI::probeBackendAuthState()
+{
+    // Ask the wrapper for its auth state (and nudge parameter setup); the
+    // replies come back through handleBackendText/handleBackendEvents.
+    if (!m_backend || m_backend->state() == QProcess::NotRunning) {
+        return;
+    }
+    m_backend->write("state\n");
+    m_backend->write("params\n");
+    m_backend->write("state\n");
+    m_backend->waitForBytesWritten(100);
+}
+
 void ApplicationUI::setBackendPollInterval(int intervalMs)
 {
     if (!m_backendPollTimer || intervalMs <= 0 || m_backendPollTimer->interval() == intervalMs) {
@@ -1595,6 +1590,11 @@ void ApplicationUI::onAppFullscreen()
     appendLog(QString::fromLatin1("app lifecycle fullscreen: foreground polling enabled"));
     if (wasBackgrounded) {
         onBackendPoll();
+        if (!m_currentChatId.isEmpty()) {
+            // Messages that arrived while thumbnailed were deliberately not
+            // marked read; the user is looking at the chat again now.
+            markCurrentChatRead();
+        }
     }
 }
 
@@ -1602,10 +1602,7 @@ void ApplicationUI::startBackend()
 {
     if (m_backend && m_backend->state() != QProcess::NotRunning) {
         if (!m_authorized) {
-            m_backend->write("state\n");
-            m_backend->write("params\n");
-            m_backend->write("state\n");
-            m_backend->waitForBytesWritten(100);
+            probeBackendAuthState();
         } else {
             requestChatsFromBackend();
         }
@@ -1690,10 +1687,7 @@ void ApplicationUI::onBackendStarted()
     writePidToFile(QString::fromLatin1(kWrapperPidFilePath),
             static_cast<qint64>(m_backend->pid()));
 
-    m_backend->write("state\n");
-    m_backend->write("params\n");
-    m_backend->write("state\n");
-    m_backend->waitForBytesWritten(100);
+    probeBackendAuthState();
     if (m_backendVersionDiagnosticPending) {
         requestBackendVersionFromActiveProcess();
     }
@@ -1725,10 +1719,7 @@ void ApplicationUI::requestChatsFromBackend(bool showStatus)
         if (showStatus) {
             setStatusText(QString::fromLatin1("Login is required."));
         }
-        m_backend->write("state\n");
-        m_backend->write("params\n");
-        m_backend->write("state\n");
-        m_backend->waitForBytesWritten(100);
+        probeBackendAuthState();
         return;
     }
 
@@ -1767,10 +1758,7 @@ void ApplicationUI::requestHistoryFromBackend(const QString &chatId, bool clear)
 
     if (!m_authorized) {
         setStatusText(QString::fromLatin1("Login is required."));
-        m_backend->write("state\n");
-        m_backend->write("params\n");
-        m_backend->write("state\n");
-        m_backend->waitForBytesWritten(100);
+        probeBackendAuthState();
         return;
     }
 
@@ -1803,6 +1791,12 @@ void ApplicationUI::markCurrentChatRead()
 
 void ApplicationUI::markCurrentChatReadAtMessage(const QString &messageId)
 {
+    if (m_appBackgrounded) {
+        // A chat left open while the app is thumbnailed must not mark newly
+        // arriving messages as read — the user isn't looking at them, but the
+        // sender would see read receipts. onAppFullscreen() catches up.
+        return;
+    }
     const QString trimmedMessageId = messageId.trimmed();
     if (m_currentChatId.isEmpty() || trimmedMessageId.isEmpty()
             || trimmedMessageId.startsWith(QLatin1Char('-'))) {

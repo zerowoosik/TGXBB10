@@ -539,15 +539,15 @@ void refreshAlbumDisplayFields(QVariantMap *row)
     refreshPhotoThumbFields(row);
 }
 
-void appendSeenMessageId(QStringList *seenIds, const QString &messageId)
+void appendSeenMessageId(QSet<QString> *seenIds, const QString &messageId)
 {
     if (!seenIds || messageId.trimmed().isEmpty() || seenIds->contains(messageId)) {
         return;
     }
-    seenIds->append(messageId);
+    seenIds->insert(messageId);
 }
 
-void appendSeenMessageIdsForRow(QStringList *seenIds, const QVariantMap &row)
+void appendSeenMessageIdsForRow(QSet<QString> *seenIds, const QVariantMap &row)
 {
     appendSeenMessageId(seenIds, row.value(QString::fromLatin1("messageId")).toString());
     const int count = normalizedAlbumCount(row);
@@ -1972,7 +1972,7 @@ int updateChatLastMessageFromLine(ArrayDataModel *model, const QString &line, co
     return 1;
 }
 
-bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringList *seenIds,
+bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QSet<QString> *seenIds,
         const QMap<QString, QString> *photoFileSources)
 {
     if (!model || !isChatEventLine(line)) {
@@ -2038,7 +2038,7 @@ bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringLi
 
     const bool inserted = upsertChatRowNewestFirst(model, row);
     if (seenIds && !chatIdText.isEmpty() && !seenIds->contains(chatIdText)) {
-        seenIds->append(chatIdText);
+        seenIds->insert(chatIdText);
     }
     return inserted;
 }
@@ -2101,7 +2101,7 @@ bool appendForumTopicRowFromLine(ArrayDataModel *model, const QString &line)
     return true;
 }
 
-int loadChatCacheIntoModel(ArrayDataModel *model, QStringList *seenIds, QMap<QString, QString> *cacheLines,
+int loadChatCacheIntoModel(ArrayDataModel *model, QSet<QString> *seenIds, QMap<QString, QString> *cacheLines,
         const QMap<QString, QString> *photoFileSources)
 {
     if (!model) {
@@ -2236,7 +2236,7 @@ bool isServiceMessageContentType(const QString &contentType)
 }
 
 bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
-        QStringList *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources,
+        QSet<QString> *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources,
         const QMap<QString, QString> *mediaFileSources)
 {
     if (!model || currentChatId.isEmpty() || !isMessageEventLine(line)) {
@@ -2418,7 +2418,7 @@ bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const 
     return true;
 }
 
-int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStringList *seenIds,
+int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QSet<QString> *seenIds,
         const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources,
         QStringList *olderCacheLines, int maxRows)
 {

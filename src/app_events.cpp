@@ -840,7 +840,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                                 && m_backend && m_backend->state() != QProcess::NotRunning) {
                             const QString command = QString("downloadp %1\n").arg(photoIdText);
                             m_backend->write(command.toLocal8Bit());
-                            m_requestedPhotoFileIds.append(photoIdText);
+                            m_requestedPhotoFileIds.insert(photoIdText);
                             appendLog(QString("async send command: downloadp %1 (search result photo)").arg(photoIdText));
                         }
                     }
@@ -1014,7 +1014,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                             && !m_requestedPhotoFileIds.contains(m_selfPhotoId)) {
                         const QString command = QString("downloadp %1\n").arg(m_selfPhotoId);
                         m_backend->write(command.toLocal8Bit());
-                        m_requestedPhotoFileIds.append(m_selfPhotoId);
+                        m_requestedPhotoFileIds.insert(m_selfPhotoId);
                     }
                 }
                 emit selfInfoChanged();
@@ -1135,7 +1135,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("downloadp %1\n").arg(photoIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_requestedPhotoFileIds.append(photoIdText);
+                m_requestedPhotoFileIds.insert(photoIdText);
                 appendLog(QString("async send command: downloadp %1 (sender profile)").arg(photoIdText));
             }
             if (updated > 0 && !m_currentChatId.isEmpty()) {
@@ -1163,7 +1163,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("downloadp %1\n").arg(photoIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_requestedPhotoFileIds.append(photoIdText);
+                m_requestedPhotoFileIds.insert(photoIdText);
                 appendLog(QString("async send command: downloadp %1 (chat photo)").arg(photoIdText));
             }
             if (!m_currentChatId.isEmpty() && chatId == m_currentChatId) {
@@ -1257,9 +1257,9 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             if (chatIdText == m_currentChatId && !oldIdText.isEmpty() && !newIdText.isEmpty()) {
                 const int reconciled = reconcileOutgoingMessageId(m_messageModel, chatIdText, oldIdText, newIdText);
                 if (reconciled != 0) {
-                    m_seenMessageIds.removeAll(oldIdText);
+                    m_seenMessageIds.remove(oldIdText);
                     if (!m_seenMessageIds.contains(newIdText)) {
-                        m_seenMessageIds.append(newIdText);
+                        m_seenMessageIds.insert(newIdText);
                     }
                     if (reconciled < 0 && m_messageCount > 0) {
                         --m_messageCount;
@@ -1288,7 +1288,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                             const QVariantMap row = m_messageModel->value(rowIndex).toMap();
                             if (row.value(QString::fromLatin1("messageId")).toString() == messageId) {
                                 m_messageModel->removeAt(rowIndex);
-                                m_seenMessageIds.removeAll(messageId);
+                                m_seenMessageIds.remove(messageId);
                                 ++removed;
                             }
                         }
@@ -1372,7 +1372,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("download %1\n").arg(mediaFileIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_requestedMediaFileIds.append(mediaFileIdText);
+                m_requestedMediaFileIds.insert(mediaFileIdText);
                 appendLog(QString("async send command: download %1 (message photo)").arg(mediaFileIdText));
             }
             bool senderPhotoOk = false;
@@ -1382,7 +1382,7 @@ void ApplicationUI::handleBackendEvents(const QString &text)
                     && m_backend && m_backend->state() != QProcess::NotRunning) {
                 const QString command = QString("downloadp %1\n").arg(senderPhotoIdText);
                 m_backend->write(command.toLocal8Bit());
-                m_requestedPhotoFileIds.append(senderPhotoIdText);
+                m_requestedPhotoFileIds.insert(senderPhotoIdText);
                 appendLog(QString("async send command: downloadp %1 (sender photo)").arg(senderPhotoIdText));
             }
             continue;

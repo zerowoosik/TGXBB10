@@ -205,7 +205,7 @@ QString ApplicationUI::downloadMediaFile(const QString &fileId)
     }
 
     if (!m_requestedMediaFileIds.contains(trimmedFileId)) {
-        m_requestedMediaFileIds.append(trimmedFileId);
+        m_requestedMediaFileIds.insert(trimmedFileId);
     }
     appendLog(QString("async send command: download %1 (manual media)").arg(trimmedFileId));
     setStatusText(QString::fromUtf8("파일 다운로드를 시작했습니다."));

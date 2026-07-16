@@ -9,6 +9,7 @@
 
 #include <QMap>
 #include <QProcess>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariant>
@@ -91,18 +92,18 @@ int removeDirectoryTree(const QString &path);
 int updateChatUnreadText(ArrayDataModel *model, const QString &chatId, const QString &unreadText);
 int updateChatLastMessageFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
         QMap<QString, QString> *cacheLines);
-bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QStringList *seenIds,
+bool appendChatRowFromLine(ArrayDataModel *model, const QString &line, QSet<QString> *seenIds,
         const QMap<QString, QString> *photoFileSources = 0);
 bool appendForumTopicRowFromLine(ArrayDataModel *model, const QString &line);
-int loadChatCacheIntoModel(ArrayDataModel *model, QStringList *seenIds, QMap<QString, QString> *cacheLines,
+int loadChatCacheIntoModel(ArrayDataModel *model, QSet<QString> *seenIds, QMap<QString, QString> *cacheLines,
         const QMap<QString, QString> *photoFileSources);
 void writeChatCacheLines(const QMap<QString, QString> &lines);
 void writeMessageCacheFromModel(ArrayDataModel *model, const QString &chatId,
         const QStringList *olderCacheLines = 0);
 bool appendMessageRowFromLine(ArrayDataModel *model, const QString &line, const QString &currentChatId,
-        QStringList *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources = 0,
+        QSet<QString> *seenIds, bool chronological, const QMap<QString, QString> *photoFileSources = 0,
         const QMap<QString, QString> *mediaFileSources = 0);
-int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QStringList *seenIds,
+int loadMessageCacheIntoModel(ArrayDataModel *model, const QString &chatId, QSet<QString> *seenIds,
         const QMap<QString, QString> *photoFileSources, const QMap<QString, QString> *mediaFileSources,
         QStringList *olderCacheLines = 0, int maxRows = 0);
 QString messageCachePathForChat(const QString &chatId);
