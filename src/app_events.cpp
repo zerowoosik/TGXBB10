@@ -910,6 +910,12 @@ void ApplicationUI::handleBackendEvents(const QString &text)
             continue;
         }
 
+        if (line.contains(QString::fromLatin1("\"type\":\"chat_delete_error\""))) {
+            const QString message = jsonStringValue(line, QString::fromLatin1("message"));
+            emit toastRequested(QString::fromUtf8("대화방 삭제 실패: %1").arg(message.left(120)));
+            continue;
+        }
+
         if (line.contains(QString::fromLatin1("\"type\":\"chat_create_error\""))) {
             const QString message = jsonStringValue(line, QString::fromLatin1("message"));
             const QString text = QString::fromUtf8("대화방 생성 실패: %1").arg(message.left(120));

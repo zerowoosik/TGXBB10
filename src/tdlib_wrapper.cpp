@@ -2705,6 +2705,10 @@ void process_td_json(TdApi *api, void *client, WrapperState *state, const std::s
                     + "\",\"count\":0,\"error\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 12, "create_chat:") == 0) {
             emit_event("{\"type\":\"chat_create_error\",\"message\":\"" + json_escape(message) + "\"}");
+        } else if (extra.compare(0, 12, "delete_chat:") == 0) {
+            log_line("delete_chat error id=%s msg=%s", extra.substr(12).c_str(), message.c_str());
+            emit_event("{\"type\":\"chat_delete_error\",\"chat_id\":" + extra.substr(12)
+                    + ",\"message\":\"" + json_escape(message) + "\"}");
         } else if (extra.compare(0, 4, "cbq:") == 0) {
             std::string rest = extra.substr(4);
             size_t colon = rest.find(':');
@@ -4297,17 +4301,17 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         }
         const bool is_secret = secretIt != g_chat_secret_ids.end() || secret_hint;
         if (is_secret) {
-            // A secret chat can't be revoke-deleted; close it first (only if we
-            // know its secret_chat_id), then remove it from the list
-            // (revoke:false). deleteChatHistory with revoke:true just errors and
-            // leaves the chat, so it reappears on the next chat refresh.
+            // Secret chats: close first (if we know the secret_chat_id), then
+            // deleteChat — deleteChatHistory only clears messages and TDLib
+            // keeps re-listing the chat on every sync (verified on device:
+            // "deleted" secret chats came back after each app restart).
             if (secretIt != g_chat_secret_ids.end()) {
                 td_send_json(api, client, "{\"@type\":\"closeSecretChat\",\"secret_chat_id\":"
                         + std::to_string(secretIt->second) + ",\"@extra\":\"close_secret:"
                         + parts[1] + "\"}");
             }
-            td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
-                    + ",\"remove_from_chat_list\":true,\"revoke\":false,\"@extra\":\"delete_chat:" + parts[1] + "\"}");
+            td_send_json(api, client, "{\"@type\":\"deleteChat\",\"chat_id\":" + parts[1]
+                    + ",\"@extra\":\"delete_chat:" + parts[1] + "\"}");
         } else {
             td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
                     + ",\"remove_from_chat_list\":true,\"revoke\":" + (keep_for_peer ? "false" : "true")
