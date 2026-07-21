@@ -4330,11 +4330,12 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
     } else if (cmd == "leave" && parts.size() >= 2) {
         g_deleted_chat_ids.insert(atoll(parts[1].c_str()));
         td_send_json(api, client, "{\"@type\":\"leaveChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"leave:" + parts[1] + "\"}");
-        // Leaving alone keeps the chat (and its history) in the list and it
-        // pops back on the next message; drop it like the official clients'
-        // "delete and leave" does. revoke=false: only our copy goes away.
-        td_send_json(api, client, "{\"@type\":\"deleteChatHistory\",\"chat_id\":" + parts[1]
-                + ",\"remove_from_chat_list\":true,\"revoke\":false,\"@extra\":\"leave_delete:" + parts[1] + "\"}");
+        // leaveChat alone leaves the chat in the list (with a "left the group"
+        // service message), and deleteChatHistory only clears messages — the
+        // chat object survives and pops back. deleteChat removes it outright,
+        // same as the secret-chat path.
+        td_send_json(api, client, "{\"@type\":\"deleteChat\",\"chat_id\":" + parts[1]
+                + ",\"@extra\":\"delete_chat:" + parts[1] + "\"}");
         write_stdout_line("OK leave");
     } else if (cmd == "mute_toggle" && parts.size() >= 2) {
         td_send_json(api, client, "{\"@type\":\"getChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"mute_toggle:" + parts[1] + "\"}");

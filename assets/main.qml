@@ -3309,6 +3309,17 @@ Page {
                     }
                 }
 
+                Label {
+                    visible: localStatus.length > 0
+                    topMargin: 14
+                    text: localStatus
+                    multiline: true
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    textStyle.color: Color.create("#e17076")
+                    textStyle.base: pretendardTextStyle.style
+                    textStyle.fontSize: FontSize.Small
+                }
+
                 Button {
                     text: "다시 받기"
                     topMargin: 18

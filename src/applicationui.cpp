@@ -1970,7 +1970,12 @@ void ApplicationUI::markCurrentChatReadAtMessage(const QString &messageId)
         return;
     }
 
-    updateChatUnreadText(m_chatModel, m_currentChatId, QString());
+    // Only zero the chat-list badge for a whole-chat read. Reading one forum
+    // topic must not blank the group's badge (other topics may be unread) —
+    // that made it flicker to 0 and back when the server's real count arrived.
+    if (m_currentForumTopicId.isEmpty()) {
+        updateChatUnreadText(m_chatModel, m_currentChatId, QString());
+    }
     if (!m_backend || m_backend->state() == QProcess::NotRunning || !m_authorized) {
         return;
     }
