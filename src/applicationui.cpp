@@ -1975,12 +1975,16 @@ void ApplicationUI::markCurrentChatReadAtMessage(const QString &messageId)
         return;
     }
 
-    const QString command = QString::fromLatin1("read %1 %2\n").arg(m_currentChatId, trimmedMessageId);
+    // Forum-topic reads need the forum-topic message source or TDLib keeps
+    // the topic (and thus the chat) unread.
+    const QString command = m_currentForumTopicId.isEmpty()
+            ? QString::fromLatin1("read %1 %2\n").arg(m_currentChatId, trimmedMessageId)
+            : QString::fromLatin1("read %1 %2 topic\n").arg(m_currentChatId, trimmedMessageId);
     m_backend->write(command.toLocal8Bit());
     if (!m_backend->waitForBytesWritten(50)) {
         appendLog(QString::fromLatin1("async read write warning: %1").arg(m_backend->errorString()));
     } else {
-        appendLog(QString::fromLatin1("async send command: read %1 %2").arg(m_currentChatId, trimmedMessageId));
+        appendLog(QString::fromLatin1("async send command: %1").arg(command.trimmed()));
     }
 }
 

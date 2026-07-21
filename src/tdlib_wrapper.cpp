@@ -4270,8 +4270,14 @@ void handle_command(TdApi *api, void *client, WrapperState *state, const std::st
         td_send_json(api, client, "{\"@type\":\"joinChat\",\"chat_id\":" + parts[1] + ",\"@extra\":\"join:" + parts[1] + "\"}");
         write_stdout_line("OK join");
     } else if (cmd == "read" && parts.size() >= 3) {
+        // "read <chat> <msg> topic" marks forum-topic history viewed — with
+        // the plain chat-history source TDLib does not clear topic unread.
+        const bool topic_read = parts.size() >= 4 && parts[3] == "topic";
+        const std::string source = topic_read
+                ? std::string("{\"@type\":\"messageSourceForumTopicHistory\"}")
+                : message_source_chat_history_json();
         td_send_json(api, client, "{\"@type\":\"viewMessages\",\"chat_id\":" + parts[1]
-                + ",\"message_ids\":[" + parts[2] + "],\"source\":" + message_source_chat_history_json()
+                + ",\"message_ids\":[" + parts[2] + "],\"source\":" + source
                 + ",\"force_read\":true,\"@extra\":\"read:" + parts[1] + "\"}");
         write_stdout_line("OK read");
     } else if (cmd == "callback64" && parts.size() >= 4) {

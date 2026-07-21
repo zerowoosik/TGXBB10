@@ -194,9 +194,13 @@ Page {
 
     function closeChat() {
         if (inChat) {
+            var wasTopic = currentForumTopicId.length > 0
             // Persist unsent composer text as the chat's draft (empty text
-            // clears it) so other devices pick it up.
-            app.saveDraft(currentChatId, messageField.text)
+            // clears it) so other devices pick it up. Topic composers are
+            // skipped: our draft command writes the chat-wide draft.
+            if (!wasTopic) {
+                app.saveDraft(currentChatId, messageField.text)
+            }
             app.closeCurrentChat()
             currentChatId = ""
             currentChatTitle = ""
@@ -217,8 +221,15 @@ Page {
             clearPendingAttachment()
             messageField.text = ""
             updateMessageInputLines()
-            setScreen("main")
-            app.refreshChats()
+            if (wasTopic && topicChatId.length > 0) {
+                // A topic chat returns to its forum's topic list (refreshed so
+                // unread counts reflect what was just read), not the main list.
+                setScreen("topics")
+                app.requestChatTopics(topicChatId)
+            } else {
+                setScreen("main")
+                app.refreshChats()
+            }
         }
     }
 
